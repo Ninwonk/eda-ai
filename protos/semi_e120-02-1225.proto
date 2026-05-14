@@ -1,0 +1,270 @@
+﻿// NOTICE: SEMI makes no warranties or representations as to the suitability of
+// the standards set forth herein for any particular application. The
+// determination of the suitability of the standard is solely the responsibility
+// of the user. Users are cautioned to refer to manufacturer's instructions,
+// product labels, product data sheets, and other relevant literature,
+// respecting any materials or equipment mentioned herein. These standards
+// are subject to change without notice.
+//
+// By publication of this standard, Semiconductor Equipment and Materials
+// International (SEMI) takes no position respecting the validity of any patent
+// rights or copyrights asserted in connection with any items mentioned in this
+// standard. Users of this standard are expressly advised that determination of
+// any such patent rights or copyrights, and the risk of infringement of such
+// rights are entirely their own responsibility.
+
+// This proto file will define representations of objects in SEMI E120 in the Protocol Buffer 3 language
+
+syntax = "proto3";
+
+package semi;
+
+// Import statements allow Protocol Buffer messages defined in this .proto file to use
+// Protocol Buffer messages defined in other .proto files
+// Import statements need to match the filenames of the corresponding .proto files to import for
+// this .proto file to compile properly.
+//
+// This .proto file can import .proto files corresponding to newer revisions of SEMI Standards
+// used by this SEMI Standard as long as they are compatible (e.g. the SEMI standard revision corresponding
+// to the .proto file to import is the latest revision referenced by the SEMI standard corresponding to this
+// .proto file.
+// * This allows referenced SEMI Standards to be updated without having to constantly update the import statements
+//   used by this .proto file.
+// * For example, implementers can update the import statement referencing the .proto file corresponding to a newer
+//   revision of SEMI E179.
+// * If a specific revision of the referenced SEMI Standard is required, this .proto file will be explicitly updated to
+//   import the corresponding .proto file of the referenced SEMI standard as part of updates to this .proto file.
+
+import "semi_e179-1225.proto";
+
+import "google/protobuf/descriptor.proto";
+import "google/protobuf/empty.proto";
+
+// ***************************************************************
+// Version information
+// ***************************************************************
+
+// Protobuf3 doesn't support the concept of constants
+// We want a way for the implementor to get the .proto file version
+// if they want to log or check this information.
+// We workaround the issue by exposing a file attribute with the version information
+// Information corresponding to the associated SEMI Standard as a custom file option on the .proto file.
+//
+// Note - the proto_buf_file_version will uniquely identify the .proto file version.
+// * For the .proto file associated with the official standard, the proto_buf_file_version will
+//   be the SEMI Standard version (including the publication date in MMYY format)
+//   For example,
+//     proto_buf_file_version="E134.2-MMYY" will indicate this .proto file is for
+//     an official SEMI Version (SEMI E134.2-MMYY)
+// * If the .proto file is for an interim release (for example as part of a ballot),
+//   suffix information along the lines of "-Ballot<nnnn>-<Date>" can be added.
+//   For example, 
+//     proto_buf_file_version="E134.2-Ballot1234-20180522" will indicate this .proto file is an interim version for
+//     SEMI E134.2-XXXX Ballot 1234 and was released on May 22, 2018
+//
+// Note - semi_standard_information Field is defined once in the SEMI E179 .proto file
+
+option (semi_standard_information) =
+{
+  semi_standard : "SEMI E120.2",
+  proto_buf_file_version : "E120-02-1225"
+};
+
+// ***************************************************************
+// Enumerated Type Definitions
+// ***************************************************************
+
+// Best Practice is to specify Unknown element as index 0 for future proofing
+// Enum elements need to be unique across the namespace, so make sure Unknown element name
+// is meaningful to the enum.
+
+// Defines the material type definitions
+enum MaterialType   
+{
+  MATERIAL_TYPE_UNSPECIFIED = 0;    // Value when unspecified enum value is received - per Protocol Buffers best practice
+  CARRIER = 1;                      // Carrier Material Type            
+  PROCESS_DURABLE = 2;              // Process Durable Material Type    
+  SUBSTRATE = 3;                    // Substrate Material Type          
+  CONSUMABLE = 4;                   // Consumable Material Type         
+  OTHER = 5;                        // Other Material Type              
+  reserved 6 to 999;                // Reserved for future use
+}
+
+// Define process type definitions
+enum ProcessType    
+{
+  PROCESS_TYPE_UNSPECIFIED = 0;   // Value when unspecified enum value is received - per Protocol Buffers best practice
+  MEASUREMENT = 1;                // Measurement Process Type     
+  PROCESS = 2;                    // Process Process Type         
+  STORAGE = 3;                    // Storage Process Type         
+  TRANSPORT = 4;                  // Transport Process Type       
+  reserved 5 to 999;              // Reserved for future use
+}
+
+
+// SEMI E120 Nameable abstract class generalizes the EquipmentElement, MaterialLocation
+// and LogicalElement classes.  There is no corresponding Protocol Buffer message defined
+// for the Nameable class to avoid confusion and adding an unnecessary layer to
+// SEMI E102.2 Protocol Buffer Messages.  Implementations can reference the specialized
+// components directly (i.e.  the EquipmentElementType, MaterialLocationType and
+// LogicalElementType Protocol Buffer messages.)
+// Attributes and links defined in Nameable abstract class (e.g. Name, UID and Description)
+// are defined in the specialized components Protocol Buffer messages.
+
+// Any concrete class in the CEM model can be extended
+// Any SEMI E120 Nameable can have multiple Extensions.
+// However, Protocol Buffers does not support inheritance so there is no way to specify the association
+// through the base Protocol Buffer message definition.
+// There is no data field that describes any associated extensions
+
+message SoftwareModuleType    
+{
+  string name = 1;        
+  string supplier = 2;    
+  string description = 3; 
+  string version = 4;     
+}
+
+message EquipmentElementType    
+{
+  // Define attributes from Nameable superclass in this message
+  
+  string name = 1;                                            // From Nameable base class     
+  string description = 2;                                     // From Nameable base class     
+  string uid = 3;                                             // From Nameable base class     
+  repeated LogicalElementType logical_element_aggregates = 4; // From Nameable base class - Maps to Nameable.logicalElements
+
+  string element_type = 5;                            
+  string supplier = 6;                                
+  string make = 7;                                    
+  string model = 8;                                   
+  string model_revision = 9;                          
+  string function = 10;                               
+  string immutable_id = 11;                           
+  repeated SoftwareModuleType software_modules = 12;  
+                                                      
+  oneof equipment_element_details           // contains specific details for supported subclasses
+  {
+    ExecutionElementType execution_element = 13;
+    SubsystemType subsystem = 14;
+    google.protobuf.Empty io_device = 15;   // Empty message type so that IODevice can exist as a oneof element
+
+  }
+}
+
+message MaterialLocationType    
+{
+  // Define attributes from Nameable superclass here
+  
+  string name = 1;                                            // From Nameable base class     
+  string description = 2;                                     // From Nameable base class     
+  string uid = 3;                                             // From Nameable base class     
+  repeated LogicalElementType logical_element_aggregates = 4; // From Nameable base class - Maps to Nameable.logicalElements
+
+  MaterialType material_type = 5;                             
+  string material_subtype = 6;                                
+}
+
+// Specifies details specific to ExecutionElement sub-class of EquipmentElementType
+message ExecutionElementType    
+{
+
+  ProcessType process_type = 1;   
+  string process_name = 2;        
+  string recipe_type = 3;         
+
+  oneof execution_element_details   // contains specific details for supported subclasses
+  {
+    EquipmentType equipment = 4;
+    ModuleType module = 5;
+  }
+}
+
+message LogicalElementType  
+{
+  // Define attributes from Nameable superclass here
+  
+  string name = 1;                                            // From Nameable base class     
+  string description = 2;                                     // From Nameable base class     
+  string uid = 3;                                             // From Nameable base class     
+  repeated LogicalElementType logical_element_aggregates = 4; // From Nameable base class - Maps to Nameable.logicalElements
+
+  string element_type = 5;                                    
+
+}
+
+message SubsystemComponentType
+{
+
+}
+
+// Specifies details specific to Subsystem sub-class of EquipmentElementType
+message SubsystemType 
+{
+
+  repeated MaterialLocationType material_locations = 1;   
+  repeated EquipmentElementType io_devices = 2;           // Use EquipmentElementType because Protocol Buffers does not support inheritance
+                                                          // Implementations need to ensure EquipmentElementType objects correspond to IoDevice sub-class
+                                                          
+  repeated string io_device_refs = 3;                     // Reference to IoDevice defined elsewhere
+                                                          
+  repeated EquipmentElementType subsystems = 4;           // Use EquipmentElementType because Protocol Buffers does not support inheritance
+                                                          // Implementations need to ensure EquipmentElementType objects correspond to Subsystem sub-class
+                                                          
+  repeated string subsystem_refs = 5;                     // Reference to Subsystem defined elsewhere
+                                                          
+}
+
+// Specifies details specific to Module sub-class of EquipmentElementType
+message ModuleType 
+{
+
+  repeated MaterialLocationType material_locations = 1; 
+  repeated EquipmentElementType io_devices = 2;         // Use EquipmentElementType because Protocol Buffers does not support inheritance
+                                                        // Implementations need to ensure EquipmentElementType objects correspond to IoDevice sub-class
+                                                        
+  repeated string io_device_refs = 3;                   // Reference to IoDevice defined elsewhere
+                                                        
+  repeated EquipmentElementType subsystems = 4;         // Use EquipmentElementType because Protocol Buffers does not support inheritance
+                                                        // Implementations need to ensure EquipmentElementType objects correspond to Subsystem sub-class
+                                                        
+  repeated string subsystem_refs = 5;                   // Reference to Subsystem defined elsewhere
+                                                        
+  repeated EquipmentElementType modules = 6;            // Use EquipmentElementType rather than ModuleType to get access to base information (e.g. UID)
+                                                        
+  repeated string module_refs = 7;                      // Reference to Module defined elsewhere
+                                                        
+}
+
+// Specifies details specific to Equipment sub-class of ExecutionElement
+message EquipmentType 
+{
+
+  repeated MaterialLocationType material_locations = 1;   
+  repeated EquipmentElementType io_devices = 2;           // Use EquipmentElementType because Protocol Buffers does not support inheritance
+                                                          // Implementations need to ensure EquipmentElementType objects correspond to IoDevice sub-class
+                                                          
+  repeated string io_device_refs = 3;                     // Reference to IoDevice defined elsewhere
+                                                          
+  repeated EquipmentElementType subsystems = 4;           // Use EquipmentElementType because Protocol Buffers does not support inheritance
+                                                          // Implementations need to ensure EquipmentElementType objects correspond to Subsystem sub-class
+                                                          
+  repeated string subsystem_refs = 5;                     // Reference to Subsystem defined elsewhere
+                                                          
+  repeated EquipmentElementType modules = 6;              // Use EquipmentElementType rather than ModuleType to get access to base information (e.g. UID)
+                                                          
+  repeated string module_refs = 7;                        // Reference to Module defined elsewhere.
+                                                          
+  repeated EquipmentElementType equipment = 8;            // Other ("secondary") Equipment that the primary equipment communicates information or acts on the behalf of
+                                                          // Use EquipmentElementType since that is the top-level superclass for EquipmentType objects
+                                                          // Implementing code needs to ensure it corresponds to an EquipmentType object
+                                                          
+}
+
+// ***************************************************************
+// Service Definitions
+// ***************************************************************
+
+// SEMI E120 does not define service operations.
+
+
