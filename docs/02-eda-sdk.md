@@ -33,46 +33,46 @@ This separation ensures that:
 The system follows a three-layer architecture where the EDA SDK sits at the center, and adapters are interchangeable thin shells on top:
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                        Adapter Layer                            │
-│                                                                 │
-│  ┌──────────────┐  ┌──────────────┐  ┌────────────────────────┐ │
+┌──────────────────────────────────────────────────────────────────┐
+│                        Adapter Layer                             │
+│                                                                  │
+│  ┌───────────────┐  ┌──────────────┐  ┌────────────────────────┐ │
 │  │  MCP Adapter  │  │  REST Adapter│  │  Agent Tool Wrappers   │ │
 │  │  (mcp-server/)│  │  (future)    │  │  (agent/tools/)        │ │
-│  └──────┬───────┘  └──────┬───────┘  └──────────┬─────────────┘ │
-└─────────┼──────────────────┼────────────────────┼───────────────┘
+│  └──────┬────────┘  └──────┬───────┘  └──────────┬─────────────┘ │
+└─────────┼──────────────────┼────────────────────┼────────────────┘
           │                  │                    │
           ▼                  ▼                    ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                      EDA SDK (eda-sdk/)                         │
-│                                                                 │
-│  ┌──────────────────────────────────────────────────┐           │
-│  │               Service Façade                     │           │
-│  │   High-level async Python API                    │           │
+┌──────────────────────────────────────────────────────────────────┐
+│                      EDA SDK (eda-sdk/)                          │
+│                                                                  │
+│  ┌───────────────────────────────────────────────────┐           │
+│  │               Service Façade                      │           │
+│  │   High-level async Python API                     │           │
 │  │   (connect, get_structure, define_plan,           │           │
 │  │    query_collected_data, ...)                     │           │
-│  └──────────┬───────────────────────┬───────────────┘           │
+│  └──────────┬───────────────────────┬────────────────┘           │
 │             │                       │                            │
-│  ┌──────────┴──────────┐  ┌────────┴──────────────┐            │
-│  │   EDA Client        │  │   EDA Consumer        │            │
-│  │   (gRPC client)     │  │   (gRPC server)       │            │
-│  │   - E132 Session    │  │   - E134 Consumer     │            │
-│  │   - E125 Metadata   │  │   - E132 Consumer     │            │
-│  │   - E134 DCP Mgmt   │  │   - E125 Consumer     │            │
-│  └──────────┬──────────┘  └────────┬──────────────┘            │
+│  ┌──────────┴──────────┐  ┌─────────┴──────────────┐             │
+│  │   EDA Client        │  │   EDA Consumer         │             │
+│  │   (gRPC client)     │  │   (gRPC server)        │             │
+│  │   - E132 Session    │  │   - E134 Consumer      │             │
+│  │   - E125 Metadata   │  │   - E132 Consumer      │             │
+│  │   - E134 DCP Mgmt   │  │   - E125 Consumer      │             │
+│  └──────────┬──────────┘  └─────────┬──────────────┘             │
 │             │                       │                            │
 │             │    ┌──────────────────┘                            │
 │             │    │                                               │
-│  ┌──────────┴────┴──────────────┐                               │
-│  │         Data Store           │                               │
-│  │  InfluxDB + in-memory cache  │                               │
-│  └──────────────────────────────┘                               │
-│                                                                 │
-│  ┌──────────────────────────────┐                               │
-│  │         Data Models          │─── gRPC ──────► EDA Equipment │
+│  ┌──────────┴────┴──────────────┐                                │
+│  │         Data Store           │                                │
+│  │  InfluxDB + in-memory cache  │                                │
+│  └──────────────────────────────┘                                │
+│                                                                  │
+│  ┌──────────────────────────────┐                                │
+│  │         Data Models          │─── gRPC ──────► EDA Equipment  │
 │  │  (domain objects, transforms)│                (or Simulator)  │
-│  └──────────────────────────────┘                               │
-└─────────────────────────────────────────────────────────────────┘
+│  └──────────────────────────────┘                                │
+└──────────────────────────────────────────────────────────────────┘
 ```
 
 ### 4.3.2 Key Design Principles
@@ -122,6 +122,7 @@ The SDK's public interface is a single `EdaService` class that provides high-lev
 | `list_defined_plans(equipment_name)` | equipment name | `list[PlanId]` | All defined plan IDs |
 | `list_active_plans(equipment_name)` | equipment name | `list[PlanId]` | All active plan IDs |
 | `get_plan_definition(equipment_name, plan_id)` | equipment name, plan ID | `PlanDefinition` | Full plan details |
+| `get_current_performance_status(equipment_name)` | equipment name | `PerformanceStatus` | DCP performance status: threshold flag, active plans, active jobs, affected systems |
 | `get_current_exceptions(equipment_name)` | equipment name | `list[ExceptionInstance]` | Currently set exceptions |
 | `get_equipment_time(equipment_name)` | equipment name | `datetime` | Equipment clock |
 
@@ -161,6 +162,28 @@ The Client module manages outbound gRPC connections to equipment EDA servers. It
 4. **Reconnection**: Detect lost connections and re-establish sessions automatically with exponential backoff.
 5. **Graceful shutdown**: Close all sessions and channels on SDK shutdown.
 
+**Reconnection Strategy (Equipment Restart):**
+
+When the SDK detects that the `SessionUsageStream` has broken (equipment restarted or network failure):
+
+1. The SDK attempts to re-establish the gRPC channel with exponential backoff.
+2. Once the channel is restored, the SDK calls `EstablishSession` to create a **new** session — it does not attempt to resume the old session ID. Rationale: the SDK has no guarantee that the equipment's persisted session state is intact or that the old session ID is still valid after an arbitrary failure.
+3. If a Consumer endpoint is configured, the equipment will re-issue `ConfirmConnection` to verify the Consumer is reachable.
+4. All previously active DCP references held by the SDK are invalidated. The SDK queries `GetDefinedPlanIds` and `GetActivePlanIds` after reconnection to rebuild its internal view of plan states.
+5. If DCPs were active before disconnection and the equipment preserved them across restart, the SDK resumes receiving data through the Consumer streams without needing to re-activate those plans.
+
+**SDK Restart Recovery:**
+
+The SDK does **not** persist session state to disk. On SDK (or MCP adapter) restart, all in-memory session state is lost. The recovery sequence is:
+
+1. The Consumer gRPC server restarts and begins accepting connections on its configured port.
+2. On the first Facade method call (or if `auto_connect: true` is configured), the SDK establishes a **new** session with the equipment via `EstablishSession`.
+3. The equipment detects the new Consumer endpoint (or the same endpoint now accepting connections again) and calls `ConfirmConnection`.
+4. The SDK queries the equipment to discover any pre-existing DCPs that may still be active from the previous session. If found, the equipment will resume pushing data to the Consumer once the notification/operational streams are re-established.
+5. **Orphan session cleanup on equipment side**: The old session (from before SDK restart) will eventually time out on the equipment when the `SessionUsageStream` ping fails. The equipment is responsible for closing orphan sessions after the configured ping timeout. See Simulator documentation §3.4.3.2 for details.
+
+> **Design decision — no SDK-side session persistence**: Persisting session state on the SDK side adds complexity (stale state after equipment-side expiry, session ID conflicts) with limited benefit. The SDK's "establish new + discover existing plans" approach is simpler and more robust for a development/validation platform. Production deployments connecting to real equipment may revisit this decision if session establishment is expensive or rate-limited.
+
 ## 4.6 EDA Consumer Module
 
 The Consumer module hosts a gRPC server that equipment connects to for pushing operational data. Like the Client module, it is internal to the SDK.
@@ -183,6 +206,12 @@ The Consumer module hosts a gRPC server that equipment connects to for pushing o
 4. **Data push**: The equipment opens `ConsumerDataCollectionUsageStream` on the Consumer endpoint and pushes `NewData` messages containing DCRs.
 5. **Data storage**: The Consumer parses incoming protobuf messages into domain objects and writes them to the Data Store.
 6. **Query**: Any caller (adapter or direct Python) invokes Facade query methods, which read from the Data Store.
+
+**DCP Notification Path:**
+
+DCP lifecycle notifications (plan defined/activated/deactivated/deleted, hibernation, performance warnings) are received automatically by the Consumer through `ConsumerDataCollectionNotificationUsageStream` — no explicit subscribe API is needed, as the notification stream is established when the session is created with an `operational_destination` / `notification_destination` pointing to the Consumer.
+
+Incoming notifications are parsed into domain objects and written to the Data Store (InfluxDB `eda_notifications` bucket + hot cache). Upper layers query these notifications through the Facade's `query_notifications(equipment_name, type?, time_range?)` method, filtering by notification type (e.g., `dcp_activation_notification`, `dcp_hibernation_notification`) and time range. The SDK does not expose a separate `subscribe_collection_notifications()` method — the Consumer handles subscription lifecycle internally as part of session management.
 
 ## 4.7 Data Store
 
@@ -248,6 +277,7 @@ The SDK defines a set of **domain model classes** (Python dataclasses or pydanti
 - `EventDef` / `EventRecord` — Event definition and stored event instance
 - `ExceptionDef` / `ExceptionRecord` — Exception definition and stored exception instance
 - `PlanDefinition` / `PlanStatus` — DCP definition and runtime status
+- `PerformanceStatus` — DCP performance status (threshold flag, active plans, active jobs, affected systems)
 - `DataRecord` — Collected data report (timestamp, parameter name, value, unit)
 - `SessionInfo` / `ConnectionStatus` / `ConsumerStatus` — Session and connection metadata
 

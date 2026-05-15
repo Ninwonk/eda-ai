@@ -1,0 +1,108 @@
+@startuml
+title EDA & AI Integration System Architecture
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+actor "Engineer / Developer" as User
+
+package "AI / User Layer" {
+  component "MCP-compatible AI Client\nClaude Desktop / Codex / Other Clients" as AIClient
+  component "EDA AI Agent\nLangChain / LangGraph / Custom Agent" as Agent
+}
+
+package "Adapter Layer" {
+  component "MCP Adapter\nmcp-server" as MCP
+  component "Future Adapters\nREST API / CLI" as FutureAdapters
+}
+
+package "EDA SDK Core\neda-sdk" {
+  component "EdaService Facade\nAsync Python API" as Service
+
+  package "EDA Client Module" {
+    component "E132 Session Client\nconnect / keepalive / reconnect" as SessionClient
+    component "E125 Metadata Client\nstructure / params / events" as MetadataClient
+    component "E134 Data Collection Client\nDCP CRUD / parameter reads" as DcpClient
+  }
+
+  package "EDA Consumer Module" {
+    component "Consumer gRPC Server" as ConsumerServer
+    component "E134 DataCollectionConsumer\nDCR + DCP notifications" as E134Consumer
+    component "E132 SessionConsumer\nConfirmConnection / session notices" as E132Consumer
+    component "E125 MetadataConsumer\nrevision notifications" as E125Consumer
+  }
+
+  package "Data Store" {
+    database "In-memory Hot Cache\nrecent DCR / events / exceptions" as HotCache
+    database "InfluxDB 2.x\ntime-series persistence" as Influx
+  }
+
+  component "Domain Models & Transforms\nprotobuf <-> dataclass/pydantic" as Models
+}
+
+package "EDA Server Simulator" {
+  component "gRPC Server" as SimServer
+
+  component "E132 Session Management\nSecurity / Interface Discovery" as E132
+  component "E125 Equipment Metadata\nE120 hierarchy / E164 metadata" as E125
+  component "E134 Data Collection\nDCP lifecycle / streams / performance" as E134
+
+  database "Equipment Model Store\nHybrid Bonding C2W model" as ModelStore
+  component "Simulation Engine\nparameters / events / exceptions / scenarios" as SimEngine
+  database "Persistent Session Store\nfile / SQLite" as SessionStore
+}
+
+package "SEMI EDA Standards" {
+  artifact "Proto Definitions\nE179 / E120 / E125 / E132 / E134" as Protos
+  artifact "E164 Common Metadata Rules" as E164Rules
+}
+
+User --> AIClient
+User --> Agent
+
+AIClient --> MCP : MCP tools/resources
+MCP --> Service : async SDK API
+FutureAdapters --> Service : async SDK API
+Agent --> Service : direct Python import
+
+Service --> SessionClient
+Service --> MetadataClient
+Service --> DcpClient
+Service --> Models
+Service --> HotCache
+Service --> Influx
+
+ConsumerServer --> E134Consumer
+ConsumerServer --> E132Consumer
+ConsumerServer --> E125Consumer
+
+E134Consumer --> HotCache
+E134Consumer --> Influx
+E132Consumer --> HotCache
+E125Consumer --> HotCache
+HotCache --> Influx
+
+SessionClient <--> E132 : E132 gRPC
+MetadataClient <--> E125 : E125 gRPC
+DcpClient <--> E134 : E134 gRPC
+
+E132 --> E132Consumer : ConfirmConnection / session notices
+E134 --> E134Consumer : ConsumerDataCollectionUsageStream\nConsumerDataCollectionNotificationUsageStream
+E125 --> E125Consumer : metadata revision notifications
+
+SimServer --> E132
+SimServer --> E125
+SimServer --> E134
+
+E132 --> SessionStore
+E125 --> ModelStore
+E134 --> ModelStore
+E134 --> SimEngine
+ModelStore --> SimEngine
+
+Protos ..> SimServer
+Protos ..> Models
+E164Rules ..> ModelStore
+
+@enduml

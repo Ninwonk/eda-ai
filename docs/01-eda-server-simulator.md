@@ -26,28 +26,28 @@ The simulator models a **Hybrid Bonding (Chip-to-Wafer)** equipment — a next-g
 ## 3.3 Architecture
 
 ```
-┌─────────────────────────────────────────────────────┐
+┌──────────────────────────────────────────────────────┐
 │                 EDA Server Simulator                 │
-│                                                     │
-│  ┌──────────────┐  ┌──────────────┐  ┌───────────┐  │
+│                                                      │
+│  ┌───────────────┐  ┌──────────────┐  ┌───────────┐  │
 │  │  E132 Session │  │ E125 Metadata│  │ E134 Data │  │
 │  │  Management   │  │ Management   │  │ Collection│  │
 │  │  & Security   │  │              │  │           │  │
-│  └──────┬───────┘  └──────┬───────┘  └─────┬─────┘  │
-│         │                 │                │         │
-│  ┌──────┴─────────────────┴────────────────┴─────┐  │
+│  └──────┬────────┘  └──────┬───────┘  └─────┬─────┘  │
+│         │                  │                │        │
+│  ┌──────┴──────────────────┴────────────────┴─────┐  │
 │  │            Equipment Model Store               │  │
 │  │   (In-memory representation of E120 model)     │  │
-│  └────────────────────┬──────────────────────────┘  │
+│  └────────────────────┬───────────────────────────┘  │
 │                       │                              │
-│  ┌────────────────────┴──────────────────────────┐  │
+│  ┌────────────────────┴───────────────────────────┐  │
 │  │           Simulation Engine                    │  │
 │  │  - Parameter value generation (static/dynamic) │  │
 │  │  - Event/exception triggering                  │  │
 │  │  - State machine transitions                   │  │
 │  │  - Scenario playback                           │  │
-│  └───────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────┘
+│  └────────────────────────────────────────────────┘  │
+└──────────────────────────────────────────────────────┘
 ```
 
 ## 3.4 Core Components
@@ -124,6 +124,24 @@ Implement the `E132SecurityAdmin` gRPC servicer:
 - On simulator restart, reload persisted session records so that previously established sessions can be recovered without requiring clients to re-authenticate. This simulates the E132 requirement that equipment must maintain session state across power cycles.
 - Persisted data includes: session ID, client identity, client endpoint, session state, creation timestamp, and associated DCP references.
 
+**Orphan Session Detection and Cleanup:**
+
+When a client (SDK/Consumer) restarts without closing its session, the simulator must detect and clean up the orphan:
+
+- The simulator monitors `SessionUsageStream` health per session. If the stream breaks and no ping is received within the configured timeout (default: 3× ping interval), the simulator marks the session as `Disconnected`.
+- A `Disconnected` session enters a grace period (configurable, default: 60 seconds). During this period, the client may reconnect and re-establish the `SessionUsageStream` under the same session ID to resume operations.
+- If the grace period expires without reconnection, the simulator closes the orphan session: associated DCPs targeting the disconnected client/consumer are deactivated, consumer push channels are closed, and the session record is removed from both memory and persistent storage.
+- When a client establishes a **new** session from the same client identity while an old session still exists (common after SDK restart), the simulator closes the old session automatically before accepting the new one. This prevents session accumulation from repeated restarts.
+
+**Consumer Reconnection Verification:**
+
+When the simulator detects that a Consumer endpoint has become unreachable (stream broken or `ConfirmConnection` fails during reconnection):
+
+- Active DCPs targeting that Consumer are transitioned to a suspended state — sampling continues internally but data delivery is paused and buffered up to a configurable limit.
+- The simulator periodically re-attempts `ConfirmConnection` on the Consumer endpoint with exponential backoff.
+- If `ConfirmConnection` succeeds (Consumer has restarted and is accepting connections), the simulator re-establishes the data push streams and delivers any buffered data.
+- If the Consumer remains unreachable after the maximum retry window (configurable, default: 5 minutes), the affected DCPs are deactivated and a `dcp_deactivation_notification` with reason `consumer_unreachable` is sent to the client via the `DataCollectionNotificationUsageStream`.
+
 **Connection Confirmation to Consumer:**
 
 - When a DCP specifies a Consumer as the data recipient (rather than the Client itself), the simulator must verify that the Consumer endpoint is reachable before activating the plan.
@@ -153,6 +171,21 @@ A DCP transitions through the following states, managed by the simulator:
 - **INACTIVE**: Sampling stopped; plan definition retained for re-activation.
 - **HIBERNATED**: Automatically deactivated by the equipment when system performance drops below threshold. Can be re-activated when performance is restored.
 - **DELETED**: Plan definition removed.
+
+**DCP State Observability Mapping:**
+
+The following table clarifies how each internal DCP state maps to E134 RPC responses and notification types. This prevents confusion between internal state-machine states and what clients can actually observe through the standard interface:
+
+| Internal State | `GetDefinedPlanIds` | `GetActivePlanIds` | Observable via Notification | Notes |
+|---|---|---|---|---|
+| DEFINED | ✓ included | ✗ not included | `dcp_defined_notification` | Stable state after successful `DefinePlan` |
+| ACTIVATING | ✓ included | ✗ not yet | — (transient) | Short-lived transition; SDK may derive this from request-in-flight |
+| ACTIVE | ✓ included | ✓ included | `dcp_activation_notification` | Steady-state during sampling |
+| INACTIVE | ✓ included | ✗ not included | `dcp_deactivation_notification` | Retains definition; distinguishable from DEFINED by prior notification history |
+| HIBERNATED | ✓ included | ✗ not included | `dcp_hibernation_notification` | Equipment-initiated; re-activatable when performance restores |
+| DELETED | ✗ not included | ✗ not included | `dcp_deleted_notification` | Definition removed entirely |
+
+> **Implementation note**: ACTIVATING and HIBERNATED are not E134-defined enumeration values — they are simulator-internal states. The SDK can derive them from a combination of RPC responses and received notifications. For example, HIBERNATED is inferred when `dcp_hibernation_notification` has been received for a plan that is no longer in `GetActivePlanIds` but remains in `GetDefinedPlanIds`.
 
 **DCP Management Interface:**
 
