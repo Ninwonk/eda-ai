@@ -14,11 +14,15 @@ package "AI / User Layer" {
 
 package "Adapter Layer" {
   component "MCP Adapter\nmcp-server" as MCP
+  component "Policy Engine\nread / write / admin governance" as Policy
+  component "MCP Audit Sink" as McpAudit
   component "Future Adapters\nREST API / CLI" as FutureAdapters
 }
 
 package "EDA SDK Core\neda-sdk" {
   component "EdaService Facade\nAsync Python API" as Service
+  component "Credential Provider\nVault / env / file" as Creds
+  component "TLS/mTLS Config\ncerts / CA / server name" as TlsSdk
 
   package "EDA Client Module" {
     component "E132 Session Client\nconnect / keepalive / reconnect" as SessionClient
@@ -35,6 +39,7 @@ package "EDA SDK Core\neda-sdk" {
 
   package "Data Store" {
     database "In-memory Hot Cache\nrecent DCR / events / exceptions" as HotCache
+    database "Durable Write Queue\nSQLite replay buffer" as Queue
     database "InfluxDB 2.x\ntime-series persistence" as Influx
   }
 
@@ -45,12 +50,15 @@ package "EDA Server Simulator" {
   component "gRPC Server" as SimServer
 
   component "E132 Session Management\nSecurity / Interface Discovery" as E132
+  component "Auth + ACL Services\nprincipal / role / privilege" as Auth
+  component "Simulator Audit Log" as SimAudit
   component "E125 Equipment Metadata\nE120 hierarchy / E164 metadata" as E125
   component "E134 Data Collection\nDCP lifecycle / streams / performance" as E134
 
   database "Equipment Model Store\nHybrid Bonding C2W model" as ModelStore
   component "Simulation Engine\nparameters / events / exceptions / scenarios" as SimEngine
   database "Persistent Session Store\nfile / SQLite" as SessionStore
+  database "ACL + Credential Store\nSQLite" as AclStore
 }
 
 package "SEMI EDA Standards" {
@@ -62,11 +70,15 @@ User --> AIClient
 User --> Agent
 
 AIClient --> MCP : MCP tools/resources
+MCP --> Policy
+Policy --> McpAudit
 MCP --> Service : async SDK API
 FutureAdapters --> Service : async SDK API
 Agent --> Service : direct Python import
 
 Service --> SessionClient
+Service --> Creds
+Service --> TlsSdk
 Service --> MetadataClient
 Service --> DcpClient
 Service --> Models
@@ -78,20 +90,25 @@ ConsumerServer --> E132Consumer
 ConsumerServer --> E125Consumer
 
 E134Consumer --> HotCache
+E134Consumer --> Queue
+Queue --> Influx
 E134Consumer --> Influx
 E132Consumer --> HotCache
 E125Consumer --> HotCache
 HotCache --> Influx
 
-SessionClient <--> E132 : E132 gRPC
-MetadataClient <--> E125 : E125 gRPC
-DcpClient <--> E134 : E134 gRPC
+SessionClient <--> E132 : E132 gRPC over mTLS
+MetadataClient <--> E125 : E125 gRPC over mTLS
+DcpClient <--> E134 : E134 gRPC over mTLS
 
-E132 --> E132Consumer : ConfirmConnection / session notices
-E134 --> E134Consumer : ConsumerDataCollectionUsageStream\nConsumerDataCollectionNotificationUsageStream
-E125 --> E125Consumer : metadata revision notifications
+E132 --> E132Consumer : ConfirmConnection / session notices over mTLS
+E134 --> E134Consumer : ConsumerDataCollectionUsageStream\nConsumerDataCollectionNotificationUsageStream over mTLS
+E125 --> E125Consumer : metadata revision notifications over mTLS
 
 SimServer --> E132
+E132 --> Auth
+Auth --> AclStore
+Auth --> SimAudit
 SimServer --> E125
 SimServer --> E134
 

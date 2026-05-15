@@ -9,11 +9,11 @@
 
 ## 6.1 Objective
 
-Explore building autonomous AI agents that can directly interact with EDA-compatible equipment using LangChain or other agent frameworks. Unlike the MCP approach (Part 3) where the AI client drives tool invocations, this part envisions agents that can autonomously plan multi-step EDA interactions, maintain conversational context about equipment state, and execute complex analysis workflows.
+Explore autonomous AI agents that interact directly with EDA-compatible equipment through LangChain or other agent frameworks. Unlike the MCP path in Part 3, where the AI client drives each tool invocation, this path allows an agent to plan multi-step EDA interactions, keep context about equipment state, and run longer analysis workflows.
 
 ## 6.2 Motivation
 
-While the MCP adapter (Part 3) enables any MCP-compatible AI client to call EDA tools and query received data from the Consumer store, it still relies on the AI client to orchestrate multi-step workflows and initiate each query. An agent framework addresses this:
+The MCP adapter lets any MCP-compatible AI client call EDA tools and query data received by the Consumer store. It still leaves workflow orchestration to the client. An agent framework is useful when the system needs:
 
 - **Proactive monitoring**: The agent can autonomously and periodically query the Consumer data store and react to anomalies without waiting for a user prompt.
 - **Autonomous planning**: The agent decides which EDA calls to make and in what order based on a high-level goal (e.g., "investigate why wafer defects increased on chamber 3").
@@ -86,7 +86,7 @@ While the MCP adapter (Part 3) enables any MCP-compatible AI client to call EDA 
 
 ## 6.6 Integration with EDA SDK
 
-The agent framework imports the `eda-sdk` package directly as a Python library — no protocol overhead (MCP, REST) in the loop. Each LangChain tool wraps a corresponding `EdaService` async method:
+The agent framework imports `eda-sdk` directly as a Python library, keeping MCP or REST out of the execution path. Each LangChain tool wraps a corresponding `EdaService` async method:
 
 ```python
 # agent/tools/eda_tools.py (conceptual)
@@ -108,12 +108,23 @@ async def query_collected_data(equipment_name: str, time_range: str, param_names
     return [r.to_dict() for r in result]
 ```
 
-This approach has two key advantages over routing through the MCP server:
+Compared with routing through the MCP server, direct SDK integration provides:
 
-- **Zero protocol overhead**: Direct Python method calls avoid serialization/deserialization through MCP or HTTP.
+- **Zero protocol overhead**: Direct Python method calls avoid MCP or HTTP serialization/deserialization.
 - **Full async control**: Agents can await SDK methods with fine-grained timeout and cancellation support, which is difficult to achieve through protocol adapters.
 
-Alternatively, if the agent is built on a framework that natively supports MCP (e.g., Claude Desktop), it can connect to the MCP adapter as a tool provider — the same `EdaService` backs both paths.
+If the chosen agent runtime natively supports MCP, it can still connect to the MCP adapter as a tool provider. Both paths use the same `EdaService` implementation.
+
+**Production Governance Requirement:**
+
+Direct SDK integration does not bypass equipment governance. Agent tool wrappers use the same policy classes as the MCP adapter:
+
+- read-only tools execute under read policy;
+- DCP write tools require write policy, rate limits, and approval hooks;
+- admin/security operations require admin policy and mandatory approval;
+- every tool invocation writes audit records with user identity, agent identity, equipment name, tool argument summary, decision, and result.
+
+For production deployments, direct agent access to `EdaService` is wrapped by `GovernedEdaService` or an equivalent policy-enforcing facade.
 
 ## 6.7 Status
 

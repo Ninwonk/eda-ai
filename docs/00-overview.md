@@ -15,25 +15,26 @@ The goal of this project is to bridge SEMI EDA with modern AI capabilities so th
 
 ### Project Positioning
 
-This project is an **EDA Simulator + AI Integration Validation Platform** — a development and verification environment for exploring how AI agents interact with SEMI EDA interfaces. It is **not** a production-grade EDA application.
+This project defines a **production-grade SEMI EDA Simulator and EDA SDK**, with adapters for AI-facing clients. The simulator is not a physical equipment adapter; from a client's point of view, however, it should behave like production EDA equipment: standards-aligned gRPC interfaces, E132 authentication and authorization, persistent sessions, secure transport, reliable operational data delivery, auditability, and predictable recovery after failures.
 
-Key characteristics of the current scope:
+The first production baseline covers three pieces:
 
-- The EDA server is a **simulator**, not a real equipment adapter.
-- E132 security is simplified (basic ACL, no TLS by default, no certificate management).
-- E90 (Substrate Tracking) and E116 (EPT) are deferred.
-- Manufacturing context (lot/carrier/slot/wafer/substrate/die tracing) is limited to PJ/CJ/RCID/StepID.
-- Agent-level permission boundaries, audit logging, and approval workflows are not yet implemented.
+- An EDA server simulator that implements E125, E132, and E134 against the provided SEMI proto definitions.
+- A production-capable `eda-sdk` that authenticates securely, manages both EDA Client and Consumer roles, collects operational data reliably, and exposes protocol-agnostic domain APIs.
+- A thin MCP adapter that gives AI clients governed access to the SDK, with explicit read/write/admin boundaries instead of unrestricted equipment access.
 
-**Production Hardening Roadmap** (out of current scope, to be addressed before connecting to real equipment):
+**Production Baseline:**
 
-| Area | Gap | Required Work |
-|---|---|---|
-| Security & Auth | Simplified ACL, no TLS | Full E132 security, mTLS, certificate rotation, credential vault |
-| Manufacturing Context | Limited PJ/CJ/RCID/StepID | E90 Substrate Tracking, E116 EPT, full lot/carrier/wafer/die tracing |
-| Agent Governance | No permission model | Read/write tool separation, approval workflows, rate limiting, audit trail |
-| Data Integrity | Single-type `value` field | InfluxDB field type separation, dual timestamps, data quality markers |
-| Compliance | No formal validation | E164 conformance test suite, interoperability testing with real equipment |
+| Area | Baseline |
+|---|---|
+| Security & Auth | E132-style principal/role/privilege ACL, challenge-based session authentication, password rotation, mTLS, certificate rotation, credential vault integration |
+| Authorization | Per-RPC privilege checks across E125, E132, and E134, with structured `UnauthorizedOperationType` responses and SDK exception mapping |
+| Manufacturing Context | First-class context fields for lot/carrier/slot/wafer/substrate/die/job/recipe/step, with E90 and E116 modeled as planned standards extensions |
+| Agent Governance | Read/write/admin tool separation, approval hooks for write/admin operations, rate limiting, and audit trails for AI-triggered actions |
+| Data Integrity | Type-specific InfluxDB fields, equipment and ingestion timestamps, data quality markers, sequence IDs, idempotent writes, persistent retry queue |
+| Reliability | Durable simulator state for ACL/session/DCP/metadata revision, Consumer reconnect handling, bounded buffering, replay and duplicate suppression |
+| Observability | Structured logs, audit logs, metrics, health/readiness endpoints, stream lag, queue depth, auth failure, and DCP performance telemetry |
+| Compliance | Proto compatibility tests, E164 conformance tests, security/authorization tests, and interoperability-oriented integration tests |
 
 The project is divided into four parts:
 
@@ -144,7 +145,7 @@ Proto compilation generates Python modules for both message types and gRPC servi
 
 ### 6.2 Error Handling
 
-All EDA gRPC responses include error information via `oneof error_information` patterns. The system must:
+EDA gRPC responses use `oneof error_information` patterns. The system handles them consistently:
 
 - Map EDA `ErrorType` to structured error responses in both MCP and agent contexts.
 - Handle `UnauthorizedOperationType` by triggering re-authentication or reporting permission issues.
@@ -152,16 +153,21 @@ All EDA gRPC responses include error information via `oneof error_information` p
 
 ### 6.3 Security Considerations
 
-- **Session authentication**: E132 provides ACL-based security with hashed session IDs and salt-based password management. The simulator implements a simplified version; production deployments must implement full E132 security.
-- **TLS**: gRPC channels should support TLS for production use. The simulator defaults to insecure channels for development.
-- **MCP transport security**: When using SSE or Streamable HTTP transport, apply standard API security practices (authentication tokens, HTTPS).
+- **Session authentication**: E132 challenge-based authentication uses `GetEquipmentInformation`, `GetNewSalt`, stored principal credentials, and `EstablishSession.challenge_password_hash`.
+- **Authorization**: E125/E132/E134 RPCs that carry `UnauthorizedOperationType` are guarded by documented privilege requirements before any protected data is returned or state is changed.
+- **ACL management**: Principals, roles, privilege assignments, password rotation, ACL persistence, and protected SecurityAdmin operations are part of the simulator security model.
+- **TLS/mTLS**: Production configurations use mTLS for equipment-facing and Consumer-facing gRPC channels. Insecure channels are reserved for explicitly marked local development profiles.
+- **Credential management**: SDK credentials come from a credential provider or vault abstraction, not from hard-coded YAML secrets.
+- **MCP transport security**: SSE and Streamable HTTP transports are deployed with authentication, HTTPS, rate limiting, and policy enforcement for write/admin tools.
 
 ### 6.4 Logging & Observability
 
-- Structured logging (JSON format) across all components.
-- Log all gRPC calls with request/response summaries (not full payloads for performance).
-- MCP tool invocations logged with parameters and results.
-- Configurable log levels per component.
+- Structured JSON logging is used across components.
+- gRPC calls are logged with request/response summaries; large payloads are not logged in full.
+- MCP tool invocations record argument summaries and outcomes.
+- Log levels are configurable per component.
+- Append-only audit logs cover authentication, authorization failures, ACL changes, session lifecycle, DCP mutations, metadata revision changes, and AI/MCP write/admin operations.
+- Metrics cover active sessions, auth failures, active DCP count, DCR throughput, Consumer stream lag, write queue depth, dropped/replayed records, InfluxDB write failures, and notification delivery.
 
 ### 6.5 Testing Strategy
 
@@ -169,6 +175,9 @@ All EDA gRPC responses include error information via `oneof error_information` p
 - **Integration tests**: MCP server ↔ EDA Simulator end-to-end tool invocations.
 - **Scenario tests**: Run simulation scenarios and verify AI agent behavior.
 - **Proto compatibility tests**: Ensure generated code matches expected service interfaces.
+- **Security tests**: E132 challenge authentication, password rotation, ACL CRUD authorization, unauthorized E125/E134 access, session metadata validation, and mTLS failure cases.
+- **Reliability tests**: SDK restart, equipment restart, Consumer reconnect, InfluxDB outage, buffered replay, duplicate suppression, DCP hibernation, and write queue overflow behavior.
+- **Governance tests**: MCP read/write/admin tool policy, approval hook behavior, rate limiting, and audit trail completeness.
 
 ## 7. Project Structure (Proposed)
 
@@ -195,9 +204,18 @@ eda-ai-project/
 │   │   ├── e132_discovery.py
 │   │   ├── e125_metadata.py
 │   │   └── e134_data_collection.py
+│   ├── security/                    # Production E132 auth/authz support
+│   │   ├── auth_service.py
+│   │   ├── authorization_service.py
+│   │   ├── credential_store.py
+│   │   ├── acl_store.py
+│   │   └── audit_logger.py
 │   ├── model/                       # Equipment model store
 │   │   ├── equipment_store.py
 │   │   └── config_loader.py
+│   ├── persistence/                 # Durable simulator state
+│   │   ├── state_store.py
+│   │   └── delivery_buffer.py
 │   ├── simulation/                  # Simulation engine
 │   │   ├── parameter_simulator.py
 │   │   ├── event_generator.py
@@ -210,6 +228,10 @@ eda-ai-project/
 │   ├── eda_sdk/
 │   │   ├── __init__.py              # Public API: EdaService, load_config
 │   │   ├── service.py               # Service Façade (high-level async API)
+│   │   ├── security/                # SDK credential and TLS providers
+│   │   │   ├── credential_provider.py
+│   │   │   ├── auth_flow.py
+│   │   │   └── tls_config.py
 │   │   ├── client/                  # EDA Client module (gRPC client)
 │   │   │   ├── session_manager.py   # E132 session lifecycle
 │   │   │   ├── metadata_client.py   # E125 metadata queries
@@ -221,7 +243,8 @@ eda-ai-project/
 │   │   │   └── e125_consumer.py     # E125EquipmentMetadataConsumer servicer
 │   │   ├── store/                   # Data Store (InfluxDB + hot cache)
 │   │   │   ├── influxdb_store.py    # InfluxDB write/query wrapper
-│   │   │   └── hot_cache.py         # In-memory hot cache
+│   │   │   ├── hot_cache.py         # In-memory hot cache
+│   │   │   └── durable_queue.py     # SQLite-backed write/replay queue
 │   │   ├── models/                  # Domain model classes (dataclasses)
 │   │   │   ├── equipment.py         # EquipmentNode, ParameterDef, etc.
 │   │   │   ├── session.py           # SessionInfo, ConnectionStatus
@@ -236,6 +259,10 @@ eda-ai-project/
 │   ├── pyproject.toml               # Package metadata
 │   └── requirements.txt
 ├── mcp-server/                      # Part 3 — MCP Adapter (thin shell)
+│   ├── policy/                      # AI-facing governance
+│   │   ├── policy_engine.py
+│   │   ├── approval_provider.py
+│   │   └── audit_sink.py
 │   ├── tools/                       # MCP tool registrations
 │   │   ├── connection_tools.py      # → EdaService.connect/disconnect/...
 │   │   ├── metadata_tools.py        # → EdaService.get_structure/params/...
@@ -263,13 +290,13 @@ eda-ai-project/
 | Milestone | Scope | Dependencies |
 |---|---|---|
 | M1 — Proto Build | Compile all proto files, verify generated Python code | None |
-| M2 — Simulator Foundation | E132 session management, E132 interface discovery, basic equipment model | M1 |
+| M2 — Simulator Security Foundation | E132 interface discovery, full ACL store, challenge authentication, SecurityAdmin baseline, mTLS config | M1 |
 | M3 — Simulator Metadata | E125 metadata services fully operational | M2 |
-| M4 — Simulator Data Collection | E134 DCP lifecycle, parameter value reading | M3 |
-| M5 — SDK Foundation | `eda-sdk` package scaffold, domain models, EDA Client with E132 session lifecycle | M2 |
+| M4 — Simulator Data Collection | E134 DCP lifecycle, authorization, parameter value reading, operational and notification streams | M3 |
+| M5 — SDK Foundation | `eda-sdk` package scaffold, domain models, credential providers, secure E132 session lifecycle | M2 |
 | M6 — SDK Metadata & Data Collection | E125 metadata + E134 DCP management in SDK Client module | M3, M4 |
-| M7 — Simulation Richness | Dynamic parameter simulation, events, scenarios | M4 |
-| M8 — SDK Consumer & Data Store | Consumer gRPC server, InfluxDB integration, data query methods | M6, M7 |
-| M9 — MCP Adapter | MCP tool/resource registration, end-to-end with Simulator ↔ SDK ↔ MCP | M8 |
+| M7 — Simulation Richness | Dynamic parameter simulation, events, scenarios, manufacturing context | M4 |
+| M8 — SDK Consumer & Reliable Data Store | Consumer gRPC server, durable write queue, InfluxDB integration, hot cache, query methods | M6, M7 |
+| M9 — MCP Adapter | Governed MCP tool/resource registration, read/write/admin policy, end-to-end with Simulator ↔ SDK ↔ MCP | M8 |
 | M10 — Agent Exploration | LangChain integration importing eda-sdk directly | M6 |
 | M11 — Agent Workflows | Multi-step autonomous agent workflows | M8, M10 |

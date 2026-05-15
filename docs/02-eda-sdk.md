@@ -9,13 +9,13 @@
 
 ## 4.1 Objective
 
-Build a **protocol-agnostic EDA business SDK** (`eda-sdk`) that encapsulates all EDA Client, Consumer, and data storage logic as a standalone Python package with zero dependency on any specific upper-layer protocol.
+Build a **protocol-agnostic EDA business SDK** (`eda-sdk`) that packages EDA Client, Consumer, and data storage behavior into a standalone Python library, without coupling it to any upper-layer protocol.
 
-This separation ensures that:
+This boundary keeps the integration model simple:
 
-- The same EDA business logic can be consumed through MCP, REST, CLI, or direct Python import without code duplication.
-- Switching or adding an upper-layer protocol (e.g., REST API, LangChain tool wrappers) requires only writing a new thin adapter, not reimplementing EDA interactions.
-- The `agent/` module (Part 4) can import `eda-sdk` directly as a library, bypassing any protocol overhead entirely.
+- MCP, REST, CLI, and direct Python callers reuse the same EDA business logic.
+- Adding a new protocol surface, such as a REST API or LangChain tool wrapper, means writing a thin adapter rather than reimplementing EDA interactions.
+- The `agent/` module in Part 4 can import `eda-sdk` directly when protocol overhead is not needed.
 
 ## 4.2 Technology Stack
 
@@ -25,12 +25,14 @@ This separation ensures that:
 | gRPC | `grpcio` | Matches the EDA proto definitions |
 | Time-Series DB | InfluxDB 2.x + `influxdb-client` | Purpose-built for time-series data; native retention policies, downsampling, and Flux query language |
 | Data Models | `dataclasses` or `pydantic` | Typed, serializable domain objects independent of protobuf |
+| Credential Store | Vault/env/file provider abstraction | Keeps passwords, tokens, and certificate references out of business logic |
+| Durable Queue | SQLite-backed write/replay queue | Preserves Consumer data during InfluxDB outages and SDK restarts |
 
 ## 4.3 Architecture
 
 ### 4.3.1 Layered Architecture Overview
 
-The system follows a three-layer architecture where the EDA SDK sits at the center, and adapters are interchangeable thin shells on top:
+The system uses a three-layer structure. The EDA SDK sits in the middle; adapters remain thin, interchangeable shells above it:
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
@@ -77,9 +79,9 @@ The system follows a three-layer architecture where the EDA SDK sits at the cent
 
 ### 4.3.2 Key Design Principles
 
-- **SDK exposes pure Python API**: All public methods are async functions returning typed dataclass/pydantic objects — no protobuf messages, no MCP types in the public interface.
+- **SDK exposes pure Python API**: Public methods are async functions returning typed dataclass/pydantic objects; protobuf messages and MCP types stay out of the public interface.
 - **Protobuf isolation**: Protobuf message construction/parsing is encapsulated inside the SDK. Adapters and external callers never touch `_pb2` modules directly.
-- **Adapter is a mapping layer**: Each adapter maps its protocol's request format (MCP tool call, HTTP request, function call) to an SDK method invocation, and maps the SDK's return objects back to the protocol's response format (MCP tool result, JSON response, Python object).
+- **Adapter is a mapping layer**: Each adapter maps its protocol request format (MCP tool call, HTTP request, function call) to an SDK method, then maps SDK return objects back to that protocol's response format.
 - **Configuration injection**: The SDK accepts a configuration dict/object at initialization. Adapters load their own protocol-specific config and pass the SDK portion through.
 
 ## 4.4 Service Facade API
@@ -90,12 +92,13 @@ The SDK's public interface is a single `EdaService` class that provides high-lev
 
 | Method | Parameters | Returns | Description |
 |---|---|---|---|
-| `connect(equipment_name)` | equipment name or config | `SessionInfo` | Establish E132 session, start Consumer, confirm connection |
+| `connect(equipment_name)` | equipment name or config | `SessionInfo` | Establish authenticated E132 session, start Consumer, confirm connection |
 | `disconnect(equipment_name)` | equipment name | `None` | Close session, stop Consumer streams for this equipment |
 | `health_check(equipment_name)` | equipment name | `HealthStatus` | Call `IsEquipmentServerAlive` |
 | `get_equipment_info(equipment_name)` | equipment name | `EquipmentInfo` | Equipment identification details |
 | `discover_interfaces(equipment_name)` | equipment name | `list[InterfaceInfo]` | Supported EDA interfaces |
 | `list_connections()` | — | `list[ConnectionStatus]` | All configured equipment and their status |
+| `rotate_acl_password(equipment_name, credential_ref)` | equipment name + new credential reference | `None` | Call `ChangeACLPassword` using configured credential provider |
 
 ### 4.4.2 Metadata Operations
 
@@ -143,10 +146,39 @@ The Client module manages outbound gRPC connections to equipment EDA servers. It
 **Responsibilities:**
 
 - Maintain a connection registry mapping equipment names to gRPC channels and session state.
-- Implement E132 session lifecycle: establish, keepalive (SessionUsageStream ping), close, reconnect on failure.
+- Implement E132 session lifecycle: challenge authentication, establish, keepalive (SessionUsageStream ping), close, reconnect on failure.
+- Load client credentials and TLS material through provider interfaces.
 - Implement E125 metadata queries: translate Facade calls into protobuf requests, parse responses into domain objects.
 - Implement E134 DCP management: plan CRUD, parameter reads.
 - Handle gRPC errors and translate them into typed SDK exceptions (`EdaSessionError`, `EdaTimeoutError`, etc.).
+
+**Credential and Authentication Flow:**
+
+Callers do not pass plaintext credentials through tool arguments. Credentials are resolved from configuration:
+
+| Config Item | Purpose |
+|---|---|
+| `client_id` | E132 principal/client identity |
+| `equipment_id` | Expected equipment identity |
+| `credential_provider` | `env`, `file`, `vault`, or custom provider |
+| `credential_ref` | Provider-specific reference to the ACL password/secret |
+| `hash_algorithm` | Algorithm and version used to compute E132 password/challenge hashes |
+| `tls_profile` | CA bundle, client certificate, client key, server name, and mTLS policy |
+
+`connect()` runs the E132 challenge sequence:
+
+1. Call `GetEquipmentInformation(equipment_id, client_id)`.
+2. Resolve the ACL password through the credential provider.
+3. Compute `challenge_password_hash` from the returned salt, challenge token, password, and configured algorithm.
+4. Call `EstablishSession` with the computed challenge hash and destination settings.
+5. Store the returned session ID in memory and attach session metadata to all session-bound unary and streaming RPCs.
+6. Start `SessionUsageStream` and Consumer services.
+
+Authentication failures map to typed exceptions such as `EdaAuthenticationError`, `EdaAuthorizationError`, `EdaCredentialExpiredError`, and `EdaAccountLockedError` when the returned error information supports that distinction.
+
+**Secure Transport:**
+
+Production SDK profiles use mTLS by default. The SDK validates the equipment server certificate chain, expected server name/SAN, certificate expiry, and configured CA roots. Consumer gRPC endpoints also support mTLS so equipment can authenticate the SDK's Consumer identity during `ConfirmConnection` and stream establishment. Insecure transport is limited to an explicit `local_dev` profile.
 
 **Multi-Equipment Support:**
 
@@ -164,25 +196,25 @@ The Client module manages outbound gRPC connections to equipment EDA servers. It
 
 **Reconnection Strategy (Equipment Restart):**
 
-When the SDK detects that the `SessionUsageStream` has broken (equipment restarted or network failure):
+When `SessionUsageStream` breaks because of equipment restart or network failure, the SDK reconnects as follows:
 
 1. The SDK attempts to re-establish the gRPC channel with exponential backoff.
-2. Once the channel is restored, the SDK calls `EstablishSession` to create a **new** session — it does not attempt to resume the old session ID. Rationale: the SDK has no guarantee that the equipment's persisted session state is intact or that the old session ID is still valid after an arbitrary failure.
+2. Once the channel is restored, the SDK first checks whether the prior session can be safely resumed according to the configured equipment profile. If not, it calls `EstablishSession` to create a new authenticated session.
 3. If a Consumer endpoint is configured, the equipment will re-issue `ConfirmConnection` to verify the Consumer is reachable.
 4. All previously active DCP references held by the SDK are invalidated. The SDK queries `GetDefinedPlanIds` and `GetActivePlanIds` after reconnection to rebuild its internal view of plan states.
 5. If DCPs were active before disconnection and the equipment preserved them across restart, the SDK resumes receiving data through the Consumer streams without needing to re-activate those plans.
 
 **SDK Restart Recovery:**
 
-The SDK does **not** persist session state to disk. On SDK (or MCP adapter) restart, all in-memory session state is lost. The recovery sequence is:
+By default, the SDK does not persist raw session credentials or plaintext session state to disk. For deployments that need continuity, an optional encrypted checkpoint store can persist non-secret session metadata, known active DCP IDs, last received sequence numbers, and Consumer endpoint identity. Recovery then follows this sequence:
 
 1. The Consumer gRPC server restarts and begins accepting connections on its configured port.
 2. On the first Facade method call (or if `auto_connect: true` is configured), the SDK establishes a **new** session with the equipment via `EstablishSession`.
 3. The equipment detects the new Consumer endpoint (or the same endpoint now accepting connections again) and calls `ConfirmConnection`.
-4. The SDK queries the equipment to discover any pre-existing DCPs that may still be active from the previous session. If found, the equipment will resume pushing data to the Consumer once the notification/operational streams are re-established.
+4. The SDK queries the equipment for pre-existing DCPs that may still be active from the previous session. If any are found, the equipment resumes pushing data to the Consumer after the notification/operational streams are re-established.
 5. **Orphan session cleanup on equipment side**: The old session (from before SDK restart) will eventually time out on the equipment when the `SessionUsageStream` ping fails. The equipment is responsible for closing orphan sessions after the configured ping timeout. See Simulator documentation §3.4.3.2 for details.
 
-> **Design decision — no SDK-side session persistence**: Persisting session state on the SDK side adds complexity (stale state after equipment-side expiry, session ID conflicts) with limited benefit. The SDK's "establish new + discover existing plans" approach is simpler and more robust for a development/validation platform. Production deployments connecting to real equipment may revisit this decision if session establishment is expensive or rate-limited.
+> **Design decision**: The SDK does not persist ACL passwords, derived challenge hashes, or private keys. Optional checkpoint persistence stores only non-secret operational state and is encrypted at rest when enabled.
 
 ## 4.6 EDA Consumer Module
 
@@ -207,11 +239,15 @@ The Consumer module hosts a gRPC server that equipment connects to for pushing o
 5. **Data storage**: The Consumer parses incoming protobuf messages into domain objects and writes them to the Data Store.
 6. **Query**: Any caller (adapter or direct Python) invokes Facade query methods, which read from the Data Store.
 
+**Consumer Security:**
+
+The Consumer server supports mTLS and checks inbound equipment connections against the equipment identity associated with the active session. `ConfirmConnection` requests and Consumer streams are rejected when certificate identity, equipment ID, or session metadata do not match the connection registry.
+
 **DCP Notification Path:**
 
-DCP lifecycle notifications (plan defined/activated/deactivated/deleted, hibernation, performance warnings) are received automatically by the Consumer through `ConsumerDataCollectionNotificationUsageStream` — no explicit subscribe API is needed, as the notification stream is established when the session is created with an `operational_destination` / `notification_destination` pointing to the Consumer.
+DCP lifecycle notifications (plan defined/activated/deactivated/deleted, hibernation, performance warnings) arrive through `ConsumerDataCollectionNotificationUsageStream`. No separate subscribe API is needed because the notification stream is established with the session when `operational_destination` / `notification_destination` points to the Consumer.
 
-Incoming notifications are parsed into domain objects and written to the Data Store (InfluxDB `eda_notifications` bucket + hot cache). Upper layers query these notifications through the Facade's `query_notifications(equipment_name, type?, time_range?)` method, filtering by notification type (e.g., `dcp_activation_notification`, `dcp_hibernation_notification`) and time range. The SDK does not expose a separate `subscribe_collection_notifications()` method — the Consumer handles subscription lifecycle internally as part of session management.
+Incoming notifications are parsed into domain objects and written to the Data Store (InfluxDB `eda_notifications` bucket + hot cache). Upper layers query them through `query_notifications(equipment_name, type?, time_range?)`, filtering by notification type such as `dcp_activation_notification` or `dcp_hibernation_notification` and by time range. The SDK does not expose `subscribe_collection_notifications()`; the Consumer owns that lifecycle as part of session management.
 
 ## 4.7 Data Store
 
@@ -225,16 +261,14 @@ EDA equipment data is inherently time-series — parameter values sampled at reg
 
 | Bucket | Measurement | Tags | Fields | Retention |
 |---|---|---|---|---|
-| `eda_dcr` | `collected_data` | `equipment_name`, `plan_id`, `parameter_name`, `locator` | `value` (float/int/string/bool), `unit` | Configurable (default: 30 days) |
-| `eda_events` | `equipment_events` | `equipment_name`, `event_id`, `event_type`, `scope` | `description`, `source_state`, `target_state` | Configurable (default: 90 days) |
-| `eda_exceptions` | `equipment_exceptions` | `equipment_name`, `exception_name`, `severity` | `condition`, `state` (set/cleared) | Configurable (default: 90 days) |
-| `eda_notifications` | `dcp_notifications` | `equipment_name`, `plan_id`, `notification_type` | `details` | Configurable (default: 30 days) |
+| `eda_dcr` | `collected_data` | `equipment_name`, `plan_id`, `parameter_name`, `locator`, `quality` | `value_float`, `value_int`, `value_string`, `value_bool`, `unit`, `sequence_number`, `report_id`, `received_at`, `is_replay` | Configurable (default: 30 days) |
+| `eda_events` | `equipment_events` | `equipment_name`, `event_id`, `event_type`, `scope`, `quality` | `description`, `source_state`, `target_state`, `sequence_number`, `received_at` | Configurable (default: 90 days) |
+| `eda_exceptions` | `equipment_exceptions` | `equipment_name`, `exception_name`, `severity`, `quality` | `condition`, `state` (set/cleared), `sequence_number`, `received_at` | Configurable (default: 90 days) |
+| `eda_notifications` | `dcp_notifications` | `equipment_name`, `plan_id`, `notification_type`, `quality` | `details`, `sequence_number`, `notification_id`, `received_at` | Configurable (default: 30 days) |
 
-Tags are indexed for fast filtering; fields store the actual measurement values. InfluxDB timestamps come from the equipment's own clock to preserve temporal accuracy.
+Tags are reserved for fast filtering. Fields carry measurement values and high-cardinality metadata. InfluxDB timestamps use the equipment clock to preserve event timing, while `received_at` stays a field to avoid high-cardinality tag growth.
 
-> **Implementation constraint — field type separation**: InfluxDB does not allow mixed field types within the same measurement+field name combination. Since EDA parameter values can be float, int, string, or bool, the `value` field shown above must be split into type-specific fields during implementation: `value_float`, `value_int`, `value_string`, `value_bool`. Only the applicable field is populated per data point; the others are left null. Alternatively, parameters can be partitioned into separate measurements by value type. This avoids InfluxDB field type conflicts that would otherwise cause write rejections on long-running systems.
->
-> Additionally, each data point should carry dual timestamps: `_time` (equipment clock, used as InfluxDB's primary timestamp) and a `received_at` tag or field (SDK/Consumer ingestion time). This supports diagnosing clock drift between equipment and host.
+Each data point populates only the applicable typed value field; the other value fields remain null. Records carry dual timestamps: `_time` from the equipment clock, used as InfluxDB's primary timestamp, and `received_at` from SDK/Consumer ingestion time. This makes clock drift between equipment and host visible.
 
 ### 4.7.3 In-Memory Hot Cache
 
@@ -248,9 +282,14 @@ A bounded in-memory cache sits in front of InfluxDB for the most recent data win
 ### 4.7.4 Write Path
 
 1. Consumer receives `NewData` / event / notification from the equipment stream.
-2. Data is written to the in-memory hot cache immediately (for instant query availability).
-3. Data is asynchronously batched and written to InfluxDB via the `influxdb-client` write API with configurable batch size and flush interval.
-4. Write failures are retried with exponential backoff; if InfluxDB is temporarily unavailable, the hot cache continues serving recent data while writes are queued.
+2. Data is normalized into domain records with sequence number, record ID, equipment timestamp, `received_at`, and quality marker.
+3. Data is written to a durable SQLite-backed write queue before being acknowledged to the in-memory hot cache.
+4. Data is written to the in-memory hot cache for instant query availability.
+5. Data is asynchronously batched and written to InfluxDB via the `influxdb-client` write API with configurable batch size and flush interval.
+6. Write failures are retried with exponential backoff. If InfluxDB is unavailable, the durable queue preserves records across SDK restarts up to the configured capacity.
+7. Queue overflow follows a configured policy: pause ingestion, drop oldest with quality notification, or fail the affected Consumer stream.
+
+Writes are idempotent on `(equipment_name, plan_id, parameter_name, sequence_number, report_id)`. Replayed records either update existing points or are suppressed as duplicates, depending on the configured conflict policy.
 
 ### 4.7.5 Query Path
 
@@ -294,25 +333,50 @@ The SDK defines a set of **domain model classes** (Python dataclasses or pydanti
 eda_sdk:
   equipment_connections:
     - name: "HB-C2W-9000-A"
+      equipment_id: "HB-C2W-9000"
       host: "localhost"
       port: 50051
-      tls: false
+      security_profile: "production"
+      client_id: "eda-sdk-client-a"
+      credential_provider:
+        type: "vault"
+        ref: "secret/eda/hb-c2w-9000/client-a"
+      tls:
+        enabled: true
+        mtls: true
+        ca_cert: "${EDA_CA_CERT}"
+        client_cert: "${EDA_CLIENT_CERT}"
+        client_key: "${EDA_CLIENT_KEY}"
+        server_name: "hb-c2w-9000.local"
       auto_connect: true
       session:
         notification_destination: "CONSUMER"
         operational_destination: "CONSUMER"
         ping_interval_seconds: 30
     - name: "HB-C2W-9000-B"
+      equipment_id: "HB-C2W-9000-B"
       host: "localhost"
       port: 50052
-      tls: false
+      security_profile: "local_dev"
+      tls:
+        enabled: false
       auto_connect: false
 
   consumer:
     grpc_server:
       host: "0.0.0.0"
       port: 50100
-      tls: false
+      tls:
+        enabled: true
+        mtls: true
+        ca_cert: "${EDA_CA_CERT}"
+        server_cert: "${EDA_CONSUMER_CERT}"
+        server_key: "${EDA_CONSUMER_KEY}"
+
+  session_checkpoint:
+    enabled: true
+    path: "./state/session_checkpoint.sqlite"
+    encryption_key_ref: "secret/eda/sdk/session-checkpoint-key"
 
   influxdb:
     url: "http://localhost:8086"
@@ -337,6 +401,13 @@ eda_sdk:
       interval: "1m"
       aggregates: ["mean", "min", "max", "stddev"]
 
+  durable_queue:
+    enabled: true
+    path: "./state/write_queue.sqlite"
+    max_records: 1000000
+    overflow_policy: "pause_ingestion"
+    replay_batch_size: 1000
+
   hot_cache:
     window_minutes: 5
     warm_on_startup: true
@@ -349,13 +420,13 @@ eda_sdk:
 ## 4.10 Implementation Phases
 
 **Phase 1 — SDK Foundation:**
-`eda-sdk` package scaffold. Domain model classes. EDA Client module with E132 session lifecycle (connect, disconnect, health check, interface discovery). SDK configuration loading.
+`eda-sdk` package scaffold, domain model classes, credential provider abstraction, TLS/mTLS configuration, EDA Client module with E132 challenge authentication, session lifecycle, health check, interface discovery, and SDK configuration loading.
 
 **Phase 2 — SDK Metadata:**
 E125 metadata operations in the Client module. Protobuf ↔ domain model transformers for equipment structure, parameters, state machines, events, exceptions.
 
 **Phase 3 — SDK Data Collection:**
-E134 DCP management in the Client module (define, activate, deactivate, delete, parameter reads). Service Facade wired to all Client operations.
+E134 DCP management in the Client module: define, activate, deactivate, delete, parameter reads, and performance status. The Service Facade is wired to Client operations with authorization error mapping and DCP state reconstruction.
 
 **Phase 4 — SDK Consumer & Data Store:**
-Consumer gRPC server module (E134, E132, E125 Consumer services). InfluxDB integration with in-memory hot cache. Data query methods in the Facade. Downsampling tasks.
+Consumer gRPC server module (E134, E132, E125 Consumer services) with mTLS identity validation, durable write queue, InfluxDB integration, in-memory hot cache, idempotent replay, Facade query methods, and downsampling tasks.

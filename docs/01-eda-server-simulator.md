@@ -76,7 +76,7 @@ This module enables clients to discover the equipment's physical/logical structu
 
 **EquipmentMetadataManager Interface:**
 
-Implement the `E125EquipmentMetadataManagement` gRPC servicer with the following capabilities:
+The `E125EquipmentMetadataManagement` gRPC servicer provides these capabilities:
 
 - `GetEquipmentStructure`: Return the full equipment hierarchy conforming to the E120 standard. The response contains the tree rooted at the Equipment node, with child Modules (EFEM, BondingModule), their Subsystems, and leaf Components. Each node carries its `EquipmentElementId` (name + type) as defined in `semi_e120-02-1225.proto`.
 - `GetParameters` / `GetStateMachines` / `GetSimpleEvents` / `GetExceptions`: Serve metadata definitions from the Equipment Model Store. Each query accepts a `Locator` that identifies the target equipment node in the hierarchy (e.g., `Equipment/BondingModule/BondHead/ForceController`).
@@ -91,69 +91,146 @@ All metadata entities are associated to specific equipment nodes via the E125 Lo
 - For each node, the simulator attaches the relevant metadata definitions: parameter definitions (with `ParameterType`, engineering units, value constraints, and transient nature flag), `SimpleEventType` definitions, `StateMachineType` definitions (with states and valid transitions), and `ExceptionType` definitions.
 - The Locator path (e.g., `Equipment/EFEM/Aligner/RotationAxis`) uniquely identifies where each metadata entity is mounted, enabling clients to query metadata at any granularity level in the hierarchy.
 
-#### 3.4.3.2 Authentication and Persistent Sessions (E132)
+#### 3.4.3.2 Authentication, Authorization, and Persistent Sessions (E132)
 
-This module handles interface discovery, session establishment with ACL verification, session lifecycle management, and connection confirmation to Consumer endpoints.
+This module covers interface discovery, challenge-based authentication, ACL authorization, session lifecycle management, and Consumer endpoint confirmation. In production profiles, the simulator follows E132 security semantics instead of relying on a simple client-ID allow list.
 
 **Interface Discovery (No Authentication Required):**
 
-Implement the `E132InterfaceDiscovery` gRPC servicer:
+The `E132InterfaceDiscovery` servicer exposes the entry point used before a session exists:
 
-- `GetInterfaces`: Allow clients to query the list of supported EDA interfaces (E125, E132, E134) along with their gRPC service endpoints and version information, without requiring an established session. This is the entry point for any client connecting to the simulator for the first time.
+- `GetInterfaces`: Returns the supported EDA interfaces (E125, E132, E134), their gRPC service endpoints, and version information without requiring an established session.
+
+**Security Stores and Services:**
+
+The E132 implementation separates security concerns into the following components:
+
+| Component | Responsibility |
+|---|---|
+| `CredentialStore` | Persist principals, per-principal salt, password hash, hash algorithm version, password rotation timestamp, failed-attempt counters, and lockout state |
+| `AclStore` | Persist roles, privileges, role assignments, and privilege assignments using the E132 `PrincipalType`, `RoleType`, `RoleAssignmentType`, and `PrivilegeAssignmentType` structures |
+| `AuthService` | Implements `GetEquipmentInformation`, `GetNewSalt`, `ChangeACLPassword`, and `EstablishSession` challenge validation |
+| `AuthorizationService` | Enforces per-RPC privilege requirements and creates `UnauthorizedOperationType` responses |
+| `SessionRegistry` | Maintains active, disconnected, frozen/restored, and closing session records |
+| `AuditLogger` | Writes append-only audit records for authentication, authorization, ACL changes, session lifecycle, DCP mutations, and security configuration changes |
+
+Security stores are durable by design. SQLite is the default production backend for the simulator; file-backed YAML remains useful for local fixtures, but is not used for mutable production ACL state.
+
+**Authentication Flow:**
+
+1. The SDK calls `GetEquipmentInformation(equipment_id, client_id)`.
+2. The simulator checks that the equipment ID is known and that the client ID resolves to a configured principal.
+3. The response includes a per-request `challenge_token` and the principal's current salt. Challenge tokens are random, single-use, short-lived, and kept server-side until they are consumed or expire.
+4. The SDK computes `challenge_password_hash` from the configured hash algorithm, returned salt, challenge token, and credential provider secret.
+5. The SDK calls `EstablishSession` with `client_id`, `challenge_password_hash`, operational/notification destinations, and endpoint information.
+6. The simulator verifies the challenge token, password hash, client lockout state, session limit policy, endpoint validity, and destination validity.
+7. If validation succeeds, the new session records the authenticated principal, resolved roles, effective privileges, endpoint, destinations, and authentication method.
+8. If validation fails, the response carries the appropriate E132 `ErrorType` or `UnauthorizedOperationType`; failed-attempt counters and audit records are updated when applicable.
+
+Hash algorithm names, iteration/work factor, challenge TTL, failed-attempt thresholds, and lockout durations are configuration-driven and versioned, so credential migration does not force all clients to rotate at the same time.
+
+**Authorization Model:**
+
+Any RPC that exposes protected data or changes equipment state is checked against the privilege matrix before processing. If the authenticated principal lacks permission, the simulator returns `UnauthorizedOperationType` with the missing privilege IDs.
+
+Minimum privilege IDs:
+
+| Privilege | Applies To |
+|---|---|
+| `session.establish` | `EstablishSession` |
+| `session.close.self` | Closing the caller's own session |
+| `session.close.any` | Closing another client's session |
+| `session.endpoint.change` | `InitiateChangeSessionEndpoint` |
+| `metadata.read` | E125 metadata queries |
+| `metadata.subscribe` | E125 metadata notification streams |
+| `data.read.current` | `GetParameterValues`, `GetCurrentSetExceptions`, `GetCurrentDateTime` |
+| `dcp.define` | `DefinePlan` |
+| `dcp.activate` | `ActivatePlan` |
+| `dcp.deactivate` | `DeactivatePlan` |
+| `dcp.delete` | `DeletePlan` |
+| `dcp.read` | `GetDefinedPlanIds`, `GetPlanDefinition`, `GetActivePlanIds`, `GetCurrentPerformanceStatus` |
+| `objtype.read` | `GetObjTypeInstanceIds`, `GetObjTypeAttributes` |
+| `security.read` | `GetDefinedPrivileges`, `GetACL`, `GetActiveSessions`, `GetMaxSessions`, `GetSessionPingSettings` |
+| `security.admin` | `AddACLEntry`, `DeleteACLEntry`, `SetMaxSessions`, `SetSessionPingSettings` |
+| `security.password.change.self` | `ChangeACLPassword` for the caller's own principal |
+| `security.password.change.any` | Administrative password reset for another principal, if supported |
+
+The default bootstrap configuration creates one emergency admin principal, disabled by default, plus one operator role. Bootstrap credentials are rotated before the simulator accepts non-local connections.
 
 **Session State Machine:**
 
-Implement the `E132SessionManagement` gRPC servicer with full session lifecycle support:
+The `E132SessionManagement` servicer owns the full session lifecycle:
 
-- `EstablishSession`: Accept session requests from clients. The simulator performs the following steps: (1) validate the client identity against a simulated ACL (Access Control List) that defines allowed client IDs and their permission levels; (2) check whether the maximum concurrent session limit has been reached; (3) if validation passes, create a new session record with a unique `SessionId`, record the client's endpoint information, and transition the session to the `Established` state; (4) return the session token and equipment information to the client.
+- `EstablishSession`: Accepts session requests from clients, validates the challenge password hash, verifies `session.establish`, checks endpoint and destination settings, enforces maximum session policy, creates a unique `SessionId`, records the client's endpoint information, and transitions the session to the `Established` state.
 - `CloseSession`: Gracefully terminate a session, releasing associated resources and removing the session from the active session registry.
 - `IsEquipmentServerAlive`: Respond to heartbeat checks, confirming that the simulator is operational.
 - `GetEquipmentInformation`: Return equipment identity and capability information for the current session.
-- `SessionUsageStream`: Maintain a bidirectional streaming RPC for session-level ping/pong keepalive and asynchronous session notifications. The simulator monitors stream health and marks sessions as disconnected if the stream breaks.
+- `SessionUsageStream`: Maintain a bidirectional streaming RPC for session-level ping/pong keepalive and asynchronous session notifications. The simulator validates session metadata on stream creation, monitors stream health, and marks sessions as disconnected if the stream breaks.
 
 **ACL and Security Administration:**
 
-Implement the `E132SecurityAdmin` gRPC servicer:
+The `E132SecurityAdmin` servicer exposes ACL and security administration:
 
-- Provide simplified ACL management suitable for development and testing scenarios. The ACL configuration defines which client identifiers are authorized to establish sessions and what permission levels they hold.
-- Support configurable maximum concurrent session count. Reject `EstablishSession` requests that would exceed this limit with an appropriate error response.
+- `GetDefinedPrivileges`: Return the configured privilege catalog.
+- `GetACL`: Return principal, role, role-assignment, and privilege-assignment entries for callers with `security.read`.
+- `AddACLEntry`: Add role assignments or privilege assignments for callers with `security.admin`; reject unrecognized privileges via `UnrecognizedPrivilegeType`.
+- `DeleteACLEntry`: Delete role or privilege assignments for callers with `security.admin`; prevent deleting the last active admin path unless an explicit break-glass override is configured.
+- `GetActiveSessions`: Return active session records for callers with `security.read`.
+- `SetMaxSessions` / `GetMaxSessions`: Manage global and optional per-principal session limits.
+- `SetSessionPingSettings` / `GetSessionPingSettings`: Manage keepalive policy.
+- `GetNewSalt`: Return a new salt for password rotation or credential provisioning.
+- `ChangeACLPassword`: Rotate the caller's ACL password after authorization; write `AclPasswordChangedNotificationType` to affected session streams.
+
+SecurityAdmin mutations are audited with before/after summaries and the authenticated principal ID. Audit records never store plaintext passwords or full password hashes.
+
+**Transport Security:**
+
+Production profiles use mTLS for inbound simulator gRPC services and outbound Consumer connections. Client certificates are validated against configured CA roots; subject/SAN values are matched against principal or endpoint policy, and certificate expiration is exported as a metric. Insecure gRPC is available only when `security.profile: local_dev` is explicitly set.
+
+**gRPC Metadata Requirements:**
+
+Session-bound unary and streaming RPCs carry session metadata. The simulator validates the session ID or session ID hash, according to the proto usage pattern, before authorization checks. Missing, expired, frozen, or unrecognized sessions are reported through the standard E132/E125/E134 error field for the target RPC.
 
 **Persistent Storage for Session Recovery:**
 
-- Implement a simulated "non-volatile storage" mechanism (file-based or SQLite) that persists active session records to disk.
-- On simulator restart, reload persisted session records so that previously established sessions can be recovered without requiring clients to re-authenticate. This simulates the E132 requirement that equipment must maintain session state across power cycles.
-- Persisted data includes: session ID, client identity, client endpoint, session state, creation timestamp, and associated DCP references.
+- Use non-volatile storage, with SQLite as the default production backend.
+- Persist ACL entries, credential metadata, active session records, DCP definitions, active DCP state, metadata revision, performance state, pending notifications, and buffered delivery records.
+- On simulator restart, reload persisted records and mark previously active sessions as frozen/disconnected until the client re-establishes the `SessionUsageStream` or opens a new session.
+- Persisted session data includes: session ID, client identity, authenticated principal, effective roles/privileges, client endpoint, session state, creation timestamp, last ping timestamp, and associated DCP references.
 
 **Orphan Session Detection and Cleanup:**
 
-When a client (SDK/Consumer) restarts without closing its session, the simulator must detect and clean up the orphan:
+When a client (SDK/Consumer) restarts without closing its session, the simulator treats the old session as an orphan and cleans it up deterministically:
 
-- The simulator monitors `SessionUsageStream` health per session. If the stream breaks and no ping is received within the configured timeout (default: 3× ping interval), the simulator marks the session as `Disconnected`.
+- `SessionUsageStream` health is monitored per session. If the stream breaks and no ping is received within the configured timeout (default: 3× ping interval), the session is marked `Disconnected`.
 - A `Disconnected` session enters a grace period (configurable, default: 60 seconds). During this period, the client may reconnect and re-establish the `SessionUsageStream` under the same session ID to resume operations.
-- If the grace period expires without reconnection, the simulator closes the orphan session: associated DCPs targeting the disconnected client/consumer are deactivated, consumer push channels are closed, and the session record is removed from both memory and persistent storage.
-- When a client establishes a **new** session from the same client identity while an old session still exists (common after SDK restart), the simulator closes the old session automatically before accepting the new one. This prevents session accumulation from repeated restarts.
+- If the grace period expires without reconnection, the orphan session is closed: associated DCPs targeting the disconnected client/consumer are deactivated, consumer push channels are closed, and the session record is removed from memory and persistent storage.
+- When a client establishes a **new** session from the same client identity while an old session still exists (common after SDK restart), the old session is closed before the new one is accepted. This prevents repeated restarts from accumulating stale sessions.
 
 **Consumer Reconnection Verification:**
 
-When the simulator detects that a Consumer endpoint has become unreachable (stream broken or `ConfirmConnection` fails during reconnection):
+When a Consumer endpoint becomes unreachable (stream break or failed `ConfirmConnection` during reconnect), the simulator follows the recovery path below:
 
-- Active DCPs targeting that Consumer are transitioned to a suspended state — sampling continues internally but data delivery is paused and buffered up to a configurable limit.
-- The simulator periodically re-attempts `ConfirmConnection` on the Consumer endpoint with exponential backoff.
-- If `ConfirmConnection` succeeds (Consumer has restarted and is accepting connections), the simulator re-establishes the data push streams and delivers any buffered data.
+- Active DCPs targeting that Consumer move to a suspended state: sampling continues internally, while delivery is paused and buffered up to a configurable limit.
+- `ConfirmConnection` is retried with exponential backoff.
+- If `ConfirmConnection` succeeds after the Consumer restarts, data push streams are re-established and buffered data is delivered.
 - If the Consumer remains unreachable after the maximum retry window (configurable, default: 5 minutes), the affected DCPs are deactivated and a `dcp_deactivation_notification` with reason `consumer_unreachable` is sent to the client via the `DataCollectionNotificationUsageStream`.
+- Buffered operational data is persisted with a monotonic per-plan sequence number. Replay preserves order per plan and marks records as replayed so the Consumer can suppress duplicates.
+- If the buffer reaches its configured durable capacity, the plan's overflow policy is applied: `deactivate_plan`, `drop_oldest`, or `drop_newest`. Dropped data is counted, audited, and announced through a notification with a data-quality reason.
 
 **Connection Confirmation to Consumer:**
 
-- When a DCP specifies a Consumer as the data recipient (rather than the Client itself), the simulator must verify that the Consumer endpoint is reachable before activating the plan.
-- Implement outbound gRPC client logic: the simulator calls `ConfirmConnection` on the Consumer's gRPC endpoint, passing its own identity and session context. Only if the Consumer responds successfully does the simulator proceed with DCP activation targeting that Consumer.
+- When a DCP sends data to a Consumer rather than the Client stream, the Consumer endpoint is verified before plan activation.
+- The simulator acts as an outbound gRPC client and calls `ConfirmConnection` on the Consumer endpoint with its own identity and session context. DCP activation proceeds only after a successful response.
+- Production profiles require mTLS for Consumer connections. `ConfirmConnection` success is not sufficient by itself; the Consumer certificate also has to chain to a trusted CA and match the endpoint identity recorded in the session.
 
 #### 3.4.3.3 Data Collection Plan (DCP) Scheduling (E134)
 
-This module manages the full lifecycle of Data Collection Plans and provides the internal trigger engine that controls when data sampling starts and stops.
+This module manages the Data Collection Plan lifecycle and the internal trigger engine that starts and stops sampling.
 
 **DCP Lifecycle State Model:**
 
-A DCP transitions through the following states, managed by the simulator:
+A DCP moves through the following simulator-managed states:
 
 ```
   DefinePlan        ActivatePlan       (trigger met)       DeactivatePlan
@@ -189,19 +266,29 @@ The following table clarifies how each internal DCP state maps to E134 RPC respo
 
 **DCP Management Interface:**
 
-Implement the `E134DataCollectionManagement` gRPC servicer with the following operations:
+The `E134DataCollectionManagement` servicer provides the following operations:
 
-- `DefinePlan`: Accept a DCP definition from the client. The definition specifies: a unique plan name, the list of parameters to collect (each identified by Locator + parameter name), the sampling method and frequency, trigger conditions for activation/deactivation, and the data destination (Client via stream, or a designated Consumer endpoint). Validate that all referenced parameters exist in the Equipment Model Store and that Locators resolve to valid equipment nodes.
-- `ActivatePlan`: Transition a defined DCP to the active state. This hands the plan off to the internal trigger engine, which begins monitoring trigger conditions and scheduling data samples. If the plan targets a Consumer, `ConfirmConnection` (see 3.4.3.2) must succeed before activation completes.
+- `DefinePlan`: Accepts a DCP definition from the client. The definition includes a unique plan name, collected parameters (Locator + parameter name), sampling method and frequency, activation/deactivation triggers, and destination (Client stream or designated Consumer endpoint). Referenced parameters must exist in the Equipment Model Store and Locators must resolve to valid equipment nodes.
+- `ActivatePlan`: Transitions a defined DCP to the active state. This hands the plan off to the internal trigger engine, which begins monitoring trigger conditions and scheduling data samples. If the plan targets a Consumer, `ConfirmConnection` (see 3.4.3.2) has to succeed before activation completes.
 - `DeactivatePlan`: Stop an active DCP. The trigger engine ceases sampling for this plan, but the plan definition is retained and can be reactivated.
-- `DeletePlan`: Remove a DCP definition entirely. If the plan is currently active, it must be deactivated first.
+- `DeletePlan`: Removes a DCP definition entirely. Active plans are deactivated before deletion.
 - `GetDefinedPlanIds` / `GetPlanDefinition` / `GetActivePlanIds` / `GetCurrentPerformanceStatus`: Query plan definitions, active plan IDs, and current DCP performance status.
 - `GetParameterValues`: Return the current simulated values for a set of parameters, independent of any active DCP. This provides on-demand point-in-time reads.
 - `GetObjTypeInstanceIds`: Return the instance IDs for a given SEMI object type within the equipment hierarchy.
 
+**DCP Authorization and Quotas:**
+
+DCP operations are controlled by both ACL privileges and resource quotas:
+
+- `DefinePlan` requires `dcp.define`; `ActivatePlan` requires `dcp.activate`; `DeactivatePlan` requires `dcp.deactivate`; `DeletePlan` requires `dcp.delete`; read-only DCP inspection requires `dcp.read`.
+- Quotas may be global, per principal, per role, or per session.
+- Quota dimensions include maximum defined plans, maximum active plans, maximum parameters per plan, minimum sampling interval, maximum aggregate samples per second, maximum durable buffer size, maximum Consumer reconnect window, and allowed destination types.
+- Plan validation rejects over-quota requests with an E134 `ErrorType` or `UnauthorizedOperationType`, depending on whether the failure comes from resource policy or privilege policy.
+- All successful and rejected DCP mutation attempts are audited.
+
 **Trigger Engine:**
 
-The trigger engine is an internal scheduling component that drives the data sampling lifecycle for active DCPs:
+The trigger engine schedules sampling work for active DCPs:
 
 - **Time-Frequency Triggers**: Support periodic sampling at configurable intervals (e.g., every 100ms, 1s, 10s). The engine uses an internal timer/scheduler to invoke the sampling routine at each interval tick. Collected values are timestamped and assembled into data reports.
 - **Event-Based Triggers**: Support activation and deactivation of sampling based on simulated equipment events. For example, a DCP can be configured to begin sampling when a `ProcessStarted` event fires and stop when a `ProcessCompleted` event fires. The trigger engine subscribes to the simulation engine's event bus to receive these signals.
@@ -210,7 +297,7 @@ The trigger engine is an internal scheduling component that drives the data samp
 
 **DCP Notification Types (E134 §DataCollectionNotificationUsageStream):**
 
-The simulator pushes DCP lifecycle notifications through bidirectional notification streams. The following notification types are defined in E134 and must be supported:
+DCP lifecycle notifications are pushed through bidirectional notification streams. The supported E134 notification types are:
 
 | Notification | Trigger | Content |
 |---|---|---|
@@ -236,23 +323,51 @@ The `GetCurrentPerformanceStatus` RPC returns a `PerformanceStatusType` that inc
 
 The simulator maintains an internal performance model that can be driven by scenarios (e.g., too many active DCPs, high-frequency sampling causing resource contention) to trigger performance warnings and DCP hibernation.
 
+**Operational Data Record Identity:**
+
+Every generated DCR and notification carries enough identity for durable replay and duplicate suppression:
+
+- `equipment_id`
+- `session_id_hash` when applicable
+- `plan_id`
+- `report_id` or notification ID
+- monotonic `sequence_number` per plan/stream
+- equipment timestamp
+- simulator send timestamp
+- data quality marker: `good`, `late`, `replayed`, `dropped_before_delivery`, `simulated`, or `estimated`
+
 #### 3.4.3.4 Operational Message Push
 
-This module handles the delivery of collected data reports to the appropriate recipient — either the Client that owns the session, or a designated external Consumer.
+This module delivers collected data reports either to the Client that owns the session or to a designated external Consumer.
 
 **Bidirectional Stream Push to Client:**
 
 - When a DCP's data destination is the Client itself, the simulator pushes `NewData` operational messages through the `DataCollectionUsageStream` bidirectional streaming RPC.
 - The `DataCollectionUsageStream` is established by the Client as part of the E134 service. The simulator writes `NewData` messages asynchronously into this stream whenever the trigger engine produces a completed data report for a Client-targeted DCP.
 - Each `NewData` message contains: the DCP identifier, a timestamp, and the collected parameter values formatted as `DataCollectionReport` per E134 definitions.
-- The simulator must handle stream backpressure gracefully: if the Client is slow to consume messages, the simulator buffers up to a configurable limit and logs warnings if the buffer fills.
+- Stream backpressure is handled explicitly: if the Client is slow to consume messages, the simulator buffers up to a configurable limit and logs warnings as the buffer fills.
 
 **Active Connection to Consumer:**
 
 - When a DCP designates an external Consumer as the data recipient, the simulator operates as a gRPC client connecting outbound to the Consumer's endpoint.
 - On DCP activation (after successful `ConfirmConnection`), the simulator establishes a persistent gRPC channel to the Consumer and pushes `NewData` messages directly to the Consumer's data ingestion RPC.
-- The simulator manages the Consumer connection lifecycle: establish on DCP activation, monitor connection health with periodic checks, attempt reconnection with exponential backoff on transient failures, and close the channel on DCP deactivation.
+- The Consumer connection lifecycle covers channel establishment on DCP activation, periodic health checks, exponential-backoff reconnects after transient failures, and channel closure on DCP deactivation.
 - If the Consumer becomes permanently unreachable, the simulator transitions the affected DCP to an error state and notifies the Client via the `DataCollectionUsageStream`.
+
+**Observability:**
+
+The simulator exposes production metrics and health status for:
+
+- active sessions by state and principal
+- authentication successes/failures/lockouts
+- authorization denials by privilege
+- active and hibernated DCP count
+- DCR generation rate and delivery rate
+- stream reconnect count and reconnect duration
+- durable buffer depth and dropped record count
+- pending notification count
+- SQLite persistence errors
+- TLS certificate expiration and handshake failures
 
 ### 3.4.4 Simulation Engine
 
@@ -559,14 +674,14 @@ scenarios:
 
 ## 3.5 Implementation Phases
 
-**Phase 1 — Foundation:**
-Proto compilation, E132 session management (establish/close/alive), E132 interface discovery, and basic equipment model loading.
+**Phase 1 — Security Foundation:**
+Proto compilation, E132 interface discovery, durable ACL/credential stores, challenge authentication, SecurityAdmin baseline, mTLS configuration, audit logging, and basic equipment model loading.
 
 **Phase 2 — Metadata Services:**
-Full E125 metadata query implementation. Equipment model store populated from configuration.
+Full E125 metadata query implementation with `metadata.read` / `metadata.subscribe` authorization. Equipment model store populated from configuration and metadata revision persisted durably.
 
 **Phase 3 — Data Collection:**
-E134 DCP lifecycle (define, activate, deactivate, delete). Parameter value reading. Collected data streaming.
+E134 DCP lifecycle (define, activate, deactivate, delete), DCP authorization, quota enforcement, parameter value reading, collected data streaming, DCP notification streams, durable buffering, replay, and Consumer mTLS verification.
 
 **Phase 4 — Simulation Richness:**
-Dynamic parameter simulation, event/exception generation, scenario playback, state machine transitions.
+Dynamic parameter simulation, event/exception generation, scenario playback, state machine transitions, manufacturing context, data quality markers, and performance degradation/hibernation scenarios.

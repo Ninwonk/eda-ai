@@ -9,7 +9,7 @@
 
 ## 5.1 Objective
 
-Implement a thin **MCP adapter layer** on top of the EDA SDK (Part 2) that maps MCP tool calls and resource reads into `EdaService` method invocations. The adapter contains no EDA business logic — only MCP protocol mechanics.
+Implement a thin **MCP adapter layer** on top of the EDA SDK (Part 2). It maps MCP tool calls and resource reads into `EdaService` method invocations. The adapter contains no EDA business logic; it owns only MCP protocol mechanics and AI-facing policy checks.
 
 ## 5.2 Technology Stack
 
@@ -28,24 +28,42 @@ Implement a thin **MCP adapter layer** on top of the EDA SDK (Part 2) that maps 
 
 ## 5.3 MCP Adapter Overview
 
-**What the MCP adapter does:**
+**MCP adapter responsibilities:**
 
 - Registers MCP tools and resources with the MCP SDK.
 - Parses MCP tool call arguments into the parameters expected by `EdaService` methods.
 - Calls the corresponding `EdaService` method.
 - Serializes the returned domain objects into MCP-compatible JSON tool results.
 - Maps SDK exceptions to MCP error responses.
+- Enforces AI-facing tool governance before SDK methods are invoked.
+- Writes audit records for write/admin tool calls and authorization denials.
 
-**What the MCP adapter does NOT do:**
+**Out of scope for the MCP adapter:**
 
 - Manage gRPC connections, sessions, or streams (that's the SDK).
 - Parse protobuf messages (that's the SDK).
 - Access InfluxDB or the hot cache (that's the SDK).
 - Implement any EDA-standard-specific logic.
 
+**Governance Model:**
+
+MCP tools are grouped by operational risk:
+
+| Class | Examples | Policy |
+|---|---|---|
+| Read-only | metadata reads, current values, query stored data | Allowed for principals with read policy |
+| Data-collection write | define/activate/deactivate/delete DCP | Requires write policy, rate limit, and optional approval hook |
+| Admin | future ACL/session/security tooling | Requires admin policy and mandatory approval hook |
+
+The MCP adapter does not replace E132 authorization. It adds an AI-facing policy layer before SDK calls reach equipment; E132 authorization remains authoritative on the simulator/equipment side.
+
+Policy evaluation uses MCP client identity, user identity when available, tool name, equipment name, requested parameters, DCP sampling frequency, destination type, and current approval state.
+
+The decision is one of `allow`, `deny`, or `approval_required`. Denials are returned as MCP errors and logged to the audit sink. Calls that require approval are not executed until an external approval provider returns an approval token.
+
 ## 5.4 MCP Tool Mapping
 
-Each MCP tool is a one-to-one mapping to an `EdaService` method:
+Each MCP tool maps directly to an `EdaService` method:
 
 **Connection & Session Tools:**
 
@@ -82,8 +100,17 @@ Each MCP tool is a one-to-one mapping to an `EdaService` method:
 | `eda_list_defined_plans` | `service.list_defined_plans(equipment_name)` |
 | `eda_list_active_plans` | `service.list_active_plans(equipment_name)` |
 | `eda_get_plan_definition` | `service.get_plan_definition(equipment_name, plan_id)` |
+| `eda_get_current_performance_status` | `service.get_current_performance_status(equipment_name)` |
 | `eda_get_current_exceptions` | `service.get_current_exceptions(equipment_name)` |
 | `eda_get_equipment_time` | `service.get_equipment_time(equipment_name)` |
+
+Tool classes:
+
+| MCP Tool | Class |
+|---|---|
+| `eda_read_parameters` | Read-only |
+| `eda_list_defined_plans` / `eda_list_active_plans` / `eda_get_plan_definition` / `eda_get_current_performance_status` / `eda_get_current_exceptions` / `eda_get_equipment_time` | Read-only |
+| `eda_define_collection_plan` / `eda_activate_plan` / `eda_deactivate_plan` / `eda_delete_plan` | Data-collection write |
 
 **Data Query Tools:**
 
@@ -113,12 +140,25 @@ MCP resources provide read-only context to AI clients. Each resource URI maps to
 
 ## 5.6 MCP Adapter Configuration
 
-The MCP adapter has its own minimal configuration — only MCP transport settings. All EDA/SDK config is passed through to the SDK:
+The MCP adapter keeps its own configuration small: MCP transport, policy, and audit settings. EDA/SDK configuration is passed through to the SDK:
 
 ```yaml
 mcp_server:
   transport: "stdio"           # or "sse", "streamable-http"
   port: 8080                    # for HTTP-based transports
+  policy:
+    enabled: true
+    default_decision: "deny"
+    approval_required_for:
+      - "eda_define_collection_plan"
+      - "eda_activate_plan"
+      - "eda_delete_plan"
+    rate_limits:
+      read_per_minute: 120
+      write_per_minute: 10
+  audit:
+    enabled: true
+    sink: "stdout-json"         # or file/syslog/otlp
 
 # SDK configuration is loaded from eda-sdk config file or inline:
 eda_sdk:
