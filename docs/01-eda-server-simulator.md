@@ -3,8 +3,9 @@
 > **Document set navigation:**
 > - [00-overview.md](00-overview.md) — Background, Standards, Cross-Cutting Concerns, Project Structure, Milestones
 > - **01-eda-server-simulator.md** — Part 1: EDA Server Simulator *(this file)*
-> - [02-mcp-service-layer.md](02-mcp-service-layer.md) — Part 2: MCP Service Layer
-> - [03-ai-agent-framework.md](03-ai-agent-framework.md) — Part 3: AI Agent Framework (Conceptual)
+> - [02-eda-sdk.md](02-eda-sdk.md) — Part 2: EDA SDK
+> - [03-mcp-adapter.md](03-mcp-adapter.md) — Part 3: MCP Adapter
+> - [04-ai-agent-framework.md](04-ai-agent-framework.md) — Part 4: AI Agent Framework (Conceptual)
 
 ## 3.1 Objective
 
@@ -78,7 +79,7 @@ This module enables clients to discover the equipment's physical/logical structu
 Implement the `E125EquipmentMetadataManagement` gRPC servicer with the following capabilities:
 
 - `GetEquipmentStructure`: Return the full equipment hierarchy conforming to the E120 standard. The response contains the tree rooted at the Equipment node, with child Modules (EFEM, BondingModule), their Subsystems, and leaf Components. Each node carries its `EquipmentElementId` (name + type) as defined in `semi_e120-02-1225.proto`.
-- `GetMetadata` / `GetParameterList` / `GetStateMachineList` / `GetEventList` / `GetExceptionList`: Serve metadata definitions from the Equipment Model Store. Each query accepts a `Locator` that identifies the target equipment node in the hierarchy (e.g., `Equipment/BondingModule/BondHead/ForceController`).
+- `GetParameters` / `GetStateMachines` / `GetSimpleEvents` / `GetExceptions`: Serve metadata definitions from the Equipment Model Store. Each query accepts a `Locator` that identifies the target equipment node in the hierarchy (e.g., `Equipment/BondingModule/BondHead/ForceController`).
 - `GetTypeDefinitions` / `GetUnits`: Return the custom type definitions and engineering unit catalogs used by this equipment.
 - Metadata revision tracking: Maintain an internal revision counter that increments on any metadata change. Support `EquipmentMetadataNotificationUsageStream` to push `MetadataRevisionChanged` notifications to subscribed clients when metadata is updated.
 
@@ -98,7 +99,7 @@ This module handles interface discovery, session establishment with ACL verifica
 
 Implement the `E132InterfaceDiscovery` gRPC servicer:
 
-- `GetSupportedInterfaceList`: Allow clients to query the list of supported EDA interfaces (E125, E132, E134) along with their gRPC service endpoints and version information, without requiring an established session. This is the entry point for any client connecting to the simulator for the first time.
+- `GetInterfaces`: Allow clients to query the list of supported EDA interfaces (E125, E132, E134) along with their gRPC service endpoints and version information, without requiring an established session. This is the entry point for any client connecting to the simulator for the first time.
 
 **Session State Machine:**
 
@@ -132,6 +133,27 @@ Implement the `E132SecurityAdmin` gRPC servicer:
 
 This module manages the full lifecycle of Data Collection Plans and provides the internal trigger engine that controls when data sampling starts and stops.
 
+**DCP Lifecycle State Model:**
+
+A DCP transitions through the following states, managed by the simulator:
+
+```
+  DefinePlan        ActivatePlan       (trigger met)       DeactivatePlan
+───────────► DEFINED ──────────► ACTIVATING ──────────► ACTIVE ──────────► INACTIVE
+                │                                          │                  │
+                │ DeletePlan                               │ (perf warning)   │ ActivatePlan
+                ▼                                          ▼                  │ (re-activate)
+             DELETED                                   HIBERNATED ◄───────────┘
+                                                        (auto, when performance
+                                                         drops below threshold)
+```
+
+- **DEFINED**: Plan accepted and validated, not yet active.
+- **ACTIVE**: Trigger engine is sampling data per the plan's schedule.
+- **INACTIVE**: Sampling stopped; plan definition retained for re-activation.
+- **HIBERNATED**: Automatically deactivated by the equipment when system performance drops below threshold. Can be re-activated when performance is restored.
+- **DELETED**: Plan definition removed.
+
 **DCP Management Interface:**
 
 Implement the `E134DataCollectionManagement` gRPC servicer with the following operations:
@@ -140,8 +162,9 @@ Implement the `E134DataCollectionManagement` gRPC servicer with the following op
 - `ActivatePlan`: Transition a defined DCP to the active state. This hands the plan off to the internal trigger engine, which begins monitoring trigger conditions and scheduling data samples. If the plan targets a Consumer, `ConfirmConnection` (see 3.4.3.2) must succeed before activation completes.
 - `DeactivatePlan`: Stop an active DCP. The trigger engine ceases sampling for this plan, but the plan definition is retained and can be reactivated.
 - `DeletePlan`: Remove a DCP definition entirely. If the plan is currently active, it must be deactivated first.
-- `GetPlanStatus` / `GetActivePlans`: Query the current state and configuration of individual or all DCPs.
+- `GetDefinedPlanIds` / `GetPlanDefinition` / `GetActivePlanIds` / `GetCurrentPerformanceStatus`: Query plan definitions, active plan IDs, and current DCP performance status.
 - `GetParameterValues`: Return the current simulated values for a set of parameters, independent of any active DCP. This provides on-demand point-in-time reads.
+- `GetObjTypeInstanceIds`: Return the instance IDs for a given SEMI object type within the equipment hierarchy.
 
 **Trigger Engine:**
 
@@ -151,6 +174,34 @@ The trigger engine is an internal scheduling component that drives the data samp
 - **Event-Based Triggers**: Support activation and deactivation of sampling based on simulated equipment events. For example, a DCP can be configured to begin sampling when a `ProcessStarted` event fires and stop when a `ProcessCompleted` event fires. The trigger engine subscribes to the simulation engine's event bus to receive these signals.
 - **Composite Triggers**: Support combining time and event triggers — e.g., sample at 500ms intervals, but only while the equipment state machine is in the `Processing` state.
 - The trigger engine maintains a per-DCP scheduling context that tracks: current trigger state (armed/active/stopped), accumulated sample buffer, sample count, and the designated output destination.
+
+**DCP Notification Types (E134 §DataCollectionNotificationUsageStream):**
+
+The simulator pushes DCP lifecycle notifications through bidirectional notification streams. The following notification types are defined in E134 and must be supported:
+
+| Notification | Trigger | Content |
+|---|---|---|
+| `dcp_defined_notification` | `DefinePlan` succeeds | Plan ID, definition timestamp |
+| `dcp_activation_notification` | `ActivatePlan` succeeds | Plan ID, activation timestamp, activated parameters |
+| `dcp_deactivation_notification` | `DeactivatePlan` called or plan completes | Plan ID, deactivation timestamp, reason |
+| `dcp_deleted_notification` | `DeletePlan` succeeds | Plan ID |
+| `dcp_hibernation_notification` | System performance drops below threshold | List of hibernated plan IDs with hibernation timestamps |
+| `performance_warning_notification` | Performance threshold crossed (degraded) | `PerformanceStatusType`: timestamp, threshold flag, active plans, active jobs, affected systems |
+| `performance_restored_notification` | Performance returns to acceptable level | `PerformanceStatusType`: same structure as warning |
+
+Notifications are pushed through `DataCollectionNotificationUsageStream` (to Client) and `ConsumerDataCollectionNotificationUsageStream` (to Consumer), depending on the DCP's configured notification destination.
+
+**Performance Status Monitoring:**
+
+The `GetCurrentPerformanceStatus` RPC returns a `PerformanceStatusType` that includes:
+
+- `time_last_evaluated`: Timestamp of the last performance evaluation.
+- `is_below_threshold`: Whether performance is currently degraded.
+- `active_plans`: List of currently active DCPs.
+- `active_jobs`: List of active process/control jobs affecting performance.
+- `affected_systems`: List of equipment subsystems under performance stress.
+
+The simulator maintains an internal performance model that can be driven by scenarios (e.g., too many active DCPs, high-frequency sampling causing resource contention) to trigger performance warnings and DCP hibernation.
 
 #### 3.4.3.4 Operational Message Push
 

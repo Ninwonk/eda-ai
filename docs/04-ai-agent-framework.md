@@ -1,18 +1,19 @@
-# Part 3 — AI Agent Framework (Conceptual)
+# Part 4 — AI Agent Framework (Conceptual)
 
 > **Document set navigation:**
 > - [00-overview.md](00-overview.md) — Background, Standards, Cross-Cutting Concerns, Project Structure, Milestones
 > - [01-eda-server-simulator.md](01-eda-server-simulator.md) — Part 1: EDA Server Simulator
-> - [02-mcp-service-layer.md](02-mcp-service-layer.md) — Part 2: MCP Service Layer
-> - **03-ai-agent-framework.md** — Part 3: AI Agent Framework (Conceptual) *(this file)*
+> - [02-eda-sdk.md](02-eda-sdk.md) — Part 2: EDA SDK
+> - [03-mcp-adapter.md](03-mcp-adapter.md) — Part 3: MCP Adapter
+> - **04-ai-agent-framework.md** — Part 4: AI Agent Framework (Conceptual) *(this file)*
 
-## 5.1 Objective
+## 6.1 Objective
 
-Explore building autonomous AI agents that can directly interact with EDA-compatible equipment using LangChain or other agent frameworks. Unlike the MCP approach (Part 2) where the AI client drives tool invocations, this part envisions agents that can autonomously plan multi-step EDA interactions, maintain conversational context about equipment state, and execute complex analysis workflows.
+Explore building autonomous AI agents that can directly interact with EDA-compatible equipment using LangChain or other agent frameworks. Unlike the MCP approach (Part 3) where the AI client drives tool invocations, this part envisions agents that can autonomously plan multi-step EDA interactions, maintain conversational context about equipment state, and execute complex analysis workflows.
 
-## 5.2 Motivation
+## 6.2 Motivation
 
-While the MCP service layer (Part 2) enables any MCP-compatible AI client to call EDA tools and query received data from the Consumer store, it still relies on the AI client to orchestrate multi-step workflows and initiate each query. An agent framework addresses this:
+While the MCP adapter (Part 3) enables any MCP-compatible AI client to call EDA tools and query received data from the Consumer store, it still relies on the AI client to orchestrate multi-step workflows and initiate each query. An agent framework addresses this:
 
 - **Proactive monitoring**: The agent can autonomously and periodically query the Consumer data store and react to anomalies without waiting for a user prompt.
 - **Autonomous planning**: The agent decides which EDA calls to make and in what order based on a high-level goal (e.g., "investigate why wafer defects increased on chamber 3").
@@ -20,7 +21,7 @@ While the MCP service layer (Part 2) enables any MCP-compatible AI client to cal
 - **Chain-of-thought analysis**: Combine EDA data retrieval with analytical reasoning in a single pipeline.
 - **Reusable workflows**: Define common equipment interaction patterns as agent tools or chains.
 
-## 5.3 Candidate Frameworks
+## 6.3 Candidate Frameworks
 
 | Framework | Strengths | Considerations |
 |---|---|---|
@@ -29,7 +30,7 @@ While the MCP service layer (Part 2) enables any MCP-compatible AI client to cal
 | AutoGen | Multi-agent conversation, code execution | Microsoft ecosystem |
 | Custom (LLM + Tool loop) | Full control, minimal dependencies | More development effort |
 
-## 5.4 Conceptual Architecture
+## 6.4 Conceptual Architecture
 
 ```
 ┌────────────────────────────────────────────────────────┐
@@ -60,7 +61,7 @@ While the MCP service layer (Part 2) enables any MCP-compatible AI client to cal
    └────────────────────┘
 ```
 
-## 5.5 Example Agent Workflows
+## 6.5 Example Agent Workflows
 
 **Equipment Health Check Agent:**
 1. Connect to equipment and discover interfaces
@@ -83,7 +84,7 @@ While the MCP service layer (Part 2) enables any MCP-compatible AI client to cal
 3. Apply Statistical Process Control rules (Western Electric, Nelson)
 4. Alert on out-of-control conditions with context
 
-## 5.6 Integration with EDA SDK
+## 6.6 Integration with EDA SDK
 
 The agent framework imports the `eda-sdk` package directly as a Python library — no protocol overhead (MCP, REST) in the loop. Each LangChain tool wraps a corresponding `EdaService` async method:
 
@@ -114,6 +115,6 @@ This approach has two key advantages over routing through the MCP server:
 
 Alternatively, if the agent is built on a framework that natively supports MCP (e.g., Claude Desktop), it can connect to the MCP adapter as a tool provider — the same `EdaService` backs both paths.
 
-## 5.7 Status
+## 6.7 Status
 
-Part 3 is currently in the conceptual design phase. Implementation will begin after Parts 1 and 2 reach a functional baseline. Key decisions (framework selection, specific agent patterns, LLM provider) will be made based on learnings from the first two parts.
+Part 4 is currently in the conceptual design phase. Implementation will begin after Parts 1, 2, and 3 reach a functional baseline. Key decisions (framework selection, specific agent patterns, LLM provider) will be made based on learnings from the first three parts.

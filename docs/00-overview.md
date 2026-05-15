@@ -3,8 +3,9 @@
 > **Document set navigation:**
 > - **00-overview.md** — Background, Standards, Cross-Cutting Concerns, Project Structure, Milestones *(this file)*
 > - [01-eda-server-simulator.md](01-eda-server-simulator.md) — Part 1: EDA Server Simulator
-> - [02-mcp-service-layer.md](02-mcp-service-layer.md) — Part 2: MCP Service Layer
-> - [03-ai-agent-framework.md](03-ai-agent-framework.md) — Part 3: AI Agent Framework (Conceptual)
+> - [02-eda-sdk.md](02-eda-sdk.md) — Part 2: EDA SDK
+> - [03-mcp-adapter.md](03-mcp-adapter.md) — Part 3: MCP Adapter
+> - [04-ai-agent-framework.md](04-ai-agent-framework.md) — Part 4: AI Agent Framework (Conceptual)
 
 ## 1. Background
 
@@ -12,11 +13,34 @@ Semiconductor equipment exposes large amounts of operational data through the SE
 
 The goal of this project is to bridge SEMI EDA with modern AI capabilities so that AI agents can directly interact with EDA-compatible equipment. This unlocks use cases such as intelligent equipment monitoring, automated root-cause analysis, predictive maintenance, and natural-language-driven data queries — all grounded in real-time equipment data.
 
-The project is divided into three parts:
+### Project Positioning
+
+This project is an **EDA Simulator + AI Integration Validation Platform** — a development and verification environment for exploring how AI agents interact with SEMI EDA interfaces. It is **not** a production-grade EDA application.
+
+Key characteristics of the current scope:
+
+- The EDA server is a **simulator**, not a real equipment adapter.
+- E132 security is simplified (basic ACL, no TLS by default, no certificate management).
+- E90 (Substrate Tracking) and E116 (EPT) are deferred.
+- Manufacturing context (lot/carrier/slot/wafer/substrate/die tracing) is limited to PJ/CJ/RCID/StepID.
+- Agent-level permission boundaries, audit logging, and approval workflows are not yet implemented.
+
+**Production Hardening Roadmap** (out of current scope, to be addressed before connecting to real equipment):
+
+| Area | Gap | Required Work |
+|---|---|---|
+| Security & Auth | Simplified ACL, no TLS | Full E132 security, mTLS, certificate rotation, credential vault |
+| Manufacturing Context | Limited PJ/CJ/RCID/StepID | E90 Substrate Tracking, E116 EPT, full lot/carrier/wafer/die tracing |
+| Agent Governance | No permission model | Read/write tool separation, approval workflows, rate limiting, audit trail |
+| Data Integrity | Single-type `value` field | InfluxDB field type separation, dual timestamps, data quality markers |
+| Compliance | No formal validation | E164 conformance test suite, interoperability testing with real equipment |
+
+The project is divided into four parts:
 
 - **Part 1 — EDA Server Simulator**: A Python-based simulator that implements the EDA gRPC services, enabling development and testing without physical equipment. → See [01-eda-server-simulator.md](01-eda-server-simulator.md)
-- **Part 2 — MCP Service Layer**: A Model Context Protocol (MCP) server that translates AI tool calls into EDA gRPC operations, enabling any MCP-compatible AI client to communicate with EDA equipment. → See [02-mcp-service-layer.md](02-mcp-service-layer.md)
-- **Part 3 — AI Agent Framework (Conceptual)**: An exploration of directly building EDA-aware agents using LangChain or other agent frameworks. → See [03-ai-agent-framework.md](03-ai-agent-framework.md)
+- **Part 2 — EDA SDK**: A protocol-agnostic Python SDK that encapsulates EDA Client, Consumer, and data storage logic as a standalone package. → See [02-eda-sdk.md](02-eda-sdk.md)
+- **Part 3 — MCP Adapter**: A thin MCP adapter layer on top of the SDK that maps MCP tool calls and resource reads into SDK method invocations. → See [03-mcp-adapter.md](03-mcp-adapter.md)
+- **Part 4 — AI Agent Framework (Conceptual)**: An exploration of directly building EDA-aware agents using LangChain or other agent frameworks. → See [04-ai-agent-framework.md](04-ai-agent-framework.md)
 
 ## 2. SEMI EDA Standards Overview
 
@@ -159,8 +183,9 @@ eda-ai-project/
 ├── docs/                            # Project documentation
 │   ├── 00-overview.md               # Background, Standards, Cross-Cutting
 │   ├── 01-eda-server-simulator.md   # Part 1 requirements
-│   ├── 02-mcp-service-layer.md      # Part 2 requirements (SDK + adapters)
-│   └── 03-ai-agent-framework.md     # Part 3 requirements
+│   ├── 02-eda-sdk.md                # Part 2 requirements (EDA SDK)
+│   ├── 03-mcp-adapter.md            # Part 3 requirements (MCP Adapter)
+│   └── 04-ai-agent-framework.md     # Part 4 requirements (AI Agent)
 ├── pdfs/                            # SEMI standard reference PDFs
 ├── simulator/                       # Part 1 — EDA Server Simulator
 │   ├── generated/                   # Auto-generated protobuf Python code
@@ -181,7 +206,7 @@ eda-ai-project/
 │   │   └── default_equipment.yaml
 │   ├── server.py                    # Main server entry point
 │   └── requirements.txt
-├── eda-sdk/                         # Part 2A — EDA Business SDK (protocol-agnostic)
+├── eda-sdk/                         # Part 2 — EDA Business SDK (protocol-agnostic)
 │   ├── eda_sdk/
 │   │   ├── __init__.py              # Public API: EdaService, load_config
 │   │   ├── service.py               # Service Façade (high-level async API)
@@ -210,7 +235,7 @@ eda-ai-project/
 │   │   └── default_config.yaml      # Default SDK configuration
 │   ├── pyproject.toml               # Package metadata
 │   └── requirements.txt
-├── mcp-server/                      # Part 2B — MCP Adapter (thin shell)
+├── mcp-server/                      # Part 3 — MCP Adapter (thin shell)
 │   ├── tools/                       # MCP tool registrations
 │   │   ├── connection_tools.py      # → EdaService.connect/disconnect/...
 │   │   ├── metadata_tools.py        # → EdaService.get_structure/params/...
@@ -221,7 +246,7 @@ eda-ai-project/
 │   │   └── default_config.yaml
 │   ├── server.py                    # MCP server entry point
 │   └── requirements.txt             # mcp SDK + eda-sdk dependency
-├── agent/                           # Part 3 — AI Agent (imports eda-sdk directly)
+├── agent/                           # Part 4 — AI Agent (imports eda-sdk directly)
 │   ├── tools/                       # LangChain tool wrappers → EdaService
 │   ├── agents/                      # Agent definitions
 │   ├── chains/                      # Reusable analysis chains
