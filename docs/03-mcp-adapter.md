@@ -17,6 +17,8 @@
 
 Implement a thin **MCP adapter layer** on top of the EDA SDK (Part 2). It maps MCP tool calls and resource reads into governed SDK method invocations. The adapter contains no EDA business logic; it owns only MCP protocol mechanics and identity/argument mapping for the shared governance layer.
 
+Phase 1 is read-only and query-focused. It exposes historical data, event, exception, notification, and Consumer-status tools over the SDK in-memory history store. DCP write tools are part of the target adapter design, but they are disabled by default in the smallest MVP unless an operator demo profile explicitly enables them. The detailed Phase 1 plan is maintained in [../mcp-server/docs/phase1-smallest-mvp.md](../mcp-server/docs/phase1-smallest-mvp.md), and the staged delivery plan is maintained in [../mcp-server/docs/delivery-roadmap.md](../mcp-server/docs/delivery-roadmap.md).
+
 ## 5.2 Technology Stack
 
 | Component | Choice | Rationale |
@@ -48,7 +50,7 @@ Implement a thin **MCP adapter layer** on top of the EDA SDK (Part 2). It maps M
 
 - Manage gRPC connections, sessions, or streams (that's the SDK).
 - Parse protobuf messages (that's the SDK).
-- Access InfluxDB or the hot cache (that's the SDK).
+- Access InfluxDB, hot cache, or SDK history storage (that's the SDK).
 - Implement any EDA-standard-specific logic.
 - Implement adapter-private governance rules that diverge from MCP, Agent, REST, or CLI behavior.
 
@@ -71,6 +73,8 @@ The decision is one of `allow`, `deny`, `approval_required`, `rate_limited`, or 
 ## 5.4 MCP Tool Mapping
 
 Each MCP tool maps directly to an `EdaService` method:
+
+The tables below describe the target MCP adapter surface. In Phase 1, MCP validation enables only the read-only connection/status and historical query subset; SDK bootstrap owns connection establishment, DCP definition, and DCP activation.
 
 **Connection & Session Tools:**
 
@@ -191,8 +195,14 @@ async def eda_get_equipment_structure(equipment_name: str):
 
 ## 5.8 Implementation Phases
 
-**Phase 1 — MCP Adapter:**
-MCP server scaffold with stdio transport. Tool and resource registration mapping to `GovernedEdaService` methods. MCP-specific configuration. End-to-end testing with Simulator ↔ SDK ↔ Governance ↔ MCP ↔ AI Client.
+**Phase 1 — Read-Only Query MVP:**
+MCP server scaffold with stdio transport. Historical query tools for collected data, events, exceptions, notifications, connection list, and Consumer status. End-to-end testing with Simulator ↔ SDK in-memory history ↔ MCP ↔ AI Client. No adapter-local persistence and no unrestricted DCP write tools.
 
-**Phase 2 — Transport and Governance Hardening:**
-SSE / Streamable HTTP transport, authenticated MCP identity mapping, approval-token flow, rate-limit responses, degraded read-only behavior during SDK recovery, and cross-adapter governance contract tests.
+**Phase 2 — Operator Tooling and Governance:**
+Controlled connection/DCP tools for operator profiles, read/write/admin policy classes, approval-token flow, rate-limit responses, and cross-adapter governance contract tests.
+
+**Phase 3 — Transport and Identity Hardening:**
+SSE / Streamable HTTP transport, authenticated MCP identity mapping, degraded read-only behavior during SDK recovery, and deployment security hardening.
+
+**Phase 4 — Notify-Then-Query:**
+Optional lightweight notifications for clients that support them. Notifications announce that new alarm/event data is available; detail retrieval still uses query tools. MCP is not the primary high-throughput data stream.

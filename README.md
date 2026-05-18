@@ -2,7 +2,16 @@
 
 This project bridges SEMI Equipment Data Acquisition (EDA) standards with AI-facing tooling. It defines a SEMI EDA simulator, a language-neutral SDK contract, a Python SDK reference implementation, governed MCP access, and a conceptual AI agent path.
 
-The current repository is primarily architecture and scaffold. Implementation should follow the contracts in `docs/` rather than inferring behavior from placeholder folders.
+The current repository is primarily architecture and scaffold. Implementation should follow the contracts in `docs/` and the module-local plans under each module's `docs/` folder rather than inferring behavior from placeholder folders.
+
+## Phase 1 MVP Boundary
+
+The first MVP is intentionally smaller than the production target:
+
+- **Simulator**: implements authentication, ACL checks, in-memory session state, in-memory DCP state, generated DCR/event/exception push, and a reserved persistence interface.
+- **Python SDK**: initializes the Phase 1 loop by establishing the connection, defining/activating default DCPs, receiving Consumer data, keeping in-memory historical data/event/exception storage, and reserving a persistence interface. It does not write SDK data to disk in Phase 1.
+- **MCP Adapter**: exposes read-only historical query tools over SDK memory for data, events, exceptions, notifications, and Consumer status. It does not initialize connections or DCPs in Phase 1.
+- **Agent**: remains an exploration/demo path for read-only historical questions; proactive streaming requires a later Agent Client/Runtime.
 
 ## Architecture
 
@@ -49,6 +58,7 @@ eda-ai-project/
 ├── pdfs/                   # SEMI standard reference PDFs
 ├── docs/                   # Architecture, contracts, and conformance docs
 ├── simulator/              # Python EDA server simulator scaffold
+│   ├── docs/
 │   ├── generated/
 │   ├── services/
 │   ├── security/
@@ -59,6 +69,7 @@ eda-ai-project/
 ├── sdks/
 │   ├── contract/           # Shared SDK schemas, golden files, conformance fixtures
 │   ├── python/             # Python SDK reference implementation scaffold
+│   │   ├── docs/
 │   │   ├── eda_sdk/
 │   │   │   ├── client/
 │   │   │   ├── consumer/
@@ -71,10 +82,12 @@ eda-ai-project/
 │   ├── csharp/             # Future C# SDK implementation
 │   └── cpp/                # Future C++ SDK implementation
 ├── mcp-server/             # MCP adapter scaffold
+│   ├── docs/
 │   ├── tools/
 │   ├── resources/
 │   └── config/
 ├── agent/                  # Python AI agent exploration path
+│   ├── docs/
 │   ├── tools/
 │   ├── agents/
 │   ├── chains/
@@ -101,6 +114,15 @@ eda-ai-project/
 | [docs/08-compatibility-profile.md](docs/08-compatibility-profile.md) | Strict, simulator, vendor, and local-dev profiles |
 | [docs/09-semi-conformance-matrix.md](docs/09-semi-conformance-matrix.md) | SEMI conformance checklist |
 | [docs/10-sdk-contract.md](docs/10-sdk-contract.md) | Language-neutral SDK contract for Python, C#, C++, and future SDKs |
+| [docs/phase1-e2e-validation.md](docs/phase1-e2e-validation.md) | Phase 1 end-to-end validation plan |
+| [simulator/docs/phase1-smallest-mvp.md](simulator/docs/phase1-smallest-mvp.md) | Simulator Phase 1 MVP design |
+| [simulator/docs/delivery-roadmap.md](simulator/docs/delivery-roadmap.md) | Simulator staged delivery plan |
+| [sdks/python/docs/phase1-smallest-mvp.md](sdks/python/docs/phase1-smallest-mvp.md) | Python SDK Phase 1 MVP design |
+| [sdks/python/docs/delivery-roadmap.md](sdks/python/docs/delivery-roadmap.md) | Python SDK staged delivery plan |
+| [mcp-server/docs/phase1-smallest-mvp.md](mcp-server/docs/phase1-smallest-mvp.md) | MCP Adapter Phase 1 MVP design |
+| [mcp-server/docs/delivery-roadmap.md](mcp-server/docs/delivery-roadmap.md) | MCP Adapter staged delivery plan |
+| [agent/docs/phase1-smallest-mvp.md](agent/docs/phase1-smallest-mvp.md) | Agent Phase 1 demo-path design |
+| [agent/docs/delivery-roadmap.md](agent/docs/delivery-roadmap.md) | Agent staged delivery plan |
 
 ## Roadmap
 
@@ -108,13 +130,11 @@ The detailed roadmap is maintained in [docs/00-overview.md](docs/00-overview.md)
 
 | Milestone | Scope |
 |---|---|
-| M1 | Proto build and verification |
-| M2-M4 | Simulator security, metadata, and data collection |
-| M5 | Language-neutral SDK contract and Python SDK foundation |
-| M6-M9 | Runtime/data contracts, simulator richness, SDK data collection, Consumer store |
-| M10-M13 | Shared governance, MCP adapter, agent exploration/workflows |
-| M14 | SEMI conformance evidence |
-| M15 | Multi-language SDK readiness for C# and C++ |
+| Phase 1 | Smallest MVP: simulator auth/ACL + in-memory session/DCP, SDK bootstrap connection/DCP/Consumer + in-memory history, MCP historical query validation |
+| Phase 2 | Metadata and query completeness, controlled operator tooling, simulator durable baseline |
+| Phase 3 | Durable SDK persistence, data delivery reliability, transport/identity hardening |
+| Phase 4 | Scenario richness, notify-then-query support, Agent Client/Runtime when proactive streaming is needed |
+| Phase 5 | Production security, governance, conformance evidence, and multi-language SDK readiness |
 
 ## Current Status
 

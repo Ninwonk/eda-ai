@@ -46,7 +46,7 @@ Every language SDK implementation provides:
 | EDA Client | E132 session, E125 metadata, E134 data collection management |
 | EDA Consumer | E132/E125/E134 Consumer services when the language runtime supports hosting gRPC servers |
 | Runtime state manager | Session state, DCP projection, reconnect, reconciliation |
-| Data store adapter | Durable queue, hot cache, query store integration, replay |
+| Data store adapter | Stable persistence port; Phase 1 may use in-memory history, later phases add durable queue, hot cache, query store integration, replay |
 | Credential/TLS providers | Secrets, certificate material, mTLS policy |
 | Compatibility profile engine | Strict standard, simulator extension, vendor compatibility, local development |
 | Domain model layer | Language-native representation of the data contract |
@@ -149,7 +149,8 @@ Regardless of runtime model, SDKs must:
 - close gRPC channels and Consumer servers cleanly;
 - prevent write operations while affected equipment is in unresolved recovery;
 - reconcile DCP projection after reconnect or unknown mutation outcome;
-- never acknowledge Consumer ingestion before durable queue acceptance.
+- Phase 1 may acknowledge Consumer ingestion after in-memory history acceptance;
+- later durable profiles must never acknowledge Consumer ingestion before durable queue acceptance.
 
 ## 12.7 Storage Contract
 
@@ -162,7 +163,7 @@ The storage implementation can vary by language. Each SDK must implement the [Da
 - quality marker preservation;
 - equipment-time and received-time query semantics.
 
-InfluxDB + SQLite is the initial reference implementation. C# or C++ implementations may use equivalent storage libraries if the public query behavior remains compatible.
+Phase 1 Python uses an in-memory history implementation behind the SDK persistence port. InfluxDB + SQLite is the planned durable reference implementation for later phases. C# or C++ implementations may use equivalent storage libraries if the public query behavior remains compatible.
 
 ## 12.8 Governance Contract
 

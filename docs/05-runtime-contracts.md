@@ -19,13 +19,15 @@ This document defines the runtime contracts that keep the simulator, SDK, Consum
 
 The contract has one purpose: every component must make the same decision about session state, DCP state, data durability, replay, and duplicate suppression.
 
+Phase 1 implements a reduced contract: simulator and SDK keep session, DCP projection, and received history in memory, while both components define persistence ports for later durable implementations. The durable queue, InfluxDB, restart replay, and hot-cache warming rules below are target-state requirements for later phases unless explicitly called out as Phase 1.
+
 ## 7.2 Authority Model
 
 | Domain | Authoritative Component | Derived Components |
 |---|---|---|
 | Equipment session lifecycle | Simulator or physical equipment | SDK connection registry, adapters, agents |
 | DCP definition and active state | Simulator or physical equipment | SDK `PlanStateProjection`, MCP resources, agents |
-| Operational data delivery | Equipment stream plus SDK durable queue | Hot cache, InfluxDB, query API |
+| Operational data delivery | Phase 1: equipment stream plus SDK in-memory history; target: equipment stream plus SDK durable queue | Hot cache, InfluxDB, query API |
 | AI-facing permission decision | Governance layer | MCP adapter, agent wrappers, future REST/CLI |
 | EDA protocol compliance | Proto definitions and compatibility profile | Simulator implementation, SDK transforms |
 
@@ -48,7 +50,7 @@ Each established session has:
 - `last_confirmed_at`
 - `state`
 
-The SDK persists only the minimum session checkpoint needed to recover after restart. Secrets are never stored in the session checkpoint.
+Phase 1 keeps SDK session state in memory and loses it on SDK restart. In later phases, the SDK persists only the minimum session checkpoint needed to recover after restart. Secrets are never stored in the session checkpoint.
 
 ### 7.3.2 Session States
 
@@ -156,7 +158,9 @@ When a Consumer stream fails:
 
 ## 7.6 Ingestion Acknowledgement Contract
 
-For SDK Consumer ingestion, a record is accepted only after it is written to the durable queue.
+For Phase 1 SDK Consumer ingestion, a record is accepted after it is parsed, normalized, and appended to the in-memory history store. This means Phase 1 does not provide restart durability.
+
+For the target durable SDK Consumer ingestion model, a record is accepted only after it is written to the durable queue.
 
 | Step | Required Before Ack? | Notes |
 |---|---|---|
@@ -185,7 +189,7 @@ Replay rules:
 
 | Failure | Required Behavior |
 |---|---|
-| SDK restart | Reload session checkpoint, warm hot cache, reconcile DCP state |
+| SDK restart | Phase 1: lose in-memory history and establish a new session; target: reload session checkpoint, warm hot cache, reconcile DCP state |
 | Equipment restart | Re-establish session, detect frozen/closed sessions, reconcile plans |
 | InfluxDB outage | Continue ingestion until durable queue capacity is reached |
 | Durable queue full | Apply configured overflow policy and emit metric/audit event |

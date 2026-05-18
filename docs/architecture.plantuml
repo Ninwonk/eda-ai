@@ -39,10 +39,10 @@ package "EDA SDK Contract + Python Reference\nsdks/" {
     component "E125 MetadataConsumer\nrevision notifications" as E125Consumer
   }
 
-  package "Data Store" {
-    database "In-memory Hot Cache\nrecent DCR / events / exceptions" as HotCache
-    database "Durable Write Queue\nSQLite replay buffer" as Queue
-    database "InfluxDB 2.x\ntime-series persistence" as Influx
+  package "SDK History / Persistence Port" {
+    database "Phase 1 In-memory History\nDCR / events / exceptions" as MemoryHistory
+    database "Target Durable Write Queue\nSQLite replay buffer" as Queue
+    database "Target InfluxDB 2.x\ntime-series persistence" as Influx
   }
 
   component "Domain Models & Transforms\ncontract models <-> Python dataclass/pydantic" as Models
@@ -59,8 +59,8 @@ package "EDA Server Simulator" {
 
   database "Equipment Model Store\nHybrid Bonding C2W model" as ModelStore
   component "Simulation Engine\nparameters / events / exceptions / scenarios" as SimEngine
-  database "Persistent Session Store\nfile / SQLite" as SessionStore
-  database "ACL + Credential Store\nSQLite" as AclStore
+  database "Simulator Persistence Port\nPhase 1 memory / target SQLite" as SimPersistence
+  database "ACL + Credential Store\nPhase 1 config / target SQLite" as AclStore
 }
 
 package "SEMI EDA Standards" {
@@ -87,20 +87,20 @@ Service --> TlsSdk
 Service --> MetadataClient
 Service --> DcpClient
 Service --> Models
-Service --> HotCache
+Service --> MemoryHistory
 Service --> Influx
 
 ConsumerServer --> E134Consumer
 ConsumerServer --> E132Consumer
 ConsumerServer --> E125Consumer
 
-E134Consumer --> HotCache
-E134Consumer --> Queue
+E134Consumer --> MemoryHistory
+E134Consumer ..> Queue : target
 Queue --> Influx
-E134Consumer --> Influx
-E132Consumer --> HotCache
-E125Consumer --> HotCache
-HotCache --> Influx
+E134Consumer ..> Influx : target
+E132Consumer --> MemoryHistory
+E125Consumer --> MemoryHistory
+MemoryHistory ..> Influx : target warm/merge
 
 SessionClient <--> E132 : E132 gRPC over mTLS
 MetadataClient <--> E125 : E125 gRPC over mTLS
@@ -117,7 +117,7 @@ Auth --> SimAudit
 SimServer --> E125
 SimServer --> E134
 
-E132 --> SessionStore
+E132 --> SimPersistence
 E125 --> ModelStore
 E134 --> ModelStore
 E134 --> SimEngine

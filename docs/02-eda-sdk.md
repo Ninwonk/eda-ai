@@ -15,7 +15,9 @@
 
 ## 4.1 Objective
 
-Build the first **Python reference implementation** of the language-neutral EDA SDK contract defined in [10-sdk-contract.md](10-sdk-contract.md). The Python package packages EDA Client, Consumer, governance facade, and data storage behavior into a standalone library, without coupling it to any upper-layer protocol.
+Build the first **Python reference implementation** of the language-neutral EDA SDK contract defined in [10-sdk-contract.md](10-sdk-contract.md). The Python package packages EDA Client, Consumer, governance facade, and data history behavior into a standalone library, without coupling it to any upper-layer protocol.
+
+Phase 1 deliberately limits SDK storage to an in-memory history store. SDK-side durable persistence remains part of the target architecture, but the first MVP only defines the persistence port and ships an in-memory implementation. The detailed Phase 1 plan is maintained in [../sdks/python/docs/phase1-smallest-mvp.md](../sdks/python/docs/phase1-smallest-mvp.md), and the staged delivery plan is maintained in [../sdks/python/docs/delivery-roadmap.md](../sdks/python/docs/delivery-roadmap.md).
 
 This boundary keeps the integration model simple:
 
@@ -32,10 +34,11 @@ Production-facing adapters call `GovernedEdaService`, a policy-enforcing wrapper
 |---|---|---|
 | Language | Python 3.11+ | Consistent with Part 1; strong async/gRPC support |
 | gRPC | `grpcio` | Matches the EDA proto definitions |
-| Time-Series DB | InfluxDB 2.x + `influxdb-client` | Purpose-built for time-series data; native retention policies, downsampling, and Flux query language |
+| Phase 1 History Store | In-memory implementation of `SdkPersistencePort` | Keeps the first MVP small while preserving the future storage boundary |
+| Target Time-Series DB | InfluxDB 2.x + `influxdb-client` | Planned durable query backend behind `SdkPersistencePort`; not part of Phase 1 |
 | Data Models | `dataclasses` or `pydantic` | Typed, serializable domain objects independent of protobuf |
 | Credential Store | Vault/env/file provider abstraction | Keeps passwords, tokens, and certificate references out of business logic |
-| Durable Queue | SQLite-backed write/replay queue | Preserves Consumer data during InfluxDB outages and SDK restarts |
+| Target Durable Queue | SQLite-backed write/replay queue | Planned durable ingestion boundary for later phases; not part of Phase 1 |
 
 C# and C++ implementations are peer SDKs under the language-neutral contract. They should use native gRPC, async, TLS, storage, and type-system patterns for their ecosystems.
 
@@ -83,8 +86,8 @@ The system uses a three-layer structure. The Python SDK reference implementation
 │             │    ┌──────────────────┘                            │
 │             │    │                                               │
 │  ┌──────────┴────┴──────────────┐                                │
-│  │         Data Store           │                                │
-│  │  InfluxDB + in-memory cache  │                                │
+│  │ SDK Persistence Port         │                                │
+│  │ Phase 1 memory; target durable│                                │
 │  └──────────────────────────────┘                                │
 │                                                                  │
 │  ┌──────────────────────────────┐                                │
@@ -101,7 +104,7 @@ The system uses a three-layer structure. The Python SDK reference implementation
 - **Adapter is a mapping layer**: Each adapter maps its protocol request format (MCP tool call, HTTP request, function call) to an SDK method, then maps SDK return objects back to that protocol's response format.
 - **Configuration injection**: The SDK accepts a configuration dict/object at initialization. Adapters load their own protocol-specific config and pass the SDK portion through.
 - **Contract-driven runtime behavior**: Session recovery, DCP projection, Consumer stream recovery, ingestion acknowledgements, ordering, and replay follow [05-runtime-contracts.md](05-runtime-contracts.md).
-- **Storage implementation is not the public contract**: Query APIs return SDK domain records governed by [06-data-contract.md](06-data-contract.md), not raw InfluxDB rows.
+- **Storage implementation is not the public contract**: Query APIs return SDK domain records governed by [06-data-contract.md](06-data-contract.md). Phase 1 serves them from memory; later phases can use SQLite/InfluxDB behind the same persistence port.
 - **Compatibility is explicit**: Each equipment connection selects a profile from [08-compatibility-profile.md](08-compatibility-profile.md) so simulator extensions and vendor behavior do not become implicit SDK assumptions.
 
 ## 4.4 Service Facade API
@@ -155,10 +158,10 @@ For production AI-facing callers, the public entry point is `GovernedEdaService`
 
 | Method | Parameters | Returns | Description |
 |---|---|---|---|
-| `query_collected_data(equipment_name, plan_id?, time_range?, param_names?)` | equipment name + filters | `list[DataRecord]` | Query stored DCRs |
-| `query_events(equipment_name, time_range?, event_type?)` | equipment name + filters | `list[EventRecord]` | Query stored events |
-| `query_exceptions(equipment_name, time_range?, severity?)` | equipment name + filters | `list[ExceptionRecord]` | Query stored exceptions |
-| `query_notifications(equipment_name, time_range?, type?)` | equipment name + filters | `list[NotificationRecord]` | Query stored notifications |
+| `query_collected_data(equipment_name, plan_id?, time_range?, param_names?)` | equipment name + filters | `list[DataRecord]` | Query historical DCRs from the configured SDK history store |
+| `query_events(equipment_name, time_range?, event_type?)` | equipment name + filters | `list[EventRecord]` | Query historical events from the configured SDK history store |
+| `query_exceptions(equipment_name, time_range?, severity?)` | equipment name + filters | `list[ExceptionRecord]` | Query historical exceptions from the configured SDK history store |
+| `query_notifications(equipment_name, time_range?, type?)` | equipment name + filters | `list[NotificationRecord]` | Query historical notifications from the configured SDK history store |
 | `get_consumer_status(equipment_name?)` | optional equipment name | `ConsumerStatus` | Store depth, stream health, message rates |
 
 ## 4.5 EDA Client Module
@@ -260,8 +263,8 @@ The Consumer module hosts a gRPC server that equipment connects to for pushing o
 2. **Connection confirmation**: The equipment calls `ConfirmConnection` on the Consumer endpoint to verify reachability. This call carries no identity payload in E132.2; identity is verified from mTLS and the local session routing registry.
 3. **DCP activation**: The Client module defines and activates a DCP on the equipment.
 4. **Data push**: The equipment opens `ConsumerDataCollectionUsageStream` on the Consumer endpoint and pushes `NewData` messages containing DCRs.
-5. **Data storage**: The Consumer parses incoming protobuf messages into domain objects and writes them to the Data Store.
-6. **Query**: Any caller (adapter or direct Python) invokes Facade query methods, which read from the Data Store.
+5. **Data history write**: The Consumer parses incoming protobuf messages into domain objects and writes them through `SdkPersistencePort`. Phase 1 uses the in-memory implementation.
+6. **Query**: Any caller (adapter or direct Python) invokes Facade query methods, which read from the configured SDK history store.
 
 **Consumer Security:**
 
@@ -271,19 +274,19 @@ The Consumer server supports mTLS and checks inbound equipment connections again
 
 DCP lifecycle notifications (plan defined/activated/deactivated/deleted, hibernation, performance warnings) arrive through `ConsumerDataCollectionNotificationUsageStream`. No separate subscribe API is needed because the notification stream is established by equipment when the E132 notification destination points to the Consumer.
 
-Incoming notifications are parsed into domain objects and written to the Data Store (InfluxDB `eda_notifications` bucket + hot cache). Upper layers query them through `query_notifications(equipment_name, type?, time_range?)`, filtering by notification type such as `dcp_activation_notification` or `dcp_hibernation_notification` and by time range. The SDK does not expose `subscribe_collection_notifications()`; the Consumer owns that lifecycle as part of session management.
+Incoming notifications are parsed into domain objects and written through `SdkPersistencePort`. Phase 1 stores them in memory. Later durable implementations may map them to an InfluxDB `eda_notifications` bucket plus hot cache. Upper layers query them through `query_notifications(equipment_name, type?, time_range?)`, filtering by notification type such as `dcp_activation_notification` or `dcp_hibernation_notification` and by time range. The SDK does not expose `subscribe_collection_notifications()`; the Consumer owns that lifecycle as part of session management.
 
-## 4.7 Data Store
+## 4.7 Data Store and Persistence Port
 
-The Data Store provides persistent time-series storage (InfluxDB) with an in-memory hot cache for low-latency access to recent data. It is an internal SDK module consumed by both the Consumer (writes) and the Service Facade (reads).
+The SDK Data Store is exposed internally as `SdkPersistencePort`. It is consumed by both the Consumer (writes) and the Service Facade (reads).
 
-The data store implements [06-data-contract.md](06-data-contract.md). InfluxDB is the first query-store implementation; it is not exposed as the public data model.
+The data store implements [06-data-contract.md](06-data-contract.md). Phase 1 uses a bounded in-memory implementation. Durable implementations such as SQLite-backed queues and InfluxDB query storage are planned for later phases and are not exposed as the public data model.
 
-### 4.7.1 Why InfluxDB
+### 4.7.1 Target Durable Backend: Why InfluxDB
 
 EDA equipment data is inherently time-series — parameter values sampled at regular intervals, events timestamped to microsecond precision, DCPs producing periodic data reports. InfluxDB is purpose-built for this pattern and provides native support for retention policies (auto-expire old data), continuous downsampling (aggregate high-frequency data into lower-resolution summaries), and Flux queries optimized for time-window aggregation, filtering, and grouping.
 
-### 4.7.2 InfluxDB Data Model
+### 4.7.2 Target InfluxDB Data Model
 
 | Bucket | Measurement | Tags | Fields | Retention |
 |---|---|---|---|---|
@@ -298,7 +301,11 @@ Each data point populates only the applicable typed value field; the other value
 
 High-cardinality manufacturing context fields such as lot, carrier, slot, wafer, substrate, die, job, recipe, and step are fields by default. They become tags only through an explicit per-deployment whitelist. Locator paths are stored as fields and normalized to stable `node_id` tags when the equipment model provides stable node identities.
 
-### 4.7.3 In-Memory Hot Cache
+### 4.7.3 Phase 1 In-Memory History and Target Hot Cache
+
+Phase 1 uses `InMemorySdkPersistence` as the only SDK history backend. It keeps bounded historical DCRs, events, exceptions, and notifications in process memory and loses them on SDK restart.
+
+The later production hot cache is a read optimization in front of durable storage:
 
 A bounded in-memory cache sits in front of InfluxDB for the most recent data window:
 
@@ -308,6 +315,15 @@ A bounded in-memory cache sits in front of InfluxDB for the most recent data win
 - On SDK startup, the hot cache is warmed from InfluxDB by replaying the last N minutes of stored data.
 
 ### 4.7.4 Write Path
+
+Phase 1 write path:
+
+1. Consumer receives `NewData` / event / notification from the equipment stream.
+2. Data is normalized into domain records with sequence number, record ID, equipment timestamp, `received_at`, and quality marker.
+3. Data is appended to `InMemorySdkPersistence`.
+4. Query APIs read the in-memory records until retention count/window evicts them or the SDK process restarts.
+
+Target durable write path:
 
 1. Consumer receives `NewData` / event / notification from the equipment stream.
 2. Data is normalized into domain records with sequence number, record ID, equipment timestamp, `received_at`, and quality marker.
@@ -322,6 +338,14 @@ Writes are idempotent on `(equipment_name, plan_id, parameter_name, sequence_num
 The durable queue is the ingestion acknowledgement boundary. A record must not be acknowledged or exposed through hot cache until it has been accepted by the durable queue. Hot cache and InfluxDB failures degrade query behavior but do not change ingestion acknowledgement semantics.
 
 ### 4.7.5 Query Path
+
+Phase 1 query path:
+
+1. Query methods read from `InMemorySdkPersistence`.
+2. Results are filtered by equipment, time range, plan, parameter, event type, or exception severity as supported by the method.
+3. Results are returned as typed domain objects.
+
+Target durable query path:
 
 1. Query methods determine if the requested time range falls entirely within the hot cache window.
 2. If yes → serve from hot cache (fast path).
@@ -461,8 +485,8 @@ eda_sdk:
 
 ## 4.10 Implementation Phases
 
-**Phase 1 — SDK Foundation:**
-`sdks/python/eda_sdk` package scaffold, Python domain model classes, credential provider abstraction, TLS/mTLS configuration, compatibility profile loading, EDA Client module with E132 challenge authentication, session lifecycle, health check, interface discovery, and SDK configuration loading.
+**Phase 1 — Smallest SDK MVP:**
+`sdks/python/eda_sdk` package scaffold, Python domain model classes, SDK configuration loading, E132 challenge authentication, session lifecycle, health check, interface discovery, E134 DCP management, E134 Consumer receive path, in-memory historical data/event/exception/notification store, and `SdkPersistencePort` with an in-memory implementation. No SDK durable queue, InfluxDB, or disk persistence is implemented in this phase.
 
 **Phase 2 — SDK Metadata:**
 E125 metadata operations in the Client module. Protobuf ↔ domain model transformers for equipment structure, parameters, state machines, events, exceptions.
@@ -470,8 +494,8 @@ E125 metadata operations in the Client module. Protobuf ↔ domain model transfo
 **Phase 3 — SDK Data Collection:**
 E134 DCP management in the Client module: define, activate, deactivate, delete, parameter reads, and performance status. The Service Facade is wired to Client operations with authorization error mapping, idempotent mutation handling, and DCP state projection/reconciliation.
 
-**Phase 4 — SDK Consumer & Data Store:**
-Consumer gRPC server module (E134, E132, E125 Consumer services) with mTLS identity validation, durable write queue, InfluxDB integration, in-memory hot cache, idempotent replay, Facade query methods, and downsampling tasks.
+**Phase 4 — SDK Durable Data Store:**
+Durable write queue, InfluxDB or equivalent time-series query store, in-memory hot cache, idempotent replay, startup warming, and downsampling tasks behind `SdkPersistencePort`.
 
 **Phase 5 — Shared Governance Facade:**
 `GovernedEdaService`, shared policy engine, approval provider, rate limiter, and audit sink used by MCP, direct agent integration, and future adapters.

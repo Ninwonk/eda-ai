@@ -17,13 +17,15 @@
 
 Explore AI agents that interact with EDA-compatible equipment through LangChain or other agent frameworks. Unlike the MCP path in Part 3, where the AI client drives each tool invocation, this path allows an agent to plan multi-step EDA interactions, keep context about equipment state, and run longer analysis workflows.
 
+Phase 1 keeps the Agent module as a read-only demo/exploration path. It answers historical questions through MCP query tools or direct SDK query calls. A custom Agent Client/Runtime is deferred until the product needs proactive monitoring or long-running event subscriptions. The detailed Phase 1 plan is maintained in [../agent/docs/phase1-smallest-mvp.md](../agent/docs/phase1-smallest-mvp.md), and the staged delivery plan is maintained in [../agent/docs/delivery-roadmap.md](../agent/docs/delivery-roadmap.md).
+
 Production agents are read-first by default. Write/admin operations are approval-gated through the shared governance contract.
 
 ## 6.2 Motivation
 
-The MCP adapter lets any MCP-compatible AI client call EDA tools and query data received by the Consumer store. It still leaves workflow orchestration to the client. An agent framework is useful when the system needs:
+The MCP adapter lets any MCP-compatible AI client call EDA tools and query data received by the SDK history store. It still leaves workflow orchestration to the client. An agent framework is useful when the system needs:
 
-- **Proactive monitoring**: The agent can autonomously and periodically query the Consumer data store and react to anomalies without waiting for a user prompt.
+- **Proactive monitoring**: The agent can autonomously and periodically query the SDK history store and react to anomalies without waiting for a user prompt.
 - **Autonomous planning**: The agent decides which EDA calls to make and in what order based on a high-level goal (e.g., "investigate why wafer defects increased on chamber 3").
 - **Stateful reasoning**: The agent maintains context across multiple EDA interactions within a single investigation.
 - **Chain-of-thought analysis**: Combine EDA data retrieval with analytical reasoning in a single pipeline.
@@ -138,4 +140,4 @@ For production deployments, direct agent access to `EdaService` is wrapped by `G
 
 ## 6.7 Status
 
-Part 4 is currently in the conceptual design phase. Implementation will begin after Parts 1, 2, and 3 reach a functional baseline. Key decisions (framework selection, specific agent patterns, LLM provider) will be made based on learnings from the first three parts.
+Part 4 is currently in the conceptual design phase. Phase 1 only requires read-only demo prompts/wrappers. Production agent implementation will begin after Parts 1, 2, and 3 reach a functional baseline. Key decisions (framework selection, specific agent patterns, LLM provider, and whether to build a custom Agent Client) will be made based on learnings from the first three parts.

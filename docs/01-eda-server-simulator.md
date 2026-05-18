@@ -21,6 +21,8 @@ The simulator is the authoritative equipment-side state owner for sessions and D
 
 The simulator models a **Hybrid Bonding (Chip-to-Wafer)** equipment — a next-generation advanced packaging tool that performs direct Cu-Cu and dielectric-dielectric bonding. The simulated model focuses on two core modules: the Equipment Front-End Module (EFEM) for wafer handling and the Bonding Module for die-level chip-to-wafer bonding, providing a representative set of subsystems and parameters for validating the full EDA interface stack.
 
+Phase 1 is intentionally smaller than the full simulator target. It implements full MVP access control, user authentication, ACL checks, and in-memory session/DCP authority, then pushes representative DCR/event/exception data to the SDK. Durable simulator persistence is represented by a reserved persistence port in Phase 1 and implemented in later phases. The detailed Phase 1 plan is maintained in [../simulator/docs/phase1-smallest-mvp.md](../simulator/docs/phase1-smallest-mvp.md), and the staged delivery plan is maintained in [../simulator/docs/delivery-roadmap.md](../simulator/docs/delivery-roadmap.md).
+
 ## 3.2 Technology Stack
 
 | Component | Choice | Rationale |
@@ -686,14 +688,14 @@ scenarios:
 
 ## 3.5 Implementation Phases
 
-**Phase 1 — Security Foundation:**
-Proto compilation, E132 interface discovery, compatibility profile selection, durable ACL/credential stores, challenge authentication, SecurityAdmin baseline, mTLS configuration, audit logging, and basic equipment model loading.
+**Phase 1 — Smallest Simulator MVP:**
+Proto compilation, static Hybrid Bonding equipment model, E132 interface discovery, user authentication, ACL authorization, in-memory session registry, in-memory DCP registry, representative DCR/event/exception generation, push to SDK Consumer, and a reserved `SimulatorPersistencePort` with in-memory/no-op implementation.
 
-**Phase 2 — Metadata Services:**
-Full E125 metadata query implementation with `metadata.read` / `metadata.subscribe` authorization. Equipment model store populated from configuration and metadata revision persisted durably.
+**Phase 2 — Durable Security and Metadata Baseline:**
+Full E125 metadata query implementation with `metadata.read` / `metadata.subscribe` authorization. Equipment model store populated from configuration, metadata revision persistence, SQLite-backed ACL/credential/session/DCP storage, and audit records.
 
-**Phase 3 — Data Collection:**
-E134 DCP lifecycle (define, activate, deactivate, delete), DCP authorization, quota enforcement, parameter value reading, collected data streaming, DCP notification streams, durable buffering, replay, Consumer mTLS verification, and reconciliation behavior required by the runtime contract.
+**Phase 3 — Data Collection Reliability:**
+E134 DCP lifecycle hardening, DCP authorization, quota enforcement, parameter value reading, collected data streaming, DCP notification streams, durable buffering, replay, Consumer mTLS verification, and reconciliation behavior required by the runtime contract.
 
 **Phase 4 — Simulation Richness:**
 Dynamic parameter simulation, event/exception generation, scenario playback, state machine transitions, manufacturing context, data quality markers, and performance degradation/hibernation scenarios.

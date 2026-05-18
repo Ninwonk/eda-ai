@@ -43,10 +43,10 @@ flowchart TD
             E125Consumer[E125 MetadataConsumer<br/>revision notifications]
         end
 
-        subgraph Store[Data Store]
-            HotCache[In-memory Hot Cache<br/>recent DCR / events / exceptions]
-            Queue[Durable Write Queue<br/>SQLite replay buffer]
-            Influx[(InfluxDB 2.x<br/>time-series persistence)]
+        subgraph Store[SDK History / Persistence Port]
+            MemoryHistory[Phase 1 In-memory History<br/>DCR / events / exceptions]
+            Queue[Target Durable Write Queue<br/>SQLite replay buffer]
+            Influx[(Target InfluxDB 2.x<br/>time-series persistence)]
         end
 
         Models[Domain Models & Transforms<br/>contract models ↔ Python dataclass/pydantic]
@@ -64,8 +64,8 @@ flowchart TD
 
         ModelStore[Equipment Model Store<br/>Hybrid Bonding C2W model]
         SimEngine[Simulation Engine<br/>parameters / events / exceptions / scenarios]
-        SessionStore[Persistent Session Store<br/>file / SQLite]
-        AclStore[ACL + Credential Store<br/>SQLite]
+        SimPersistence[Simulator Persistence Port<br/>Phase 1 memory / target SQLite]
+        AclStore[ACL + Credential Store<br/>Phase 1 config / target SQLite]
     end
 
     %% Standards / proto
@@ -100,13 +100,13 @@ flowchart TD
     ConsumerServer --> E134Consumer
     ConsumerServer --> E132Consumer
     ConsumerServer --> E125Consumer
-    E134Consumer --> HotCache
-    E134Consumer --> Queue
+    E134Consumer --> MemoryHistory
+    E134Consumer -. target .-> Queue
     Queue --> Influx
-    E134Consumer --> Influx
-    E132Consumer --> HotCache
-    E125Consumer --> HotCache
-    HotCache --> Influx
+    E134Consumer -. target .-> Influx
+    E132Consumer --> MemoryHistory
+    E125Consumer --> MemoryHistory
+    MemoryHistory -. target warm/merge .-> Influx
 
     %% gRPC connections
     SessionClient <-->|E132 gRPC over mTLS| E132
@@ -125,7 +125,7 @@ flowchart TD
     SimServer --> E125
     SimServer --> E134
 
-    E132 --> SessionStore
+    E132 --> SimPersistence
     E125 --> ModelStore
     E134 --> ModelStore
     E134 --> SimEngine
