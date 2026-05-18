@@ -1,25 +1,34 @@
-# Part 2 — EDA SDK (`eda-sdk/`)
+# Part 2 — Python EDA SDK Reference Implementation (`sdks/python/`)
 
 > **Document set navigation:**
 > - [00-overview.md](00-overview.md) — Background, Standards, Cross-Cutting Concerns, Project Structure, Milestones
 > - [01-eda-server-simulator.md](01-eda-server-simulator.md) — Part 1: EDA Server Simulator
-> - **02-eda-sdk.md** — Part 2: EDA SDK *(this file)*
+> - **02-eda-sdk.md** — Part 2: Python SDK Reference Implementation *(this file)*
 > - [03-mcp-adapter.md](03-mcp-adapter.md) — Part 3: MCP Adapter
 > - [04-ai-agent-framework.md](04-ai-agent-framework.md) — Part 4: AI Agent Framework (Conceptual)
+> - [05-runtime-contracts.md](05-runtime-contracts.md) — Runtime Contracts
+> - [06-data-contract.md](06-data-contract.md) — Data Contract
+> - [07-governance-contract.md](07-governance-contract.md) — Governance Contract
+> - [08-compatibility-profile.md](08-compatibility-profile.md) — Compatibility Profile
+> - [09-semi-conformance-matrix.md](09-semi-conformance-matrix.md) — SEMI Conformance Matrix
+> - [10-sdk-contract.md](10-sdk-contract.md) — Language-Neutral SDK Contract
 
 ## 4.1 Objective
 
-Build a **protocol-agnostic EDA business SDK** (`eda-sdk`) that packages EDA Client, Consumer, and data storage behavior into a standalone Python library, without coupling it to any upper-layer protocol.
+Build the first **Python reference implementation** of the language-neutral EDA SDK contract defined in [10-sdk-contract.md](10-sdk-contract.md). The Python package packages EDA Client, Consumer, governance facade, and data storage behavior into a standalone library, without coupling it to any upper-layer protocol.
 
 This boundary keeps the integration model simple:
 
-- MCP, REST, CLI, and direct Python callers reuse the same EDA business logic.
+- MCP, REST, CLI, and direct Python callers reuse the same Python SDK implementation.
 - Adding a new protocol surface, such as a REST API or LangChain tool wrapper, means writing a thin adapter rather than reimplementing EDA interactions.
 - The `agent/` module in Part 4 can import `eda-sdk` directly when protocol overhead is not needed.
+- Future C# and C++ SDKs implement the same contract instead of copying Python internals.
+
+Production-facing adapters call `GovernedEdaService`, a policy-enforcing wrapper around `EdaService`, instead of duplicating policy logic in each adapter. The pure `EdaService` remains the protocol-agnostic EDA domain facade.
 
 ## 4.2 Technology Stack
 
-| Component | Choice | Rationale |
+| Component | Python Reference Choice | Rationale |
 |---|---|---|
 | Language | Python 3.11+ | Consistent with Part 1; strong async/gRPC support |
 | gRPC | `grpcio` | Matches the EDA proto definitions |
@@ -28,11 +37,13 @@ This boundary keeps the integration model simple:
 | Credential Store | Vault/env/file provider abstraction | Keeps passwords, tokens, and certificate references out of business logic |
 | Durable Queue | SQLite-backed write/replay queue | Preserves Consumer data during InfluxDB outages and SDK restarts |
 
+C# and C++ implementations are peer SDKs under the language-neutral contract. They should use native gRPC, async, TLS, storage, and type-system patterns for their ecosystems.
+
 ## 4.3 Architecture
 
 ### 4.3.1 Layered Architecture Overview
 
-The system uses a three-layer structure. The EDA SDK sits in the middle; adapters remain thin, interchangeable shells above it:
+The system uses a three-layer structure. The Python SDK reference implementation sits in the middle for the initial product path; future C# and C++ SDKs occupy the same contract layer for their runtimes:
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
@@ -46,7 +57,13 @@ The system uses a three-layer structure. The EDA SDK sits in the middle; adapter
           │                  │                    │
           ▼                  ▼                    ▼
 ┌──────────────────────────────────────────────────────────────────┐
-│                      EDA SDK (eda-sdk/)                          │
+│                Governance Facade (production)                    │
+│  GovernedEdaService: policy, approval, rate limit, audit         │
+└──────────────────────────────┬───────────────────────────────────┘
+                               │
+                               ▼
+┌──────────────────────────────────────────────────────────────────┐
+│               Python EDA SDK Reference (sdks/python/)            │
 │                                                                  │
 │  ┌───────────────────────────────────────────────────┐           │
 │  │               Service Façade                      │           │
@@ -79,14 +96,19 @@ The system uses a three-layer structure. The EDA SDK sits in the middle; adapter
 
 ### 4.3.2 Key Design Principles
 
-- **SDK exposes pure Python API**: Public methods are async functions returning typed dataclass/pydantic objects; protobuf messages and MCP types stay out of the public interface.
+- **Implements the language-neutral SDK contract**: Public methods follow [10-sdk-contract.md](10-sdk-contract.md), while Python exposes them as async functions returning typed dataclass/pydantic objects.
 - **Protobuf isolation**: Protobuf message construction/parsing is encapsulated inside the SDK. Adapters and external callers never touch `_pb2` modules directly.
 - **Adapter is a mapping layer**: Each adapter maps its protocol request format (MCP tool call, HTTP request, function call) to an SDK method, then maps SDK return objects back to that protocol's response format.
 - **Configuration injection**: The SDK accepts a configuration dict/object at initialization. Adapters load their own protocol-specific config and pass the SDK portion through.
+- **Contract-driven runtime behavior**: Session recovery, DCP projection, Consumer stream recovery, ingestion acknowledgements, ordering, and replay follow [05-runtime-contracts.md](05-runtime-contracts.md).
+- **Storage implementation is not the public contract**: Query APIs return SDK domain records governed by [06-data-contract.md](06-data-contract.md), not raw InfluxDB rows.
+- **Compatibility is explicit**: Each equipment connection selects a profile from [08-compatibility-profile.md](08-compatibility-profile.md) so simulator extensions and vendor behavior do not become implicit SDK assumptions.
 
 ## 4.4 Service Facade API
 
-The SDK's public interface is a single `EdaService` class that provides high-level async methods. All methods return plain Python objects (dataclasses), not protobuf messages.
+The Python SDK's public interface is a single `EdaService` class that provides high-level async methods. All methods return plain Python objects (dataclasses or pydantic models), not protobuf messages.
+
+For production AI-facing callers, the public entry point is `GovernedEdaService`. It exposes the same domain operations but evaluates the shared governance contract before forwarding allowed calls to `EdaService`.
 
 ### 4.4.1 Connection & Session Operations
 
@@ -178,7 +200,7 @@ Authentication failures map to typed exceptions such as `EdaAuthenticationError`
 
 **Secure Transport:**
 
-Production SDK profiles use mTLS by default. The SDK validates the equipment server certificate chain, expected server name/SAN, certificate expiry, and configured CA roots. Consumer gRPC endpoints also support mTLS so equipment can authenticate the SDK's Consumer identity during `ConfirmConnection` and stream establishment. Insecure transport is limited to an explicit `local_dev` profile.
+Production SDK profiles use mTLS by default. The SDK validates the equipment server certificate chain, expected server name/SAN, certificate expiry, and configured CA roots. Consumer gRPC endpoints also support mTLS so equipment can authenticate the SDK's Consumer endpoint during `ConfirmConnection` reachability checks and stream establishment. Because E132.2 `ConfirmConnection` messages are empty, identity validation comes from the TLS channel and local connection registry, not from request payload fields. Insecure transport is limited to an explicit `local_dev` profile.
 
 **Multi-Equipment Support:**
 
@@ -193,6 +215,8 @@ Production SDK profiles use mTLS by default. The SDK validates the equipment ser
 3. **Session keep-alive**: Background task maintains `SessionUsageStream` ping per connection.
 4. **Reconnection**: Detect lost connections and re-establish sessions automatically with exponential backoff.
 5. **Graceful shutdown**: Close all sessions and channels on SDK shutdown.
+
+Session state and reconnection behavior are governed by [05-runtime-contracts.md §7.3](05-runtime-contracts.md#73-session-contract). After reconnect, the SDK reconciles DCP projections before allowing write operations for the affected equipment.
 
 **Reconnection Strategy (Equipment Restart):**
 
@@ -224,7 +248,7 @@ The Consumer module hosts a gRPC server that equipment connects to for pushing o
 
 | Consumer Service | Streams | Purpose |
 |---|---|---|
-| `E134DataCollectionConsumer` | `ConsumerDataCollectionUsageStream` | Receives collected data reports (DCRs) and operational data pushed from active DCPs |
+| `E134DataCollectionConsumer` | `ConsumerDataCollectionUsageStream` | Receives collected data reports (DCRs) and operational data pushed for sessions whose E132 operational destination is the Consumer |
 | | `ConsumerDataCollectionNotificationUsageStream` | Receives DCP lifecycle notifications (plan activated, deactivated, etc.) |
 | `E132SessionConsumer` | `ConsumerSessionUsageStream` | Receives session-related notifications from equipment |
 | | `ConfirmConnection` | Equipment calls this to verify the Consumer endpoint is reachable |
@@ -232,8 +256,8 @@ The Consumer module hosts a gRPC server that equipment connects to for pushing o
 
 **Data Flow:**
 
-1. **Session establishment**: The Client module calls `E132.EstablishSession` on the equipment, providing the Consumer's gRPC endpoint as the `operational_destination` and `notification_destination`.
-2. **Connection confirmation**: The equipment calls `ConfirmConnection` on the Consumer endpoint to verify reachability.
+1. **Session establishment**: The Client module calls `E132.EstablishSession` on the equipment, providing the Consumer's gRPC endpoint plus E132 operational and notification destination selections.
+2. **Connection confirmation**: The equipment calls `ConfirmConnection` on the Consumer endpoint to verify reachability. This call carries no identity payload in E132.2; identity is verified from mTLS and the local session routing registry.
 3. **DCP activation**: The Client module defines and activates a DCP on the equipment.
 4. **Data push**: The equipment opens `ConsumerDataCollectionUsageStream` on the Consumer endpoint and pushes `NewData` messages containing DCRs.
 5. **Data storage**: The Consumer parses incoming protobuf messages into domain objects and writes them to the Data Store.
@@ -241,17 +265,19 @@ The Consumer module hosts a gRPC server that equipment connects to for pushing o
 
 **Consumer Security:**
 
-The Consumer server supports mTLS and checks inbound equipment connections against the equipment identity associated with the active session. `ConfirmConnection` requests and Consumer streams are rejected when certificate identity, equipment ID, or session metadata do not match the connection registry.
+The Consumer server supports mTLS and checks inbound equipment connections against the equipment identity associated with the active session route. `ConfirmConnection` requests and Consumer streams are rejected when the TLS channel identity or connection endpoint does not match the local connection registry. Session correlation is derived from the established E132 session routing state and stream-specific standard fields, not from `ConfirmConnection` payload fields.
 
 **DCP Notification Path:**
 
-DCP lifecycle notifications (plan defined/activated/deactivated/deleted, hibernation, performance warnings) arrive through `ConsumerDataCollectionNotificationUsageStream`. No separate subscribe API is needed because the notification stream is established with the session when `operational_destination` / `notification_destination` points to the Consumer.
+DCP lifecycle notifications (plan defined/activated/deactivated/deleted, hibernation, performance warnings) arrive through `ConsumerDataCollectionNotificationUsageStream`. No separate subscribe API is needed because the notification stream is established by equipment when the E132 notification destination points to the Consumer.
 
 Incoming notifications are parsed into domain objects and written to the Data Store (InfluxDB `eda_notifications` bucket + hot cache). Upper layers query them through `query_notifications(equipment_name, type?, time_range?)`, filtering by notification type such as `dcp_activation_notification` or `dcp_hibernation_notification` and by time range. The SDK does not expose `subscribe_collection_notifications()`; the Consumer owns that lifecycle as part of session management.
 
 ## 4.7 Data Store
 
 The Data Store provides persistent time-series storage (InfluxDB) with an in-memory hot cache for low-latency access to recent data. It is an internal SDK module consumed by both the Consumer (writes) and the Service Facade (reads).
+
+The data store implements [06-data-contract.md](06-data-contract.md). InfluxDB is the first query-store implementation; it is not exposed as the public data model.
 
 ### 4.7.1 Why InfluxDB
 
@@ -269,6 +295,8 @@ EDA equipment data is inherently time-series — parameter values sampled at reg
 Tags are reserved for fast filtering. Fields carry measurement values and high-cardinality metadata. InfluxDB timestamps use the equipment clock to preserve event timing, while `received_at` stays a field to avoid high-cardinality tag growth.
 
 Each data point populates only the applicable typed value field; the other value fields remain null. Records carry dual timestamps: `_time` from the equipment clock, used as InfluxDB's primary timestamp, and `received_at` from SDK/Consumer ingestion time. This makes clock drift between equipment and host visible.
+
+High-cardinality manufacturing context fields such as lot, carrier, slot, wafer, substrate, die, job, recipe, and step are fields by default. They become tags only through an explicit per-deployment whitelist. Locator paths are stored as fields and normalized to stable `node_id` tags when the equipment model provides stable node identities.
 
 ### 4.7.3 In-Memory Hot Cache
 
@@ -291,6 +319,8 @@ A bounded in-memory cache sits in front of InfluxDB for the most recent data win
 
 Writes are idempotent on `(equipment_name, plan_id, parameter_name, sequence_number, report_id)`. Replayed records either update existing points or are suppressed as duplicates, depending on the configured conflict policy.
 
+The durable queue is the ingestion acknowledgement boundary. A record must not be acknowledged or exposed through hot cache until it has been accepted by the durable queue. Hot cache and InfluxDB failures degrade query behavior but do not change ingestion acknowledgement semantics.
+
 ### 4.7.5 Query Path
 
 1. Query methods determine if the requested time range falls entirely within the hot cache window.
@@ -308,14 +338,14 @@ InfluxDB tasks can be configured to continuously downsample high-frequency data:
 
 ## 4.8 Data Models & Transformation
 
-The SDK defines a set of **domain model classes** (Python dataclasses or pydantic models) that form the public contract between the SDK and all adapters. These models are independent of both protobuf and any upper-layer protocol:
+The language-neutral SDK contract defines the domain model semantics. The Python reference implementation represents those models as dataclasses or pydantic models. These models are independent of both protobuf and any upper-layer protocol:
 
 - `EquipmentNode` — Equipment hierarchy tree node (name, type, children)
 - `ParameterDef` / `ParameterValue` — Parameter definition and runtime value
 - `StateMachineDef` / `StateMachineState` — State machine definition and current state
 - `EventDef` / `EventRecord` — Event definition and stored event instance
 - `ExceptionDef` / `ExceptionRecord` — Exception definition and stored exception instance
-- `PlanDefinition` / `PlanStatus` — DCP definition and runtime status
+- `PlanDefinition` / `PlanStatus` — E134 DCP definition and runtime status. Delivery routing is not part of `PlanDefinition`; it is resolved from the owning E132 session destinations.
 - `PerformanceStatus` — DCP performance status (threshold flag, active plans, active jobs, affected systems)
 - `DataRecord` — Collected data report (timestamp, parameter name, value, unit)
 - `SessionInfo` / `ConnectionStatus` / `ConsumerStatus` — Session and connection metadata
@@ -334,6 +364,7 @@ eda_sdk:
   equipment_connections:
     - name: "HB-C2W-9000-A"
       equipment_id: "HB-C2W-9000"
+      compatibility_profile: "simulator_extended"
       host: "localhost"
       port: 50051
       security_profile: "production"
@@ -355,6 +386,7 @@ eda_sdk:
         ping_interval_seconds: 30
     - name: "HB-C2W-9000-B"
       equipment_id: "HB-C2W-9000-B"
+      compatibility_profile: "local_dev"
       host: "localhost"
       port: 50052
       security_profile: "local_dev"
@@ -415,18 +447,31 @@ eda_sdk:
   logging:
     level: "INFO"
     format: "json"
+
+  governance:
+    enabled: true
+    default_decision: "deny"
+    approval_required_for:
+      - "data_collection_write"
+      - "admin"
+    rate_limits:
+      read_per_minute: 120
+      write_per_minute: 10
 ```
 
 ## 4.10 Implementation Phases
 
 **Phase 1 — SDK Foundation:**
-`eda-sdk` package scaffold, domain model classes, credential provider abstraction, TLS/mTLS configuration, EDA Client module with E132 challenge authentication, session lifecycle, health check, interface discovery, and SDK configuration loading.
+`sdks/python/eda_sdk` package scaffold, Python domain model classes, credential provider abstraction, TLS/mTLS configuration, compatibility profile loading, EDA Client module with E132 challenge authentication, session lifecycle, health check, interface discovery, and SDK configuration loading.
 
 **Phase 2 — SDK Metadata:**
 E125 metadata operations in the Client module. Protobuf ↔ domain model transformers for equipment structure, parameters, state machines, events, exceptions.
 
 **Phase 3 — SDK Data Collection:**
-E134 DCP management in the Client module: define, activate, deactivate, delete, parameter reads, and performance status. The Service Facade is wired to Client operations with authorization error mapping and DCP state reconstruction.
+E134 DCP management in the Client module: define, activate, deactivate, delete, parameter reads, and performance status. The Service Facade is wired to Client operations with authorization error mapping, idempotent mutation handling, and DCP state projection/reconciliation.
 
 **Phase 4 — SDK Consumer & Data Store:**
 Consumer gRPC server module (E134, E132, E125 Consumer services) with mTLS identity validation, durable write queue, InfluxDB integration, in-memory hot cache, idempotent replay, Facade query methods, and downsampling tasks.
+
+**Phase 5 — Shared Governance Facade:**
+`GovernedEdaService`, shared policy engine, approval provider, rate limiter, and audit sink used by MCP, direct agent integration, and future adapters.

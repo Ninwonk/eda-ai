@@ -17,14 +17,16 @@ flowchart TD
     %% Adapter layer
     subgraph L3[Adapter Layer]
         MCP[MCP Adapter<br/>mcp-server]
+        Governance[GovernedEdaService<br/>shared policy / approval / audit]
         Policy[Policy Engine<br/>read / write / admin governance]
-        McpAudit[MCP Audit Sink]
+        McpAudit[Governance Audit Sink]
         FutureAdapters[Future Adapters<br/>REST API / CLI]
     end
 
     %% SDK layer
-    subgraph L2[EDA SDK Core]
-        Service[EdaService Facade <br/> Async Python API]
+    subgraph L2[EDA SDK Contract + Python Reference]
+        Contract[Language-neutral SDK Contract<br/>shared behavior / fixtures / conformance]
+        Service[EdaService Facade <br/> Python async reference API]
         Creds[Credential Provider<br/>Vault / env / file]
         TlsSdk[TLS/mTLS Config<br/>certs / CA / server name]
 
@@ -47,7 +49,7 @@ flowchart TD
             Influx[(InfluxDB 2.x<br/>time-series persistence)]
         end
 
-        Models[Domain Models & Transforms<br/>protobuf ↔ dataclass/pydantic]
+        Models[Domain Models & Transforms<br/>contract models ↔ Python dataclass/pydantic]
     end
 
     %% Simulator layer
@@ -77,13 +79,16 @@ flowchart TD
     User --> Agent
 
     AIClient -->|MCP tools/resources| MCP
-    MCP --> Policy
+    MCP --> Governance
+    FutureAdapters --> Governance
+    Agent -->|direct Python import| Governance
+    Governance --> Policy
     Policy --> McpAudit
-    MCP -->|calls async SDK API| Service
-    FutureAdapters -->|calls async SDK API| Service
-    Agent -->|direct Python import| Service
+    Governance -->|calls SDK contract API| Service
 
     %% SDK internals
+    Service --> Contract
+    Contract -.-> Service
     Service --> SessionClient
     Service --> Creds
     Service --> TlsSdk

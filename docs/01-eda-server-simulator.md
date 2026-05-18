@@ -3,13 +3,21 @@
 > **Document set navigation:**
 > - [00-overview.md](00-overview.md) — Background, Standards, Cross-Cutting Concerns, Project Structure, Milestones
 > - **01-eda-server-simulator.md** — Part 1: EDA Server Simulator *(this file)*
-> - [02-eda-sdk.md](02-eda-sdk.md) — Part 2: EDA SDK
+> - [02-eda-sdk.md](02-eda-sdk.md) — Part 2: Python SDK Reference Implementation
 > - [03-mcp-adapter.md](03-mcp-adapter.md) — Part 3: MCP Adapter
 > - [04-ai-agent-framework.md](04-ai-agent-framework.md) — Part 4: AI Agent Framework (Conceptual)
+> - [05-runtime-contracts.md](05-runtime-contracts.md) — Runtime Contracts
+> - [06-data-contract.md](06-data-contract.md) — Data Contract
+> - [07-governance-contract.md](07-governance-contract.md) — Governance Contract
+> - [08-compatibility-profile.md](08-compatibility-profile.md) — Compatibility Profile
+> - [09-semi-conformance-matrix.md](09-semi-conformance-matrix.md) — SEMI Conformance Matrix
+> - [10-sdk-contract.md](10-sdk-contract.md) — Language-Neutral SDK Contract
 
 ## 3.1 Objective
 
 Build a software simulator in Python that implements the SEMI EDA gRPC services defined in E125, E132, and E134. The simulator emulates the behavior of a real semiconductor equipment's EDA server, enabling development and integration testing of AI clients without requiring access to physical equipment.
+
+The simulator is the authoritative equipment-side state owner for sessions and DCPs during simulator-based tests. Its externally visible behavior follows the selected compatibility profile; simulator-only extensions are labeled and must not be treated as SEMI standard behavior by the SDK.
 
 The simulator models a **Hybrid Bonding (Chip-to-Wafer)** equipment — a next-generation advanced packaging tool that performs direct Cu-Cu and dielectric-dielectric bonding. The simulated model focuses on two core modules: the Equipment Front-End Module (EFEM) for wafer handling and the Bonding Module for die-level chip-to-wafer bonding, providing a representative set of subsystems and parameters for validating the full EDA interface stack.
 
@@ -198,6 +206,8 @@ Session-bound unary and streaming RPCs carry session metadata. The simulator val
 - On simulator restart, reload persisted records and mark previously active sessions as frozen/disconnected until the client re-establishes the `SessionUsageStream` or opens a new session.
 - Persisted session data includes: session ID, client identity, authenticated principal, effective roles/privileges, client endpoint, session state, creation timestamp, last ping timestamp, and associated DCP references.
 
+Session persistence and recovery semantics must satisfy [05-runtime-contracts.md §7.3](05-runtime-contracts.md#73-session-contract). On restart, the simulator must expose enough state for the SDK to reconcile projections before write operations resume.
+
 **Orphan Session Detection and Cleanup:**
 
 When a client (SDK/Consumer) restarts without closing its session, the simulator treats the old session as an orphan and cleans it up deterministically:
@@ -220,9 +230,9 @@ When a Consumer endpoint becomes unreachable (stream break or failed `ConfirmCon
 
 **Connection Confirmation to Consumer:**
 
-- When a DCP sends data to a Consumer rather than the Client stream, the Consumer endpoint is verified before plan activation.
-- The simulator acts as an outbound gRPC client and calls `ConfirmConnection` on the Consumer endpoint with its own identity and session context. DCP activation proceeds only after a successful response.
-- Production profiles require mTLS for Consumer connections. `ConfirmConnection` success is not sufficient by itself; the Consumer certificate also has to chain to a trusted CA and match the endpoint identity recorded in the session.
+- When the E132 session routes operational or notification messages to a Consumer, the Consumer endpoint is verified before the simulator depends on that route.
+- The simulator acts as an outbound gRPC client and calls `ConfirmConnection` on the Consumer endpoint as a reachability check. The SEMI E132.2 `ConfirmConnectionRequestType` and `ConfirmConnectionResponseType` are empty messages, so identity is not inferred from payload fields.
+- Production profiles require mTLS for Consumer connections. Equipment identity is validated from the TLS channel and matched to the endpoint recorded in the active session registry. Follow-up Consumer streams are checked against the same channel identity and session routing state.
 
 #### 3.4.3.3 Data Collection Plan (DCP) Scheduling (E134)
 
@@ -264,12 +274,14 @@ The following table clarifies how each internal DCP state maps to E134 RPC respo
 
 > **Implementation note**: ACTIVATING and HIBERNATED are not E134-defined enumeration values — they are simulator-internal states. The SDK can derive them from a combination of RPC responses and received notifications. For example, HIBERNATED is inferred when `dcp_hibernation_notification` has been received for a plan that is no longer in `GetActivePlanIds` but remains in `GetDefinedPlanIds`.
 
+The SDK projection model for these states is defined in [05-runtime-contracts.md §7.4](05-runtime-contracts.md#74-dcp-state-contract). The simulator remains authoritative; the SDK projection becomes `UNKNOWN` after notification gaps, mutation timeouts, or conflicting observations until reconciliation completes.
+
 **DCP Management Interface:**
 
 The `E134DataCollectionManagement` servicer provides the following operations:
 
-- `DefinePlan`: Accepts a DCP definition from the client. The definition includes a unique plan name, collected parameters (Locator + parameter name), sampling method and frequency, activation/deactivation triggers, and destination (Client stream or designated Consumer endpoint). Referenced parameters must exist in the Equipment Model Store and Locators must resolve to valid equipment nodes.
-- `ActivatePlan`: Transitions a defined DCP to the active state. This hands the plan off to the internal trigger engine, which begins monitoring trigger conditions and scheduling data samples. If the plan targets a Consumer, `ConfirmConnection` (see 3.4.3.2) has to succeed before activation completes.
+- `DefinePlan`: Accepts a standard E134 `DataCollectionPlanType` from the client. The definition includes a unique plan name, optional plan ID, buffer time, persistence flag, description, and repeated request definitions (`EventRequest`, `ExceptionRequest`, `TraceRequest`, and when supported cached-data requests). It does not contain delivery destination; operational and notification routing is selected by the E132 session destinations. Referenced parameters must exist in the Equipment Model Store and Locators/source IDs must resolve to valid equipment nodes.
+- `ActivatePlan`: Transitions a defined DCP to the active state. This hands the plan off to the internal trigger engine, which begins monitoring trigger conditions and scheduling data samples. If the active E132 session routes data to a Consumer, the Consumer route must be reachable before activation is treated as complete.
 - `DeactivatePlan`: Stop an active DCP. The trigger engine ceases sampling for this plan, but the plan definition is retained and can be reactivated.
 - `DeletePlan`: Removes a DCP definition entirely. Active plans are deactivated before deletion.
 - `GetDefinedPlanIds` / `GetPlanDefinition` / `GetActivePlanIds` / `GetCurrentPerformanceStatus`: Query plan definitions, active plan IDs, and current DCP performance status.
@@ -282,7 +294,7 @@ DCP operations are controlled by both ACL privileges and resource quotas:
 
 - `DefinePlan` requires `dcp.define`; `ActivatePlan` requires `dcp.activate`; `DeactivatePlan` requires `dcp.deactivate`; `DeletePlan` requires `dcp.delete`; read-only DCP inspection requires `dcp.read`.
 - Quotas may be global, per principal, per role, or per session.
-- Quota dimensions include maximum defined plans, maximum active plans, maximum parameters per plan, minimum sampling interval, maximum aggregate samples per second, maximum durable buffer size, maximum Consumer reconnect window, and allowed destination types.
+- Quota dimensions include maximum defined plans, maximum active plans, maximum parameters per plan, minimum sampling interval, maximum aggregate samples per second, maximum durable buffer size, and maximum Consumer reconnect window. Destination policy is enforced at the E132 session routing layer, not inside the E134 plan definition.
 - Plan validation rejects over-quota requests with an E134 `ErrorType` or `UnauthorizedOperationType`, depending on whether the failure comes from resource policy or privilege policy.
 - All successful and rejected DCP mutation attempts are audited.
 
@@ -293,7 +305,7 @@ The trigger engine schedules sampling work for active DCPs:
 - **Time-Frequency Triggers**: Support periodic sampling at configurable intervals (e.g., every 100ms, 1s, 10s). The engine uses an internal timer/scheduler to invoke the sampling routine at each interval tick. Collected values are timestamped and assembled into data reports.
 - **Event-Based Triggers**: Support activation and deactivation of sampling based on simulated equipment events. For example, a DCP can be configured to begin sampling when a `ProcessStarted` event fires and stop when a `ProcessCompleted` event fires. The trigger engine subscribes to the simulation engine's event bus to receive these signals.
 - **Composite Triggers**: Support combining time and event triggers — e.g., sample at 500ms intervals, but only while the equipment state machine is in the `Processing` state.
-- The trigger engine maintains a per-DCP scheduling context that tracks: current trigger state (armed/active/stopped), accumulated sample buffer, sample count, and the designated output destination.
+- The trigger engine maintains a per-DCP scheduling context that tracks: current trigger state (armed/active/stopped), accumulated sample buffer, and sample count. Output routing is resolved from the owning session's E132 operational and notification destinations.
 
 **DCP Notification Types (E134 §DataCollectionNotificationUsageStream):**
 
@@ -309,7 +321,7 @@ DCP lifecycle notifications are pushed through bidirectional notification stream
 | `performance_warning_notification` | Performance threshold crossed (degraded) | `PerformanceStatusType`: timestamp, threshold flag, active plans, active jobs, affected systems |
 | `performance_restored_notification` | Performance returns to acceptable level | `PerformanceStatusType`: same structure as warning |
 
-Notifications are pushed through `DataCollectionNotificationUsageStream` (to Client) and `ConsumerDataCollectionNotificationUsageStream` (to Consumer), depending on the DCP's configured notification destination.
+Notifications are pushed through `DataCollectionNotificationUsageStream` (to Client) and `ConsumerDataCollectionNotificationUsageStream` (to Consumer), depending on the owning E132 session's notification destination.
 
 **Performance Status Monitoring:**
 
@@ -342,14 +354,14 @@ This module delivers collected data reports either to the Client that owns the s
 
 **Bidirectional Stream Push to Client:**
 
-- When a DCP's data destination is the Client itself, the simulator pushes `NewData` operational messages through the `DataCollectionUsageStream` bidirectional streaming RPC.
+- When the owning E132 session's operational destination is the Client, the simulator pushes `NewData` operational messages through the `DataCollectionUsageStream` bidirectional streaming RPC.
 - The `DataCollectionUsageStream` is established by the Client as part of the E134 service. The simulator writes `NewData` messages asynchronously into this stream whenever the trigger engine produces a completed data report for a Client-targeted DCP.
 - Each `NewData` message contains: the DCP identifier, a timestamp, and the collected parameter values formatted as `DataCollectionReport` per E134 definitions.
 - Stream backpressure is handled explicitly: if the Client is slow to consume messages, the simulator buffers up to a configurable limit and logs warnings as the buffer fills.
 
 **Active Connection to Consumer:**
 
-- When a DCP designates an external Consumer as the data recipient, the simulator operates as a gRPC client connecting outbound to the Consumer's endpoint.
+- When the owning E132 session's operational destination is a Consumer, the simulator operates as a gRPC client connecting outbound to the Consumer's endpoint.
 - On DCP activation (after successful `ConfirmConnection`), the simulator establishes a persistent gRPC channel to the Consumer and pushes `NewData` messages directly to the Consumer's data ingestion RPC.
 - The Consumer connection lifecycle covers channel establishment on DCP activation, periodic health checks, exponential-backoff reconnects after transient failures, and channel closure on DCP deactivation.
 - If the Consumer becomes permanently unreachable, the simulator transitions the affected DCP to an error state and notifies the Client via the `DataCollectionUsageStream`.
@@ -675,13 +687,13 @@ scenarios:
 ## 3.5 Implementation Phases
 
 **Phase 1 — Security Foundation:**
-Proto compilation, E132 interface discovery, durable ACL/credential stores, challenge authentication, SecurityAdmin baseline, mTLS configuration, audit logging, and basic equipment model loading.
+Proto compilation, E132 interface discovery, compatibility profile selection, durable ACL/credential stores, challenge authentication, SecurityAdmin baseline, mTLS configuration, audit logging, and basic equipment model loading.
 
 **Phase 2 — Metadata Services:**
 Full E125 metadata query implementation with `metadata.read` / `metadata.subscribe` authorization. Equipment model store populated from configuration and metadata revision persisted durably.
 
 **Phase 3 — Data Collection:**
-E134 DCP lifecycle (define, activate, deactivate, delete), DCP authorization, quota enforcement, parameter value reading, collected data streaming, DCP notification streams, durable buffering, replay, and Consumer mTLS verification.
+E134 DCP lifecycle (define, activate, deactivate, delete), DCP authorization, quota enforcement, parameter value reading, collected data streaming, DCP notification streams, durable buffering, replay, Consumer mTLS verification, and reconciliation behavior required by the runtime contract.
 
 **Phase 4 — Simulation Richness:**
 Dynamic parameter simulation, event/exception generation, scenario playback, state machine transitions, manufacturing context, data quality markers, and performance degradation/hibernation scenarios.

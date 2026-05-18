@@ -14,13 +14,15 @@ package "AI / User Layer" {
 
 package "Adapter Layer" {
   component "MCP Adapter\nmcp-server" as MCP
+  component "GovernedEdaService\nshared policy / approval / audit" as Governance
   component "Policy Engine\nread / write / admin governance" as Policy
-  component "MCP Audit Sink" as McpAudit
+  component "Governance Audit Sink" as McpAudit
   component "Future Adapters\nREST API / CLI" as FutureAdapters
 }
 
-package "EDA SDK Core\neda-sdk" {
-  component "EdaService Facade\nAsync Python API" as Service
+package "EDA SDK Contract + Python Reference\nsdks/" {
+  component "Language-neutral SDK Contract\nshared behavior / fixtures / conformance" as Contract
+  component "EdaService Facade\nPython async reference API" as Service
   component "Credential Provider\nVault / env / file" as Creds
   component "TLS/mTLS Config\ncerts / CA / server name" as TlsSdk
 
@@ -43,7 +45,7 @@ package "EDA SDK Core\neda-sdk" {
     database "InfluxDB 2.x\ntime-series persistence" as Influx
   }
 
-  component "Domain Models & Transforms\nprotobuf <-> dataclass/pydantic" as Models
+  component "Domain Models & Transforms\ncontract models <-> Python dataclass/pydantic" as Models
 }
 
 package "EDA Server Simulator" {
@@ -70,12 +72,15 @@ User --> AIClient
 User --> Agent
 
 AIClient --> MCP : MCP tools/resources
-MCP --> Policy
+MCP --> Governance
+FutureAdapters --> Governance
+Agent --> Governance : direct Python import
+Governance --> Policy
 Policy --> McpAudit
-MCP --> Service : async SDK API
-FutureAdapters --> Service : async SDK API
-Agent --> Service : direct Python import
+Governance --> Service : SDK contract API
 
+Service --> Contract
+Contract ..> Service
 Service --> SessionClient
 Service --> Creds
 Service --> TlsSdk

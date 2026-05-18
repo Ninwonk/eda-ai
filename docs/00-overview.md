@@ -3,9 +3,15 @@
 > **Document set navigation:**
 > - **00-overview.md** — Background, Standards, Cross-Cutting Concerns, Project Structure, Milestones *(this file)*
 > - [01-eda-server-simulator.md](01-eda-server-simulator.md) — Part 1: EDA Server Simulator
-> - [02-eda-sdk.md](02-eda-sdk.md) — Part 2: EDA SDK
+> - [02-eda-sdk.md](02-eda-sdk.md) — Part 2: Python SDK Reference Implementation
 > - [03-mcp-adapter.md](03-mcp-adapter.md) — Part 3: MCP Adapter
 > - [04-ai-agent-framework.md](04-ai-agent-framework.md) — Part 4: AI Agent Framework (Conceptual)
+> - [05-runtime-contracts.md](05-runtime-contracts.md) — Part 5: Runtime Contracts
+> - [06-data-contract.md](06-data-contract.md) — Part 6: Data Contract
+> - [07-governance-contract.md](07-governance-contract.md) — Part 7: Governance Contract
+> - [08-compatibility-profile.md](08-compatibility-profile.md) — Part 8: Compatibility Profile
+> - [09-semi-conformance-matrix.md](09-semi-conformance-matrix.md) — Part 9: SEMI Conformance Matrix
+> - [10-sdk-contract.md](10-sdk-contract.md) — Part 10: Language-Neutral SDK Contract
 
 ## 1. Background
 
@@ -15,12 +21,12 @@ The goal of this project is to bridge SEMI EDA with modern AI capabilities so th
 
 ### Project Positioning
 
-This project defines a **production-grade SEMI EDA Simulator and EDA SDK**, with adapters for AI-facing clients. The simulator is not a physical equipment adapter; from a client's point of view, however, it should behave like production EDA equipment: standards-aligned gRPC interfaces, E132 authentication and authorization, persistent sessions, secure transport, reliable operational data delivery, auditability, and predictable recovery after failures.
+This project defines a **production-grade SEMI EDA Simulator and language-neutral EDA SDK contract**, with a Python reference SDK and adapters for AI-facing clients. The simulator is not a physical equipment adapter; from a client's point of view, however, it should behave like production EDA equipment: standards-aligned gRPC interfaces, E132 authentication and authorization, persistent sessions, secure transport, reliable operational data delivery, auditability, and predictable recovery after failures.
 
 The first production baseline covers three pieces:
 
 - An EDA server simulator that implements E125, E132, and E134 against the provided SEMI proto definitions.
-- A production-capable `eda-sdk` that authenticates securely, manages both EDA Client and Consumer roles, collects operational data reliably, and exposes protocol-agnostic domain APIs.
+- A production-capable language-neutral SDK contract, first implemented by the Python `eda-sdk`, that authenticates securely, manages both EDA Client and Consumer roles, collects operational data reliably, and exposes protocol-agnostic domain APIs.
 - A thin MCP adapter that gives AI clients governed access to the SDK, with explicit read/write/admin boundaries instead of unrestricted equipment access.
 
 **Production Baseline:**
@@ -36,12 +42,20 @@ The first production baseline covers three pieces:
 | Observability | Structured logs, audit logs, metrics, health/readiness endpoints, stream lag, queue depth, auth failure, and DCP performance telemetry |
 | Compliance | Proto compatibility tests, E164 conformance tests, security/authorization tests, and interoperability-oriented integration tests |
 
-The project is divided into four parts:
+The project is divided into ten parts:
 
 - **Part 1 — EDA Server Simulator**: A Python-based simulator that implements the EDA gRPC services, enabling development and testing without physical equipment. → See [01-eda-server-simulator.md](01-eda-server-simulator.md)
-- **Part 2 — EDA SDK**: A protocol-agnostic Python SDK that encapsulates EDA Client, Consumer, and data storage logic as a standalone package. → See [02-eda-sdk.md](02-eda-sdk.md)
+- **Part 2 — Python SDK Reference Implementation**: A protocol-agnostic Python SDK that implements the language-neutral SDK contract. → See [02-eda-sdk.md](02-eda-sdk.md)
 - **Part 3 — MCP Adapter**: A thin MCP adapter layer on top of the SDK that maps MCP tool calls and resource reads into SDK method invocations. → See [03-mcp-adapter.md](03-mcp-adapter.md)
 - **Part 4 — AI Agent Framework (Conceptual)**: An exploration of directly building EDA-aware agents using LangChain or other agent frameworks. → See [04-ai-agent-framework.md](04-ai-agent-framework.md)
+- **Part 5 — Runtime Contracts**: The authoritative rules for session recovery, DCP projection, Consumer stream behavior, ingestion acknowledgements, ordering, and replay. → See [05-runtime-contracts.md](05-runtime-contracts.md)
+- **Part 6 — Data Contract**: The domain record model, identity keys, timestamp semantics, InfluxDB mapping rules, hot cache behavior, and query guarantees. → See [06-data-contract.md](06-data-contract.md)
+- **Part 7 — Governance Contract**: The shared policy, approval, rate-limit, and audit contract used by MCP, agents, and future adapters. → See [07-governance-contract.md](07-governance-contract.md)
+- **Part 8 — Compatibility Profile**: The profile model that separates strict SEMI behavior, simulator extensions, vendor compatibility, and local development. → See [08-compatibility-profile.md](08-compatibility-profile.md)
+- **Part 9 — SEMI Conformance Matrix**: The standard-by-standard checklist used to verify simulator, SDK, adapter, and profile behavior against the selected SEMI freeze/version set. → See [09-semi-conformance-matrix.md](09-semi-conformance-matrix.md)
+- **Part 10 — Language-Neutral SDK Contract**: The required service surface, behavior, lifecycle, data, governance, and conformance contract for Python, C#, C++, and future SDKs. → See [10-sdk-contract.md](10-sdk-contract.md)
+
+The implementation roadmap is intentionally staged. The first deliverable is an interoperability baseline, followed by secure, reliable, and AI-governed baselines. This prevents the production-grade target from forcing every security, storage, governance, and failure-recovery concern into the first implementation increment.
 
 ## 2. SEMI EDA Standards Overview
 
@@ -125,7 +139,7 @@ Manages the definition, activation, and collection of data from equipment. Suppo
 ### 2.6 Supplementary Standards (Reference)
 
 - **SEMI E164** — EDA Common Metadata. Specifies naming conventions (CamelCase), forbidden empty values, state-machine event ID format, and mandatory metadata for standard objects (E30 ControlState, E40 ProcessJob, E87 LoadPort, E94 ControlJob, E157 Module Process Tracking). The simulator's metadata model conforms to E164 requirements — see [01-eda-server-simulator.md §3.4.5](01-eda-server-simulator.md#345-e164-compliance--common-metadata-guidelines).
-- **SEMI E178** — EDA Interface Discovery. Referenced for understanding how equipment advertises available interfaces.
+- **SEMI E178** — EDA Freeze Version. Used as the guide for combining EDA standard versions into a coherent implementation set. Interface discovery itself is exposed through `E132InterfaceDiscovery.GetInterfaces`.
 
 ## 6. Cross-Cutting Concerns
 
@@ -143,6 +157,8 @@ All `.proto` files are maintained in the `protos/` directory. The project uses t
 
 Proto compilation generates Python modules for both message types and gRPC service stubs/servicers.
 
+The selected freeze/version set is documented in [09-semi-conformance-matrix.md](09-semi-conformance-matrix.md). The SDK records the active proto file versions from `semi_standard_information` during startup so compatibility checks can detect mismatched generated code or equipment declarations.
+
 ### 6.2 Error Handling
 
 EDA gRPC responses use `oneof error_information` patterns. The system handles them consistently:
@@ -150,6 +166,13 @@ EDA gRPC responses use `oneof error_information` patterns. The system handles th
 - Map EDA `ErrorType` to structured error responses in both MCP and agent contexts.
 - Handle `UnauthorizedOperationType` by triggering re-authentication or reporting permission issues.
 - Surface errors clearly to the AI layer so the LLM can reason about failures and retry or adjust.
+- Follow the compatibility profile when error details are incomplete. Real equipment may omit optional fields or return vendor-specific errors, so the SDK maps to the least specific correct typed error and preserves diagnostics internally.
+
+### 6.2.1 Runtime State and Recovery
+
+Runtime state is governed by [05-runtime-contracts.md](05-runtime-contracts.md). The simulator or physical equipment is authoritative for session and DCP state. The SDK maintains projections for latency and recovery, but reconciles them after reconnects, notification gaps, mutation timeouts, and Consumer stream failures.
+
+DCP write operations are not blindly retried after unknown outcomes. The SDK reconciles with standard query RPCs before exposing a stable state or allowing follow-up write operations.
 
 ### 6.3 Security Considerations
 
@@ -168,6 +191,7 @@ EDA gRPC responses use `oneof error_information` patterns. The system handles th
 - Log levels are configurable per component.
 - Append-only audit logs cover authentication, authorization failures, ACL changes, session lifecycle, DCP mutations, metadata revision changes, and AI/MCP write/admin operations.
 - Metrics cover active sessions, auth failures, active DCP count, DCR throughput, Consumer stream lag, write queue depth, dropped/replayed records, InfluxDB write failures, and notification delivery.
+- Governance audit records follow [07-governance-contract.md](07-governance-contract.md) and are shared across MCP, direct agent integration, and future adapters.
 
 ### 6.5 Testing Strategy
 
@@ -178,6 +202,7 @@ EDA gRPC responses use `oneof error_information` patterns. The system handles th
 - **Security tests**: E132 challenge authentication, password rotation, ACL CRUD authorization, unauthorized E125/E134 access, session metadata validation, and mTLS failure cases.
 - **Reliability tests**: SDK restart, equipment restart, Consumer reconnect, InfluxDB outage, buffered replay, duplicate suppression, DCP hibernation, and write queue overflow behavior.
 - **Governance tests**: MCP read/write/admin tool policy, approval hook behavior, rate limiting, and audit trail completeness.
+- **Contract tests**: Runtime reconciliation, data identity keys, hot-cache/query-store merge behavior, compatibility profiles, and cross-adapter governance consistency.
 
 ## 7. Project Structure (Proposed)
 
@@ -194,7 +219,13 @@ eda-ai-project/
 │   ├── 01-eda-server-simulator.md   # Part 1 requirements
 │   ├── 02-eda-sdk.md                # Part 2 requirements (EDA SDK)
 │   ├── 03-mcp-adapter.md            # Part 3 requirements (MCP Adapter)
-│   └── 04-ai-agent-framework.md     # Part 4 requirements (AI Agent)
+│   ├── 04-ai-agent-framework.md     # Part 4 requirements (AI Agent)
+│   ├── 05-runtime-contracts.md      # Runtime consistency and recovery contracts
+│   ├── 06-data-contract.md          # Data identity, timestamps, storage, and query contract
+│   ├── 07-governance-contract.md    # Shared AI-facing policy, approval, rate-limit, audit contract
+│   ├── 08-compatibility-profile.md  # Strict, simulator, vendor, and local-dev profiles
+│   ├── 09-semi-conformance-matrix.md # Standard-by-standard conformance checklist
+│   └── 10-sdk-contract.md           # Language-neutral SDK contract
 ├── pdfs/                            # SEMI standard reference PDFs
 ├── simulator/                       # Part 1 — EDA Server Simulator
 │   ├── generated/                   # Auto-generated protobuf Python code
@@ -224,45 +255,27 @@ eda-ai-project/
 │   │   └── default_equipment.yaml
 │   ├── server.py                    # Main server entry point
 │   └── requirements.txt
-├── eda-sdk/                         # Part 2 — EDA Business SDK (protocol-agnostic)
-│   ├── eda_sdk/
-│   │   ├── __init__.py              # Public API: EdaService, load_config
-│   │   ├── service.py               # Service Façade (high-level async API)
-│   │   ├── security/                # SDK credential and TLS providers
-│   │   │   ├── credential_provider.py
-│   │   │   ├── auth_flow.py
-│   │   │   └── tls_config.py
-│   │   ├── client/                  # EDA Client module (gRPC client)
-│   │   │   ├── session_manager.py   # E132 session lifecycle
-│   │   │   ├── metadata_client.py   # E125 metadata queries
-│   │   │   └── data_collection_client.py  # E134 DCP management
-│   │   ├── consumer/                # EDA Consumer module (gRPC server)
-│   │   │   ├── consumer_server.py   # Consumer gRPC server entry point
-│   │   │   ├── e134_consumer.py     # E134DataCollectionConsumer servicer
-│   │   │   ├── e132_consumer.py     # E132SessionConsumer servicer
-│   │   │   └── e125_consumer.py     # E125EquipmentMetadataConsumer servicer
-│   │   ├── store/                   # Data Store (InfluxDB + hot cache)
-│   │   │   ├── influxdb_store.py    # InfluxDB write/query wrapper
-│   │   │   ├── hot_cache.py         # In-memory hot cache
-│   │   │   └── durable_queue.py     # SQLite-backed write/replay queue
-│   │   ├── models/                  # Domain model classes (dataclasses)
-│   │   │   ├── equipment.py         # EquipmentNode, ParameterDef, etc.
-│   │   │   ├── session.py           # SessionInfo, ConnectionStatus
-│   │   │   └── data.py              # DataRecord, EventRecord, etc.
-│   │   └── transforms/              # Protobuf ↔ domain model converters
-│   │       ├── e120_transforms.py
-│   │       ├── e125_transforms.py
-│   │       ├── e132_transforms.py
-│   │       └── e134_transforms.py
-│   ├── config/
-│   │   └── default_config.yaml      # Default SDK configuration
-│   ├── pyproject.toml               # Package metadata
-│   └── requirements.txt
+├── sdks/
+│   ├── contract/                    # Shared SDK schemas, golden files, conformance fixtures
+│   ├── python/                      # Part 2 — Python SDK reference implementation
+│   │   ├── eda_sdk/
+│   │   │   ├── __init__.py          # Public API: EdaService, load_config
+│   │   │   ├── service.py           # Service Façade (high-level async API)
+│   │   │   ├── governed_service.py  # Policy-enforcing façade for AI-facing callers
+│   │   │   ├── security/            # SDK credential and TLS providers
+│   │   │   ├── client/              # EDA Client module (gRPC client)
+│   │   │   ├── consumer/            # EDA Consumer module (gRPC server)
+│   │   │   ├── store/               # Data Store (InfluxDB + hot cache)
+│   │   │   ├── governance/          # Shared policy engine implementation
+│   │   │   ├── models/              # Python domain model classes
+│   │   │   └── transforms/          # Protobuf ↔ domain model converters
+│   │   ├── config/
+│   │   │   └── default_config.yaml
+│   │   ├── pyproject.toml
+│   │   └── requirements.txt
+│   ├── csharp/                      # Future C# SDK implementation of the same contract
+│   └── cpp/                         # Future C++ SDK implementation of the same contract
 ├── mcp-server/                      # Part 3 — MCP Adapter (thin shell)
-│   ├── policy/                      # AI-facing governance
-│   │   ├── policy_engine.py
-│   │   ├── approval_provider.py
-│   │   └── audit_sink.py
 │   ├── tools/                       # MCP tool registrations
 │   │   ├── connection_tools.py      # → EdaService.connect/disconnect/...
 │   │   ├── metadata_tools.py        # → EdaService.get_structure/params/...
@@ -272,9 +285,9 @@ eda-ai-project/
 │   ├── config/                      # MCP-specific configuration
 │   │   └── default_config.yaml
 │   ├── server.py                    # MCP server entry point
-│   └── requirements.txt             # mcp SDK + eda-sdk dependency
-├── agent/                           # Part 4 — AI Agent (imports eda-sdk directly)
-│   ├── tools/                       # LangChain tool wrappers → EdaService
+│   └── requirements.txt             # mcp SDK + Python SDK dependency
+├── agent/                           # Part 4 — Python AI Agent path
+│   ├── tools/                       # LangChain tool wrappers → Python GovernedEdaService
 │   ├── agents/                      # Agent definitions
 │   ├── chains/                      # Reusable analysis chains
 │   └── notebooks/                   # Exploration notebooks
@@ -293,10 +306,14 @@ eda-ai-project/
 | M2 — Simulator Security Foundation | E132 interface discovery, full ACL store, challenge authentication, SecurityAdmin baseline, mTLS config | M1 |
 | M3 — Simulator Metadata | E125 metadata services fully operational | M2 |
 | M4 — Simulator Data Collection | E134 DCP lifecycle, authorization, parameter value reading, operational and notification streams | M3 |
-| M5 — SDK Foundation | `eda-sdk` package scaffold, domain models, credential providers, secure E132 session lifecycle | M2 |
-| M6 — SDK Metadata & Data Collection | E125 metadata + E134 DCP management in SDK Client module | M3, M4 |
+| M5 — SDK Contract & Python Foundation | Language-neutral SDK contract, Python `eda-sdk` package scaffold, domain models, credential providers, secure E132 session lifecycle | M2 |
+| M6 — Runtime/Data Contracts | Session/DCP projection, ingestion acknowledgement, identity keys, compatibility profile support | M4, M5 |
 | M7 — Simulation Richness | Dynamic parameter simulation, events, scenarios, manufacturing context | M4 |
-| M8 — SDK Consumer & Reliable Data Store | Consumer gRPC server, durable write queue, InfluxDB integration, hot cache, query methods | M6, M7 |
-| M9 — MCP Adapter | Governed MCP tool/resource registration, read/write/admin policy, end-to-end with Simulator ↔ SDK ↔ MCP | M8 |
-| M10 — Agent Exploration | LangChain integration importing eda-sdk directly | M6 |
-| M11 — Agent Workflows | Multi-step autonomous agent workflows | M8, M10 |
+| M8 — SDK Metadata & Data Collection | E125 metadata + E134 DCP management in SDK Client module, using runtime projections | M3, M4, M6 |
+| M9 — SDK Consumer & Reliable Data Store | Consumer gRPC server, durable write queue, InfluxDB integration, hot cache, query methods | M6, M7, M8 |
+| M10 — Shared Governance | `GovernedEdaService`, policy engine, approval provider, rate limiter, shared audit sink | M8 |
+| M11 — MCP Adapter | Governed MCP tool/resource registration, end-to-end with Simulator ↔ SDK ↔ MCP | M9, M10 |
+| M12 — Agent Exploration | Read-first LangChain integration through `GovernedEdaService` | M8, M10 |
+| M13 — Agent Workflows | Multi-step autonomous workflows with bounded budgets and approval-gated writes | M9, M12 |
+| M14 — SEMI Conformance Evidence | Freeze-set validation, service/RPC coverage matrix, profile-specific conformance tests | M11, M13 |
+| M15 — Multi-Language SDK Readiness | Shared SDK fixtures, C# SDK spike, C++ SDK spike, cross-language conformance harness | M14 |

@@ -3,13 +3,21 @@
 > **Document set navigation:**
 > - [00-overview.md](00-overview.md) — Background, Standards, Cross-Cutting Concerns, Project Structure, Milestones
 > - [01-eda-server-simulator.md](01-eda-server-simulator.md) — Part 1: EDA Server Simulator
-> - [02-eda-sdk.md](02-eda-sdk.md) — Part 2: EDA SDK
+> - [02-eda-sdk.md](02-eda-sdk.md) — Part 2: Python SDK Reference Implementation
 > - [03-mcp-adapter.md](03-mcp-adapter.md) — Part 3: MCP Adapter
 > - **04-ai-agent-framework.md** — Part 4: AI Agent Framework (Conceptual) *(this file)*
+> - [05-runtime-contracts.md](05-runtime-contracts.md) — Runtime Contracts
+> - [06-data-contract.md](06-data-contract.md) — Data Contract
+> - [07-governance-contract.md](07-governance-contract.md) — Governance Contract
+> - [08-compatibility-profile.md](08-compatibility-profile.md) — Compatibility Profile
+> - [09-semi-conformance-matrix.md](09-semi-conformance-matrix.md) — SEMI Conformance Matrix
+> - [10-sdk-contract.md](10-sdk-contract.md) — Language-Neutral SDK Contract
 
 ## 6.1 Objective
 
-Explore autonomous AI agents that interact directly with EDA-compatible equipment through LangChain or other agent frameworks. Unlike the MCP path in Part 3, where the AI client drives each tool invocation, this path allows an agent to plan multi-step EDA interactions, keep context about equipment state, and run longer analysis workflows.
+Explore AI agents that interact with EDA-compatible equipment through LangChain or other agent frameworks. Unlike the MCP path in Part 3, where the AI client drives each tool invocation, this path allows an agent to plan multi-step EDA interactions, keep context about equipment state, and run longer analysis workflows.
+
+Production agents are read-first by default. Write/admin operations are approval-gated through the shared governance contract.
 
 ## 6.2 Motivation
 
@@ -86,14 +94,14 @@ The MCP adapter lets any MCP-compatible AI client call EDA tools and query data 
 
 ## 6.6 Integration with EDA SDK
 
-The agent framework imports `eda-sdk` directly as a Python library, keeping MCP or REST out of the execution path. Each LangChain tool wraps a corresponding `EdaService` async method:
+The Python agent framework imports the Python `eda-sdk` reference implementation directly, keeping MCP or REST out of the execution path. In production, each LangChain tool wraps a corresponding `GovernedEdaService` async method:
 
 ```python
 # agent/tools/eda_tools.py (conceptual)
-from eda_sdk import EdaService
+from eda_sdk import EdaService, GovernedEdaService
 from langchain.tools import tool
 
-eda_service = EdaService(config)
+eda_service = GovernedEdaService(EdaService(config), config.governance)
 
 @tool
 async def get_equipment_structure(equipment_name: str) -> dict:
@@ -113,16 +121,18 @@ Compared with routing through the MCP server, direct SDK integration provides:
 - **Zero protocol overhead**: Direct Python method calls avoid MCP or HTTP serialization/deserialization.
 - **Full async control**: Agents can await SDK methods with fine-grained timeout and cancellation support, which is difficult to achieve through protocol adapters.
 
-If the chosen agent runtime natively supports MCP, it can still connect to the MCP adapter as a tool provider. Both paths use the same `EdaService` implementation.
+If the chosen agent runtime natively supports MCP, it can still connect to the MCP adapter as a tool provider. Both paths use the same `GovernedEdaService` policy boundary in production.
 
 **Production Governance Requirement:**
 
-Direct SDK integration does not bypass equipment governance. Agent tool wrappers use the same policy classes as the MCP adapter:
+Direct SDK integration does not bypass equipment governance. Agent tool wrappers use the shared governance classes described in [07-governance-contract.md](07-governance-contract.md):
 
 - read-only tools execute under read policy;
 - DCP write tools require write policy, rate limits, and approval hooks;
 - admin/security operations require admin policy and mandatory approval;
 - every tool invocation writes audit records with user identity, agent identity, equipment name, tool argument summary, decision, and result.
+- agent conclusions label observations, inferences, recommendations, and actions separately;
+- analytical conclusions include data windows, queried parameters, and query filters.
 
 For production deployments, direct agent access to `EdaService` is wrapped by `GovernedEdaService` or an equivalent policy-enforcing facade.
 

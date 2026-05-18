@@ -3,13 +3,19 @@
 > **Document set navigation:**
 > - [00-overview.md](00-overview.md) — Background, Standards, Cross-Cutting Concerns, Project Structure, Milestones
 > - [01-eda-server-simulator.md](01-eda-server-simulator.md) — Part 1: EDA Server Simulator
-> - [02-eda-sdk.md](02-eda-sdk.md) — Part 2: EDA SDK
+> - [02-eda-sdk.md](02-eda-sdk.md) — Part 2: Python SDK Reference Implementation
 > - **03-mcp-adapter.md** — Part 3: MCP Adapter *(this file)*
 > - [04-ai-agent-framework.md](04-ai-agent-framework.md) — Part 4: AI Agent Framework (Conceptual)
+> - [05-runtime-contracts.md](05-runtime-contracts.md) — Runtime Contracts
+> - [06-data-contract.md](06-data-contract.md) — Data Contract
+> - [07-governance-contract.md](07-governance-contract.md) — Governance Contract
+> - [08-compatibility-profile.md](08-compatibility-profile.md) — Compatibility Profile
+> - [09-semi-conformance-matrix.md](09-semi-conformance-matrix.md) — SEMI Conformance Matrix
+> - [10-sdk-contract.md](10-sdk-contract.md) — Language-Neutral SDK Contract
 
 ## 5.1 Objective
 
-Implement a thin **MCP adapter layer** on top of the EDA SDK (Part 2). It maps MCP tool calls and resource reads into `EdaService` method invocations. The adapter contains no EDA business logic; it owns only MCP protocol mechanics and AI-facing policy checks.
+Implement a thin **MCP adapter layer** on top of the EDA SDK (Part 2). It maps MCP tool calls and resource reads into governed SDK method invocations. The adapter contains no EDA business logic; it owns only MCP protocol mechanics and identity/argument mapping for the shared governance layer.
 
 ## 5.2 Technology Stack
 
@@ -32,11 +38,11 @@ Implement a thin **MCP adapter layer** on top of the EDA SDK (Part 2). It maps M
 
 - Registers MCP tools and resources with the MCP SDK.
 - Parses MCP tool call arguments into the parameters expected by `EdaService` methods.
-- Calls the corresponding `EdaService` method.
+- Calls the corresponding `GovernedEdaService` method in production, or `EdaService` in explicitly trusted test contexts.
 - Serializes the returned domain objects into MCP-compatible JSON tool results.
 - Maps SDK exceptions to MCP error responses.
-- Enforces AI-facing tool governance before SDK methods are invoked.
-- Writes audit records for write/admin tool calls and authorization denials.
+- Calls `GovernedEdaService` in production so policy, approval, rate limiting, and audit behavior follow [07-governance-contract.md](07-governance-contract.md).
+- Maps governance denials, approval requirements, and rate limits into MCP error responses.
 
 **Out of scope for the MCP adapter:**
 
@@ -44,6 +50,7 @@ Implement a thin **MCP adapter layer** on top of the EDA SDK (Part 2). It maps M
 - Parse protobuf messages (that's the SDK).
 - Access InfluxDB or the hot cache (that's the SDK).
 - Implement any EDA-standard-specific logic.
+- Implement adapter-private governance rules that diverge from MCP, Agent, REST, or CLI behavior.
 
 **Governance Model:**
 
@@ -55,11 +62,11 @@ MCP tools are grouped by operational risk:
 | Data-collection write | define/activate/deactivate/delete DCP | Requires write policy, rate limit, and optional approval hook |
 | Admin | future ACL/session/security tooling | Requires admin policy and mandatory approval hook |
 
-The MCP adapter does not replace E132 authorization. It adds an AI-facing policy layer before SDK calls reach equipment; E132 authorization remains authoritative on the simulator/equipment side.
+The MCP adapter does not replace E132 authorization. It passes MCP client identity, user identity, tool name, equipment name, and argument summaries to `GovernedEdaService`. The shared governance layer makes the AI-facing decision before SDK calls reach equipment; E132 authorization remains authoritative on the simulator/equipment side.
 
-Policy evaluation uses MCP client identity, user identity when available, tool name, equipment name, requested parameters, DCP sampling frequency, destination type, and current approval state.
+Policy evaluation uses MCP client identity, user identity when available, tool name, equipment name, requested parameters, DCP sampling frequency, E132 session routing type, query bounds, and current approval state.
 
-The decision is one of `allow`, `deny`, or `approval_required`. Denials are returned as MCP errors and logged to the audit sink. Calls that require approval are not executed until an external approval provider returns an approval token.
+The decision is one of `allow`, `deny`, `approval_required`, `rate_limited`, or `degraded_read_only`. Denials are returned as MCP errors and logged to the shared audit sink. Calls that require approval are not executed until an external approval provider returns a scoped approval token.
 
 ## 5.4 MCP Tool Mapping
 
@@ -140,28 +147,20 @@ MCP resources provide read-only context to AI clients. Each resource URI maps to
 
 ## 5.6 MCP Adapter Configuration
 
-The MCP adapter keeps its own configuration small: MCP transport, policy, and audit settings. EDA/SDK configuration is passed through to the SDK:
+The MCP adapter keeps its own configuration small: MCP transport settings and identity mapping. EDA, SDK, and governance configuration is loaded through the SDK configuration path:
 
 ```yaml
 mcp_server:
   transport: "stdio"           # or "sse", "streamable-http"
   port: 8080                    # for HTTP-based transports
-  policy:
-    enabled: true
-    default_decision: "deny"
-    approval_required_for:
-      - "eda_define_collection_plan"
-      - "eda_activate_plan"
-      - "eda_delete_plan"
-    rate_limits:
-      read_per_minute: 120
-      write_per_minute: 10
-  audit:
-    enabled: true
-    sink: "stdout-json"         # or file/syslog/otlp
+  identity:
+    client_id_header: "x-mcp-client-id"
+    user_id_header: "x-user-id"
 
 # SDK configuration is loaded from eda-sdk config file or inline:
 eda_sdk:
+  governance:
+    # ... (see 07-governance-contract.md)
   # ... (see 02-eda-sdk.md §4.9)
 ```
 
@@ -169,11 +168,11 @@ eda_sdk:
 
 ```python
 # mcp-server/server.py (conceptual)
-from eda_sdk import EdaService, load_config
+from eda_sdk import EdaService, GovernedEdaService, load_config
 from mcp import Server
 
 sdk_config = load_config("config/eda_sdk.yaml")
-eda_service = EdaService(sdk_config)
+eda_service = GovernedEdaService(EdaService(sdk_config), sdk_config.governance)
 
 mcp_server = Server("eda-mcp-server")
 
@@ -193,4 +192,7 @@ async def eda_get_equipment_structure(equipment_name: str):
 ## 5.8 Implementation Phases
 
 **Phase 1 — MCP Adapter:**
-MCP server scaffold with stdio transport. Tool and resource registration mapping to `EdaService` methods. MCP-specific configuration. End-to-end testing with Simulator ↔ SDK ↔ MCP ↔ AI Client.
+MCP server scaffold with stdio transport. Tool and resource registration mapping to `GovernedEdaService` methods. MCP-specific configuration. End-to-end testing with Simulator ↔ SDK ↔ Governance ↔ MCP ↔ AI Client.
+
+**Phase 2 — Transport and Governance Hardening:**
+SSE / Streamable HTTP transport, authenticated MCP identity mapping, approval-token flow, rate-limit responses, degraded read-only behavior during SDK recovery, and cross-adapter governance contract tests.

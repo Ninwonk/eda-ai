@@ -1,163 +1,126 @@
 # EDA & AI Integration Project
 
-Bridging SEMI Equipment Data Acquisition (EDA) standards with modern AI capabilities — enabling AI agents to directly interact with semiconductor equipment through standardized gRPC interfaces.
+This project bridges SEMI Equipment Data Acquisition (EDA) standards with AI-facing tooling. It defines a SEMI EDA simulator, a language-neutral SDK contract, a Python SDK reference implementation, governed MCP access, and a conceptual AI agent path.
 
-## Overview
-
-Semiconductor equipment exposes operational data through the SEMI EDA family of standards (E120, E125, E132, E134). This project builds the complete stack from equipment simulation to AI integration:
-
-| Part | Component | Description | Status |
-|------|-----------|-------------|--------|
-| 1 | **EDA Server Simulator** | Python gRPC server simulating a Hybrid Bonding C2W equipment | In Design |
-| 2A | **EDA SDK** | Protocol-agnostic EDA business library (Client + Consumer + Data Store) | In Design |
-| 2B | **MCP Adapter** | Thin MCP shell mapping tools/resources to EDA SDK | In Design |
-| 3 | **AI Agent Framework** | Autonomous agents importing EDA SDK directly | Conceptual |
-
-## Equipment Model
-
-The simulator models a **Hybrid Bonding Chip-to-Wafer (HB-C2W-9000)** equipment with two core modules:
-
-```
-Equipment: HB-C2W-9000
-├── EFEM (Equipment Front-End Module)
-│   ├── WaferLoadPort_1/2/3
-│   ├── AtmosphericRobot
-│   └── PreAligner
-└── BondingModule
-    ├── DiePickAndPlace
-    ├── AlignmentSystem
-    ├── BondHead
-    ├── BondStage
-    └── PreBondInspection
-```
+The current repository is primarily architecture and scaffold. Implementation should follow the contracts in `docs/` rather than inferring behavior from placeholder folders.
 
 ## Architecture
 
-```
-                   ┌──────────────────────────────────┐
-                   │         Adapter Layer             │
-                   │                                   │
-┌───────────┐     │  ┌─────────┐  ┌──────┐  ┌──────┐ │
-│ AI Client │◄MCP►│  │  MCP    │  │ REST │  │Agent │ │
-│ (Claude,  │     │  │ Adapter │  │(future)│ │Tools │ │
-│  Cursor)  │     │  └────┬────┘  └──┬───┘  └──┬───┘ │
-└───────────┘     └───────┼──────────┼─────────┼─────┘
-                          │          │         │
-                          ▼          ▼         ▼
-                   ┌──────────────────────────────────┐
-                   │        EDA SDK (eda-sdk/)         │
-                   │  Service Façade (async Python API)│
-                   │                                   │
-                   │  ┌───────────┐  ┌──────────────┐ │
-                   │  │EDA Client │  │ EDA Consumer  │ │
-                   │  │(gRPC out) │  │ (gRPC in)     │ │
-                   │  └─────┬─────┘  └──────▲───────┘ │
-                   │        │               │         │
-                   │  ┌─────┴───────────────┘         │
-                   │  │  Data Store (InfluxDB + cache) │
-                   │  └───────────────────────────────┘│
-                   └──────────┬────────────────────────┘
-                              │ gRPC
-                    ┌─────────┴──────────┐
-                    │  EDA Equipment     │
-                    │  (or Simulator)    │
-                    └────────────────────┘
+```text
+AI Client / Agent / Future REST or CLI
+        |
+        v
+MCP Adapter / Agent Wrappers
+        |
+        v
+Governed SDK Facade
+        |
+        v
+Language-Neutral SDK Contract
+        |
+        v
+Python SDK Reference Implementation
+        |
+        v
+SEMI EDA Equipment or Simulator
 ```
 
-The **EDA SDK** is a standalone Python package encapsulating all EDA business logic. Adapters (MCP, REST, Agent tools) are thin shells that map their protocol onto the SDK's async API.
+Key design rule: the Python SDK is the first reference implementation, not the normative implementation for every language. C# and C++ SDKs should implement the same SDK contract using native runtime patterns.
 
-## SEMI Standards
+## Standards Baseline
+
+The selected SEMI EDA freeze/version set is documented in [docs/09-semi-conformance-matrix.md](docs/09-semi-conformance-matrix.md).
 
 | Standard | Role |
-|----------|------|
-| E179 | Common data types (ParameterValueType, ErrorType, UnitType) |
-| E120 | Equipment hierarchy model (Equipment → Module → Subsystem → Component) |
-| E125 | Equipment metadata services (parameters, state machines, events, exceptions) |
-| E132 | Session management, security (ACL), interface discovery |
-| E134 | Data collection plans (DCP), collected data reports, Consumer services |
-| E164 | Common metadata conventions (CamelCase naming, event ID format, required state machines) |
+|---|---|
+| E179 | Common data types |
+| E120 / E120.2 | Common Equipment Model and protobuf mapping |
+| E125 / E125.2 | Equipment self-description and metadata services |
+| E132 / E132.2 | Authentication, authorization, sessions, Consumer confirmation, interface discovery |
+| E134 / E134.2 | Data collection plans, operational data streams, Consumer data collection |
+| E164 | EDA common metadata conventions |
+| E178 | EDA freeze/version set guide |
 
-## Project Structure
+## Repository Structure
 
-```
+```text
 eda-ai-project/
-├── protos/              # SEMI EDA .proto definitions (E179, E120, E125, E132, E134)
-├── pdfs/                # SEMI standard reference PDFs
-├── docs/                # Technical requirements documents
-│   ├── 00-overview.md       # Background, standards, cross-cutting concerns, roadmap
-│   ├── 01-eda-server-simulator.md   # Part 1 requirements
-│   ├── 02-mcp-service-layer.md      # Part 2 requirements (SDK + adapters)
-│   └── 03-ai-agent-framework.md     # Part 3 requirements
-├── simulator/           # Part 1 — EDA Server Simulator
-│   ├── generated/           # Auto-generated protobuf Python code
-│   ├── services/            # gRPC servicer implementations (E125, E132, E134)
-│   ├── model/               # Equipment model store & config loader
-│   ├── simulation/          # Parameter simulation, event generation, scenarios
-│   ├── config/              # Equipment YAML configuration
-│   └── server.py            # Main entry point
-├── eda-sdk/             # Part 2A — EDA Business SDK (protocol-agnostic)
-│   ├── eda_sdk/
-│   │   ├── service.py       # Service Façade (high-level async API)
-│   │   ├── client/          # EDA Client module (gRPC client → equipment)
-│   │   ├── consumer/        # EDA Consumer module (gRPC server ← equipment)
-│   │   ├── store/           # Data Store (InfluxDB + in-memory hot cache)
-│   │   ├── models/          # Domain model classes (dataclasses)
-│   │   └── transforms/      # Protobuf ↔ domain model converters
-│   ├── config/
-│   └── pyproject.toml
-├── mcp-server/          # Part 2B — MCP Adapter (thin shell over eda-sdk)
-│   ├── tools/               # MCP tool → EdaService method mapping
-│   ├── resources/           # MCP resource → EdaService method mapping
-│   ├── config/              # MCP-specific configuration
-│   └── server.py            # MCP server entry point
-├── agent/               # Part 3 — AI Agent (imports eda-sdk directly)
-│   ├── tools/               # LangChain tool wrappers → EdaService
-│   ├── agents/              # Agent definitions
-│   ├── chains/              # Reusable analysis chains
-│   └── notebooks/           # Exploration notebooks
-└── tests/               # Test suite
+├── protos/                 # SEMI EDA proto definitions
+├── pdfs/                   # SEMI standard reference PDFs
+├── docs/                   # Architecture, contracts, and conformance docs
+├── simulator/              # Python EDA server simulator scaffold
+│   ├── generated/
+│   ├── services/
+│   ├── security/
+│   ├── model/
+│   ├── persistence/
+│   ├── simulation/
+│   └── config/
+├── sdks/
+│   ├── contract/           # Shared SDK schemas, golden files, conformance fixtures
+│   ├── python/             # Python SDK reference implementation scaffold
+│   │   ├── eda_sdk/
+│   │   │   ├── client/
+│   │   │   ├── consumer/
+│   │   │   ├── governance/
+│   │   │   ├── models/
+│   │   │   ├── security/
+│   │   │   ├── store/
+│   │   │   └── transforms/
+│   │   └── config/
+│   ├── csharp/             # Future C# SDK implementation
+│   └── cpp/                # Future C++ SDK implementation
+├── mcp-server/             # MCP adapter scaffold
+│   ├── tools/
+│   ├── resources/
+│   └── config/
+├── agent/                  # Python AI agent exploration path
+│   ├── tools/
+│   ├── agents/
+│   ├── chains/
+│   └── notebooks/
+└── tests/
     ├── test_eda_sdk/
     ├── test_simulator/
     ├── test_mcp_server/
     └── test_integration/
 ```
 
-## Tech Stack
+## Documentation Map
 
-| Component | Choice |
-|-----------|--------|
-| Language | Python 3.11+ |
-| gRPC | grpcio + grpcio-tools |
-| MCP | Official Python MCP SDK |
-| Time-Series DB | InfluxDB 2.x + influxdb-client |
-| Configuration | YAML |
-| Testing | pytest + grpcio-testing |
-| Proto definitions | Protocol Buffers 3 (proto3) |
+| Document | Purpose |
+|---|---|
+| [docs/00-overview.md](docs/00-overview.md) | Project positioning, standards overview, structure, roadmap |
+| [docs/01-eda-server-simulator.md](docs/01-eda-server-simulator.md) | Simulator design |
+| [docs/02-eda-sdk.md](docs/02-eda-sdk.md) | Python SDK reference implementation |
+| [docs/03-mcp-adapter.md](docs/03-mcp-adapter.md) | MCP adapter design |
+| [docs/04-ai-agent-framework.md](docs/04-ai-agent-framework.md) | AI agent concept |
+| [docs/05-runtime-contracts.md](docs/05-runtime-contracts.md) | Session, DCP projection, reconnect, ack, replay |
+| [docs/06-data-contract.md](docs/06-data-contract.md) | Domain records, identity keys, timestamps, quality, query semantics |
+| [docs/07-governance-contract.md](docs/07-governance-contract.md) | Shared policy, approval, rate limit, audit |
+| [docs/08-compatibility-profile.md](docs/08-compatibility-profile.md) | Strict, simulator, vendor, and local-dev profiles |
+| [docs/09-semi-conformance-matrix.md](docs/09-semi-conformance-matrix.md) | SEMI conformance checklist |
+| [docs/10-sdk-contract.md](docs/10-sdk-contract.md) | Language-neutral SDK contract for Python, C#, C++, and future SDKs |
 
 ## Roadmap
 
+The detailed roadmap is maintained in [docs/00-overview.md](docs/00-overview.md). The current architectural milestones are:
+
 | Milestone | Scope |
-|-----------|-------|
-| M1 | Proto compilation & verification |
-| M2 | Simulator: E132 session management, interface discovery |
-| M3 | Simulator: E125 metadata services |
-| M4 | Simulator: E134 DCP lifecycle & data collection |
-| M5 | SDK: Package scaffold, domain models, EDA Client with E132 session lifecycle |
-| M6 | SDK: E125 metadata + E134 DCP management |
-| M7 | Simulator: Dynamic simulation, events, scenarios |
-| M8 | SDK: Consumer gRPC server, InfluxDB integration, data queries |
-| M9 | MCP Adapter: Tool/resource registration, end-to-end testing |
-| M10 | Agent: LangChain integration importing eda-sdk directly |
-| M11 | Agent: Multi-step autonomous workflows |
+|---|---|
+| M1 | Proto build and verification |
+| M2-M4 | Simulator security, metadata, and data collection |
+| M5 | Language-neutral SDK contract and Python SDK foundation |
+| M6-M9 | Runtime/data contracts, simulator richness, SDK data collection, Consumer store |
+| M10-M13 | Shared governance, MCP adapter, agent exploration/workflows |
+| M14 | SEMI conformance evidence |
+| M15 | Multi-language SDK readiness for C# and C++ |
 
-## Documentation
+## Current Status
 
-Full technical requirements are in the `docs/` folder:
-
-- [Overview & Standards](docs/00-overview.md) — Background, SEMI EDA standards reference, cross-cutting concerns, project structure, milestones
-- [EDA Server Simulator](docs/01-eda-server-simulator.md) — Equipment model, gRPC services, simulation engine, E164 compliance
-- [EDA SDK & Service Adapters](docs/02-mcp-service-layer.md) — SDK Façade API, Client/Consumer modules, data store, MCP adapter mapping
-- [AI Agent Framework](docs/03-ai-agent-framework.md) — Conceptual design, candidate frameworks, direct SDK integration
+- Documentation and architecture contracts are the source of truth.
+- Directory scaffolds are aligned with the proposed project structure.
+- Most implementation files are placeholders; behavior should be added against the conformance matrix and SDK contract.
 
 ## License
 
