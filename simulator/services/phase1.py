@@ -1,0 +1,374 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import math
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from simulator.config.defaults import (
+    DEFAULT_EQUIPMENT_NAME,
+    DEFAULT_PASSWORD,
+    DEFAULT_PRINCIPAL_ID,
+    DEFAULT_PARAMETERS,
+    SDK_PRIVILEGES,
+)
+from simulator.model.equipment import EquipmentModel, default_equipment_model
+from simulator.persistence.ports import (
+    GeneratedRecord,
+    InMemorySimulatorPersistence,
+    SimulatorPersistencePort,
+)
+from simulator.security.auth import AuthService, PrincipalRecord
+
+
+RecordConsumer = Callable[[GeneratedRecord], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class SessionRecord:
+    session_id: str
+    principal_id: str
+    equipment_name: str
+    established_at: datetime
+    consumer_endpoint: str | None = None
+
+
+@dataclass(frozen=True)
+class PlanRecord:
+    plan_id: str
+    plan_name: str
+    equipment_name: str
+    parameters: tuple[str, ...]
+    sampling_interval_seconds: float
+    owner_session_id: str
+    events: tuple[str, ...] = ("CycleCompleted",)
+    exceptions: tuple[str, ...] = ("HeadTemperatureHigh",)
+    active: bool = False
+
+
+class Phase1Simulator:
+    def __init__(
+        self,
+        equipment_model: EquipmentModel | None = None,
+        persistence: SimulatorPersistencePort | None = None,
+        principals: list[PrincipalRecord] | None = None,
+    ) -> None:
+        self.model = equipment_model or default_equipment_model()
+        self.persistence = persistence or InMemorySimulatorPersistence()
+        self._auth = AuthService(
+            principals
+            or [
+                PrincipalRecord(
+                    principal_id=DEFAULT_PRINCIPAL_ID,
+                    password=DEFAULT_PASSWORD,
+                    privileges=SDK_PRIVILEGES,
+                )
+            ]
+        )
+        self._sessions: dict[str, SessionRecord] = {}
+        self._plans: dict[str, PlanRecord] = {}
+        self._consumers: list[RecordConsumer] = []
+        self._generator_tasks: dict[str, asyncio.Task[None]] = {}
+        self._challenges: dict[str, bytes] = {}
+        self._sequence = 0
+
+    def register_consumer(self, consumer: RecordConsumer) -> None:
+        if consumer not in self._consumers:
+            self._consumers.append(consumer)
+
+    def unregister_consumer(self, consumer: RecordConsumer) -> None:
+        if consumer in self._consumers:
+            self._consumers.remove(consumer)
+
+    async def get_interfaces(self) -> list[str]:
+        return ["E125EquipmentMetadataManagement", "E132SessionManagement", "E134DataCollectionManagement"]
+
+    async def get_equipment_information(self) -> dict[str, str]:
+        challenge = uuid.uuid4().bytes
+        self._challenges[DEFAULT_PRINCIPAL_ID] = challenge
+        return {
+            "equipment_name": self.model.equipment_name,
+            "equipment_type": "Hybrid Bonding C2W",
+            "auth": "phase1-password",
+            "challenge_token": challenge.hex(),
+        }
+
+    async def establish_session(self, principal_id: str, password: str) -> SessionRecord:
+        principal = self._auth.authenticate(principal_id, password)
+        self._auth.require(principal, "session.establish")
+        return self._create_session(principal)
+
+    async def establish_session_with_challenge_hash(
+        self,
+        principal_id: str,
+        challenge_password_hash: bytes,
+        consumer_endpoint: str | None = None,
+    ) -> SessionRecord:
+        principal = self._auth.get_principal(principal_id)
+        challenge = self._challenges.pop(principal_id, b"")
+        expected = hashlib.sha256(challenge + principal.password.encode("utf-8")).digest()
+        if challenge_password_hash != expected:
+            raise PermissionError("invalid E132 challenge response")
+        self._auth.require(principal, "session.establish")
+        return self._create_session(principal, consumer_endpoint)
+
+    def get_or_create_challenge(self, principal_id: str) -> bytes:
+        challenge = uuid.uuid4().bytes
+        self._challenges[principal_id] = challenge
+        return challenge
+
+    def list_defined_privileges(self) -> list[str]:
+        privileges: set[str] = set()
+        for principal in self._auth.principals():
+            privileges.update(principal.privileges)
+        return sorted(privileges)
+
+    def list_acl(self) -> list[PrincipalRecord]:
+        return self._auth.principals()
+
+    def list_active_sessions(self) -> list[SessionRecord]:
+        return list(self._sessions.values())
+
+    def get_session(self, session_id: str) -> SessionRecord:
+        session = self._sessions.get(session_id)
+        if session is None:
+            raise PermissionError("unknown or closed session")
+        return session
+
+    def _create_session(self, principal: PrincipalRecord, consumer_endpoint: str | None = None) -> SessionRecord:
+        session = SessionRecord(
+            session_id=str(uuid.uuid4()),
+            principal_id=principal.principal_id,
+            equipment_name=self.model.equipment_name,
+            established_at=datetime.now(UTC),
+            consumer_endpoint=consumer_endpoint,
+        )
+        self._sessions[session.session_id] = session
+        return session
+
+    async def close_session(self, session_id: str) -> None:
+        session = self._require_session(session_id, "session.close")
+        self._sessions.pop(session.session_id, None)
+
+    async def get_parameters(self, session_id: str) -> list[dict[str, object]]:
+        self._require_session(session_id, "metadata.read")
+        return [
+            {"name": parameter.name, "unit": parameter.unit, "nominal": parameter.nominal}
+            for parameter in self.model.parameters
+        ]
+
+    async def get_simple_events(self, session_id: str) -> list[str]:
+        self._require_session(session_id, "metadata.read")
+        return list(self.model.simple_events)
+
+    async def get_exceptions(self, session_id: str) -> list[str]:
+        self._require_session(session_id, "metadata.read")
+        return list(self.model.exceptions)
+
+    async def get_latest_revision(self, session_id: str) -> str:
+        self._require_session(session_id, "metadata.read")
+        return self.model.revision
+
+    async def define_plan(
+        self,
+        session_id: str,
+        plan_name: str,
+        parameters: tuple[str, ...] = DEFAULT_PARAMETERS,
+        sampling_interval_seconds: float = 1.0,
+    ) -> PlanRecord:
+        session = self._require_session(session_id, "dcp.define")
+        known_parameters = {parameter.name for parameter in self.model.parameters}
+        unknown = sorted(set(parameters) - known_parameters)
+        if unknown:
+            raise ValueError(f"unknown parameters: {', '.join(unknown)}")
+        plan = PlanRecord(
+            plan_id=str(uuid.uuid4()),
+            plan_name=plan_name,
+            equipment_name=session.equipment_name,
+            parameters=tuple(parameters),
+            sampling_interval_seconds=sampling_interval_seconds,
+            owner_session_id=session.session_id,
+        )
+        self._plans[plan.plan_id] = plan
+        await self._publish(
+            GeneratedRecord(
+                kind="notification",
+                equipment_name=plan.equipment_name,
+                plan_id=plan.plan_id,
+                name="DCPDefined",
+                value=plan.plan_name,
+                equipment_time=self._now(),
+                sequence=self._next_sequence(),
+                attributes={"plan_name": plan.plan_name},
+            )
+        )
+        return plan
+
+    async def activate_plan(self, session_id: str, plan_id: str) -> PlanRecord:
+        self._require_session(session_id, "dcp.activate")
+        plan = self._require_plan(plan_id)
+        active_plan = PlanRecord(**{**plan.__dict__, "active": True})
+        self._plans[plan_id] = active_plan
+        await self._publish(
+            GeneratedRecord(
+                kind="notification",
+                equipment_name=active_plan.equipment_name,
+                plan_id=active_plan.plan_id,
+                name="DCPActivated",
+                value=active_plan.plan_name,
+                equipment_time=self._now(),
+                sequence=self._next_sequence(),
+                attributes={"plan_name": active_plan.plan_name},
+            )
+        )
+        if plan_id not in self._generator_tasks:
+            self._generator_tasks[plan_id] = asyncio.create_task(self._generate_for_plan(active_plan))
+        return active_plan
+
+    async def deactivate_plan(self, session_id: str, plan_id: str) -> None:
+        self._require_session(session_id, "dcp.deactivate")
+        plan = self._require_plan(plan_id)
+        self._plans[plan_id] = PlanRecord(**{**plan.__dict__, "active": False})
+        task = self._generator_tasks.pop(plan_id, None)
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await self._publish(
+            GeneratedRecord(
+                kind="notification",
+                equipment_name=plan.equipment_name,
+                plan_id=plan.plan_id,
+                name="DCPDeactivated",
+                value=plan.plan_name,
+                equipment_time=self._now(),
+                sequence=self._next_sequence(),
+                attributes={"plan_name": plan.plan_name},
+            )
+        )
+
+    async def delete_plan(self, session_id: str, plan_id: str) -> None:
+        self._require_session(session_id, "dcp.delete")
+        plan = self._require_plan(plan_id)
+        if plan.active:
+            await self.deactivate_plan(session_id, plan_id)
+        self._plans.pop(plan_id, None)
+        await self._publish(
+            GeneratedRecord(
+                kind="notification",
+                equipment_name=plan.equipment_name,
+                plan_id=plan.plan_id,
+                name="DCPDeleted",
+                value=plan.plan_name,
+                equipment_time=self._now(),
+                sequence=self._next_sequence(),
+                attributes={"plan_name": plan.plan_name},
+            )
+        )
+
+    async def get_plan_definition(self, session_id: str, plan_id: str) -> PlanRecord:
+        self._require_session(session_id, "dcp.read")
+        return self._require_plan(plan_id)
+
+    async def get_parameter_values(self, session_id: str) -> dict[str, float]:
+        self._require_session(session_id, "data.read_current")
+        return {parameter.name: parameter.nominal for parameter in self.model.parameters}
+
+    async def get_current_set_exceptions(self, session_id: str) -> list[dict[str, str]]:
+        self._require_session(session_id, "data.read_current")
+        return [{"exception_name": "HeadTemperatureHigh", "severity": "warning", "state": "set"}]
+
+    async def list_defined_plans(self, session_id: str) -> list[str]:
+        self._require_session(session_id, "dcp.read")
+        return list(self._plans)
+
+    async def list_active_plans(self, session_id: str) -> list[str]:
+        self._require_session(session_id, "dcp.read")
+        return [plan_id for plan_id, plan in self._plans.items() if plan.active]
+
+    async def shutdown(self) -> None:
+        tasks = list(self._generator_tasks.values())
+        self._generator_tasks.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _require_session(self, session_id: str, privilege: str) -> SessionRecord:
+        session = self._sessions.get(session_id)
+        if session is None:
+            raise PermissionError("unknown or closed session")
+        principal = self._auth.get_principal(session.principal_id)
+        self._auth.require(principal, privilege)
+        return session
+
+    def _require_plan(self, plan_id: str) -> PlanRecord:
+        plan = self._plans.get(plan_id)
+        if plan is None:
+            raise KeyError(f"unknown DCP plan: {plan_id}")
+        return plan
+
+    async def _generate_for_plan(self, plan: PlanRecord) -> None:
+        tick = 0
+        try:
+            while True:
+                await asyncio.sleep(plan.sampling_interval_seconds)
+                tick += 1
+                for parameter_name in plan.parameters:
+                    await self._publish(self._make_data_record(plan, parameter_name, tick))
+                await self._publish(
+                    GeneratedRecord(
+                        kind="event",
+                        equipment_name=plan.equipment_name,
+                        plan_id=plan.plan_id,
+                        name="CycleCompleted",
+                        value=f"cycle-{tick}",
+                        equipment_time=self._now(),
+                        sequence=self._next_sequence(),
+                        attributes={"description": "Phase 1 simulated cycle completed"},
+                    )
+                )
+                if tick == 1 or tick % 5 == 0:
+                    await self._publish(
+                        GeneratedRecord(
+                            kind="exception",
+                            equipment_name=plan.equipment_name,
+                            plan_id=plan.plan_id,
+                            name="HeadTemperatureHigh",
+                            value=True,
+                            equipment_time=self._now(),
+                            sequence=self._next_sequence(),
+                            attributes={"severity": "warning", "state": "set"},
+                        )
+                    )
+        except asyncio.CancelledError:
+            raise
+
+    def _make_data_record(self, plan: PlanRecord, parameter_name: str, tick: int) -> GeneratedRecord:
+        nominal = {parameter.name: parameter.nominal for parameter in self.model.parameters}[parameter_name]
+        value = nominal + math.sin(tick / 2.0) * max(nominal * 0.02, 0.1)
+        return GeneratedRecord(
+            kind="data",
+            equipment_name=plan.equipment_name,
+            plan_id=plan.plan_id,
+            name=parameter_name,
+            value=round(value, 4),
+            equipment_time=self._now(),
+            sequence=self._next_sequence(),
+            attributes={"plan_name": plan.plan_name},
+        )
+
+    async def _publish(self, record: GeneratedRecord) -> None:
+        await self.persistence.save_generated_record(record)
+        for consumer in list(self._consumers):
+            await consumer(record)
+
+    def _next_sequence(self) -> int:
+        self._sequence += 1
+        return self._sequence
+
+    @staticmethod
+    def _now() -> str:
+        return datetime.now(UTC).isoformat()

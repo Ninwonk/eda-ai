@@ -1,0 +1,27 @@
+{
+  "venvPath": ".",
+  "venv": ".venv",
+  "include": [
+    "sdks/python",
+    "simulator",
+    "mcp-server",
+    "tests",
+    "tools"
+  ],
+  "extraPaths": [
+    ".",
+    "sdks/python",
+    "mcp-server",
+    "protos/generated"
+  ],
+  "exclude": [
+    ".venv",
+    "**/__pycache__",
+    "**/node_modules",
+    "**/.*"
+  ],
+  "ignore": [
+    "protos/generated"
+  ],
+  "typeCheckingMode": "basic"
+}

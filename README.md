@@ -136,11 +136,64 @@ The detailed roadmap is maintained in [docs/00-overview.md](docs/00-overview.md)
 | Phase 4 | Scenario richness, notify-then-query support, Agent Client/Runtime when proactive streaming is needed |
 | Phase 5 | Production security, governance, conformance evidence, and multi-language SDK readiness |
 
+## Development Quick Start
+
+Phase 1 now has a runnable Python reference loop. It uses one project-level `uv`
+environment. E132 authentication, ACL visibility, interface discovery, and
+session registry access run through generated SEMI E132 gRPC stubs. Phase 1
+metadata reads run through generated SEMI E125 gRPC stubs. The Phase 1 E134 DCP
+lifecycle and Consumer data push path also run through generated SEMI E134 gRPC
+stubs for the default collection loop, with the SDK Consumer endpoint passed
+through the E132 session request.
+
+```powershell
+uv sync --dev
+uv run python tools/generate_proto.py
+uv run pytest
+```
+
+The proto generation command writes Python outputs to `protos/generated/`. These
+generated files are used by the E125, E132, and E134 gRPC implementation and
+remain the protocol baseline for deeper service coverage.
+
+### Run the Phase 1 MCP stdio Server
+
+For local MCP-client validation, start the stdio server with the project module
+paths on `PYTHONPATH`:
+
+```powershell
+$env:PYTHONPATH=".;sdks/python;mcp-server"
+uv run python -m mcp_server.stdio_server
+```
+
+The server bootstraps a Phase 1 simulator and SDK collection automatically, then
+serves these read-only MCP tools:
+
+- `eda_list_connections`
+- `eda_get_consumer_status`
+- `eda_query_collected_data`
+- `eda_query_events`
+- `eda_query_exceptions`
+- `eda_query_notifications`
+
 ## Current Status
 
-- Documentation and architecture contracts are the source of truth.
-- Directory scaffolds are aligned with the proposed project structure.
-- Most implementation files are placeholders; behavior should be added against the conformance matrix and SDK contract.
+- Architecture contracts and module-local Phase 1 plans remain the source of truth.
+- Python proto generation from checked-in SEMI proto files is working.
+- Simulator Phase 1 has E125 gRPC metadata reads, E132 gRPC auth, ACL visibility, interface discovery, in-memory session registry, E134 gRPC DCP management, E134 Consumer push, in-memory DCP state, generated data/event/exception/notification records, and a reserved persistence port.
+- Python SDK Phase 1 can establish the E132 session through gRPC, pass its E134 Consumer endpoint through the E132 session request, read metadata through E125 gRPC, define/activate the default DCP through E134 gRPC, receive E134 Consumer pushes, keep in-memory history, and expose typed query APIs.
+- MCP Adapter Phase 1 exposes read-only historical query methods over SDK memory and keeps no adapter-local data store.
+- Integration tests validate E125 gRPC metadata reads, E132 gRPC authentication, ACL and active-session registry reads, E134 gRPC DCP/Consumer push with automatic Consumer endpoint propagation, SDK-owned bootstrap, simulator push, SDK memory history, MCP historical query, MCP stdio JSON-RPC handling, DCP lifecycle, query filters, ACL denial, restart memory loss, generated proto imports, and invalid-principal rejection.
+
+## Phase 1 Implementation Boundary
+
+Phase 1 is complete as a local reference implementation for the agreed MVP
+boundary. E125 metadata reads, E132 authentication/ACL/interface discovery/
+session registry, and E134 DCP management/Consumer data push are implemented
+over generated SEMI gRPC stubs for the default collection loop. Broader E125
+metadata coverage, broader E134 report semantics, vendor equipment interop,
+durable SDK persistence, and proactive Agent streaming remain later roadmap
+items.
 
 ## License
 

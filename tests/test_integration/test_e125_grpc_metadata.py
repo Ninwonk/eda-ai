@@ -1,0 +1,33 @@
+from __future__ import annotations
+
+import pytest
+
+from eda_sdk.service import EdaService
+from simulator import Phase1Simulator
+from simulator.services.grpc_runtime import Phase1GrpcServer
+
+
+@pytest.mark.asyncio
+async def test_sdk_reads_phase1_metadata_through_e125_grpc() -> None:
+    simulator = Phase1Simulator()
+    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server.start()
+    sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    try:
+        await sdk.connect()
+        metadata = await sdk.get_equipment_metadata()
+
+        assert metadata["transport"] == "grpc-e125"
+        assert metadata["equipment_name"] == "HB-C2W-9000-A"
+        assert metadata["revision"] == "phase1-static-rev-1"
+        assert {parameter["name"] for parameter in metadata["parameters"]} >= {
+            "BondForce",
+            "HeadTemperature",
+            "AlignmentAccuracy",
+            "ParticleCount_Surface",
+        }
+        assert metadata["simple_events"] == ["CycleCompleted"]
+        assert metadata["exceptions"] == ["HeadTemperatureHigh"]
+    finally:
+        await simulator.shutdown()
+        grpc_server.stop()

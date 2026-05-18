@@ -21,6 +21,8 @@ simulator/generated/*
 # IDE
 .idea/
 .vscode/
+!.vscode/
+!.vscode/settings.json
 *.swp
 *.swo
 *~
@@ -36,6 +38,8 @@ logs/
 
 # Test / Coverage
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 htmlcov/
 .coverage
 .coverage.*
