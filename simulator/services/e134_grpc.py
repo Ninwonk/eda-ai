@@ -4,6 +4,8 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+import asyncio
+
 import grpc
 from google.protobuf.timestamp_pb2 import Timestamp
 
@@ -29,10 +31,6 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
     ) -> None:
         self._simulator = simulator
         self._run_coro = run_coro
-        self._session_id: str | None = None
-
-    def bind_session(self, session_id: str) -> None:
-        self._session_id = session_id
 
     def DefinePlan(self, request, context):
         session_id = self._require_session(context)
@@ -55,7 +53,12 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
             plan = self._run_coro(self._simulator.activate_plan(session_id, request.plan_id))
             consumer_endpoint = self._simulator.get_session(session_id).consumer_endpoint
             if consumer_endpoint:
-                self._simulator.register_consumer(E134ConsumerPushClient(consumer_endpoint).push)
+                client = E134ConsumerPushClient(consumer_endpoint)
+                self._run_coro(
+                    self._simulator.register_consumer(
+                        f"endpoint:{consumer_endpoint}", client.push, client.close
+                    )
+                )
             return e134_pb2.ActivatePlanResponseType(activated_plan=_plan_activated(plan))
         except KeyError as exc:
             context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
@@ -94,11 +97,45 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
         except KeyError as exc:
             context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
 
+    def GetParameterValues(self, request, context):
+        session_id = self._require_session(context)
+        try:
+            values = self._run_coro(self._simulator.get_parameter_values(session_id))
+            timestamp = Timestamp()
+            timestamp.GetCurrentTime()
+            return e134_pb2.GetParameterValuesResponseType(
+                report_time=timestamp,
+                parameter_values=[_parameter_value(v, name) for name, v in values.items()],
+            )
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+
+    def GetCurrentSetExceptions(self, request, context):
+        session_id = self._require_session(context)
+        try:
+            exceptions = self._run_coro(self._simulator.get_current_set_exceptions(session_id))
+            timestamp = Timestamp()
+            timestamp.GetCurrentTime()
+            return e134_pb2.GetCurrentSetExceptionsResponseType(
+                set_exceptions=[
+                    e134_pb2.SetExceptionReportType(
+                        source_id=exc.get("exception_name", ""),
+                        exception_name=exc.get("exception_name", ""),
+                        description=exc.get("severity", "warning"),
+                        exception_time=timestamp,
+                        severity=3,
+                    )
+                    for exc in exceptions
+                ]
+            )
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+
     def _require_session(self, context) -> str:
-        session_id = _metadata_value(context.invocation_metadata(), "session-id") or self._session_id
+        session_id = _metadata_value(context.invocation_metadata(), "session-id")
         if not session_id:
             context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
-        return session_id
+        return session_id  # type: ignore
 
 
 class E134ConsumerPushClient:
@@ -111,8 +148,14 @@ class E134ConsumerPushClient:
         if record.kind == "notification":
             return
         request = _new_data_request(record)
-        for _ in self._stub.ConsumerDataCollectionUsageStream(iter([request])):
-            pass
+        loop = asyncio.get_event_loop()
+        await loop.run_in_executor(
+            None,
+            lambda: list(self._stub.ConsumerDataCollectionUsageStream(iter([request]))),
+        )
+
+    def close(self) -> None:
+        self._channel.close()
 
 
 def add_e134_management_servicer(
@@ -217,10 +260,13 @@ def _report(record: GeneratedRecord, timestamp: Timestamp):
                 description=str(record.attributes.get("description", record.name)),
                 exception_time=timestamp,
                 severity=3,
-                state=e134_pb2.SET_STATE,
+                state=e134_pb2.SET_STATE if record.value else e134_pb2.CLEARED_STATE,
                 parameter_values=[_parameter_value(record.value)],
             )
         )
+    # Phase 1 convention: second element carries the parameter name as a string so
+    # the consumer can identify which parameter this report corresponds to without
+    # a request-ID-to-parameter mapping table.
     return e134_pb2.ReportType(
         cached_data_report=e134_pb2.CachedDataReportType(
             cached_data_request_id=record.sequence,
@@ -246,10 +292,6 @@ def _parameter_value(value, parameter_name: str | None = None):
     else:
         parameter_value.item_type = e179_pb2.STRING
         parameter_value.string_item = str(value)
-    if parameter_name:
-        # SEMI value messages do not carry parameter names in this context; keep
-        # the name in a wrapper field when future E134 mapping adds one.
-        pass
     return parameter_value
 
 

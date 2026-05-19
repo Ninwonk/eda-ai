@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 from pathlib import Path
 from collections.abc import Callable
 
@@ -54,6 +55,41 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
         except PermissionError as exc:
             context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
 
+    def SessionUsageStream(self, request_iterator, context):
+        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        if not session_id:
+            context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
+            return
+        try:
+            self._simulator.get_session(session_id)
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+            return
+
+        done = threading.Event()
+
+        def _drain_requests():
+            for _ in request_iterator:
+                pass
+            done.set()
+
+        threading.Thread(target=_drain_requests, daemon=True).start()
+
+        yield e132_pb2.SessionUsageStreamResponse(
+            session_established_notification=e132_pb2.SessionEstablishedNotificationType(from_frozen=False)
+        )
+
+        while not done.wait(timeout=30):
+            if not context.is_active():
+                return
+            try:
+                self._simulator.get_session(session_id)
+            except PermissionError:
+                return
+            yield e132_pb2.SessionUsageStreamResponse(
+                session_ping_query_to_receiver=e132_pb2.SessionPingQueryType()
+            )
+
 
 class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):
     def __init__(self, simulator: Phase1Simulator) -> None:
@@ -93,6 +129,27 @@ class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):
                 for session in self._simulator.list_active_sessions()
             ]
         )
+
+    def AddACLEntry(self, request, context):
+        context.abort(grpc.StatusCode.UNIMPLEMENTED, "AddACLEntry not supported in Phase 1")
+
+    def DeleteACLEntry(self, request, context):
+        context.abort(grpc.StatusCode.UNIMPLEMENTED, "DeleteACLEntry not supported in Phase 1")
+
+    def SetMaxSessions(self, request, context):
+        context.abort(grpc.StatusCode.UNIMPLEMENTED, "SetMaxSessions not supported in Phase 1")
+
+    def GetMaxSessions(self, request, context):
+        context.abort(grpc.StatusCode.UNIMPLEMENTED, "GetMaxSessions not supported in Phase 1")
+
+    def SetSessionPingSettings(self, request, context):
+        context.abort(grpc.StatusCode.UNIMPLEMENTED, "SetSessionPingSettings not supported in Phase 1")
+
+    def GetSessionPingSettings(self, request, context):
+        context.abort(grpc.StatusCode.UNIMPLEMENTED, "GetSessionPingSettings not supported in Phase 1")
+
+    def GetNewSalt(self, request, context):
+        context.abort(grpc.StatusCode.UNIMPLEMENTED, "GetNewSalt not supported in Phase 1")
 
 
 class E132InterfaceDiscoveryServicer(e132_grpc.E132InterfaceDiscoveryServicer):

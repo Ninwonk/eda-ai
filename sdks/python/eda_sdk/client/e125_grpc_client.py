@@ -23,12 +23,13 @@ class E125GrpcClient:
         self._channel = grpc.insecure_channel(self.endpoint)
         self._stub = e125_grpc.E125EquipmentMetadataManagementStub(self._channel)
 
-    def get_metadata(self, equipment_name: str) -> dict[str, object]:
-        structure = self._stub.GetEquipmentStructure(e125_pb2.GetEquipmentStructureRequestType())
-        parameters = self._stub.GetParameters(e125_pb2.GetParametersRequestType())
-        events = self._stub.GetSimpleEvents(e125_pb2.GetSimpleEventsRequestType())
-        exceptions = self._stub.GetExceptions(e125_pb2.GetExceptionsRequestType())
-        revision = self._stub.GetLatestRevision(e125_pb2.GetLatestRevisionRequestType())
+    def get_metadata(self, equipment_name: str, session_id: str | None = None) -> dict[str, object]:
+        metadata = [("session-id", session_id)] if session_id else []
+        structure = self._stub.GetEquipmentStructure(e125_pb2.GetEquipmentStructureRequestType(), metadata=metadata)
+        parameters = self._stub.GetParameters(e125_pb2.GetParametersRequestType(), metadata=metadata)
+        events = self._stub.GetSimpleEvents(e125_pb2.GetSimpleEventsRequestType(), metadata=metadata)
+        exceptions = self._stub.GetExceptions(e125_pb2.GetExceptionsRequestType(), metadata=metadata)
+        revision = self._stub.GetLatestRevision(e125_pb2.GetLatestRevisionRequestType(), metadata=metadata)
         return {
             "equipment_name": structure.equipment_structure.name or equipment_name,
             "revision": revision.metadata_fingerprint,

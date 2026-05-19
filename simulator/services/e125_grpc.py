@@ -22,7 +22,22 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
     def __init__(self, simulator: Phase1Simulator) -> None:
         self._simulator = simulator
 
+    def _check_metadata_read(self, context) -> str | None:
+        """Validate session and metadata.read privilege. Returns session_id or None on error."""
+        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        if not session_id:
+            context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
+            return None
+        try:
+            self._simulator._require_session(session_id, "metadata.read")
+            return session_id
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+            return None
+
     def GetEquipmentStructure(self, request, context):
+        if self._check_metadata_read(context) is None:
+            return e125_pb2.GetEquipmentStructureResponseType()
         return e125_pb2.GetEquipmentStructureResponseType(
             equipment_structure=e120_pb2.EquipmentElementType(
                 name=self._simulator.model.equipment_name,
@@ -34,6 +49,8 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
         )
 
     def GetParameters(self, request, context):
+        if self._check_metadata_read(context) is None:
+            return e125_pb2.GetParametersResponseType()
         return e125_pb2.GetParametersResponseType(
             parameters=[
                 e125_pb2.ParameterType(
@@ -47,6 +64,8 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
         )
 
     def GetSimpleEvents(self, request, context):
+        if self._check_metadata_read(context) is None:
+            return e125_pb2.GetSimpleEventsResponseType()
         return e125_pb2.GetSimpleEventsResponseType(
             simple_events=[
                 e125_pb2.SimpleEventType(event_id=event, description=f"Phase 1 event {event}")
@@ -55,6 +74,8 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
         )
 
     def GetExceptions(self, request, context):
+        if self._check_metadata_read(context) is None:
+            return e125_pb2.GetExceptionsResponseType()
         return e125_pb2.GetExceptionsResponseType(
             exceptions=[
                 e125_pb2.ExceptionType(
@@ -67,8 +88,10 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
         )
 
     def GetLatestRevision(self, request, context):
+        if self._check_metadata_read(context) is None:
+            return e125_pb2.GetLatestRevisionResponseType()
         timestamp = Timestamp()
-        timestamp.GetCurrentTime()
+        timestamp.FromJsonString(self._simulator.model.revision_datetime)
         return e125_pb2.GetLatestRevisionResponseType(
             revision_date_time=timestamp,
             metadata_fingerprint=self._simulator.model.revision,
@@ -80,3 +103,10 @@ def add_e125_servicers(server: grpc.Server, simulator: Phase1Simulator) -> None:
         E125EquipmentMetadataManagementServicer(simulator),
         server,
     )
+
+
+def _metadata_value(metadata, key: str) -> str | None:
+    for item in metadata:
+        if item.key == key:
+            return item.value
+    return None

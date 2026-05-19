@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from eda_sdk.client.e125_grpc_client import E125GrpcClient
 from eda_sdk.client.e132_grpc_client import E132GrpcClient
@@ -27,6 +28,8 @@ from eda_sdk.models.records import (
     PlanDefinition,
 )
 from eda_sdk.store.persistence import InMemorySdkPersistence, SdkPersistencePort
+
+logger = logging.getLogger(__name__)
 
 
 class EdaService:
@@ -55,7 +58,7 @@ class EdaService:
         password: str = DEFAULT_PASSWORD,
     ) -> None:
         await self._consumer.start(equipment_name)
-        self._e134_consumer_server = E134ConsumerGrpcServer(self._consumer)
+        self._e134_consumer_server = E134ConsumerGrpcServer(self._consumer, equipment_name=equipment_name)
         self._e134_consumer_server.start()
         try:
             session = self._e132_client.establish_session(
@@ -66,7 +69,9 @@ class EdaService:
             )
             self._session_id = session.session_id
             self._e134_client = E134GrpcClient(self._e134_endpoint, session.session_id)
-        except Exception:
+            logger.info("Connected to equipment %s, session_id=%s", equipment_name, self._session_id)
+        except Exception as exc:
+            logger.error("Failed to connect to equipment %s: %s", equipment_name, exc)
             if self._e134_consumer_server is not None:
                 self._e134_consumer_server.stop()
                 self._e134_consumer_server = None
@@ -80,6 +85,7 @@ class EdaService:
         }
 
     async def disconnect(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> None:
+        logger.info("Disconnected from equipment %s", equipment_name)
         if self._session_id is not None:
             self._e132_client.close_session(self._session_id)
             self._session_id = None
@@ -117,7 +123,7 @@ class EdaService:
         }
 
     async def get_equipment_metadata(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> dict[str, object]:
-        return self._e125_client.get_metadata(equipment_name)
+        return self._e125_client.get_metadata(equipment_name, session_id=self._session_id)
 
     async def list_connections(self) -> list[dict[str, object]]:
         return list(self._connections.values())
@@ -163,7 +169,14 @@ class EdaService:
         )
 
     async def activate_plan(self, plan_id: str) -> PlanDefinition:
-        return self._require_e134_client().activate_plan(plan_id, DEFAULT_EQUIPMENT_NAME, plan_id, DEFAULT_PARAMETERS)
+        logger.info("Activating plan %s", plan_id)
+        plan = self._require_e134_client().get_plan_definition(plan_id, DEFAULT_EQUIPMENT_NAME)
+        return self._require_e134_client().activate_plan(
+            plan_id,
+            DEFAULT_EQUIPMENT_NAME,
+            plan.plan_name,
+            plan.parameters,
+        )
 
     async def deactivate_plan(self, plan_id: str) -> None:
         self._require_e134_client().deactivate_plan(plan_id)

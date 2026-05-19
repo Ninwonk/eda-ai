@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from eda_sdk.service import EdaService
-from mcp_server.adapter import EdaMcpAdapter
+from mcp_server.adapter import EdaMcpAdapter, McpAdapterError
 from simulator import Phase1Simulator
 from simulator.services.grpc_runtime import Phase1GrpcServer
 
@@ -15,51 +15,65 @@ from simulator.services.grpc_runtime import Phase1GrpcServer
 JsonRpcTool = Callable[..., Awaitable[dict[str, Any]]]
 
 
+TOOL_DESCRIPTIONS: dict[str, str] = {
+    "eda_list_connections": "List all equipment connections managed by the EDA SDK.",
+    "eda_get_consumer_status": "Inspect the EDA Consumer receive health: record counts, last received timestamps.",
+    "eda_query_collected_data": (
+        "Retrieve historical DCR sensor values from SDK memory. "
+        "Returns per-record detail and a summary (count, min, max, latest) per parameter. "
+        "Check retention_limited in the response to detect queries outside the retention window."
+    ),
+    "eda_query_events": "Retrieve historical equipment events (state changes, process events) within a time range.",
+    "eda_query_exceptions": "Retrieve historical equipment exceptions and alarms within a time range.",
+    "eda_query_notifications": "Retrieve historical DCP or session notifications within a time range.",
+}
+
+
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "eda_list_connections": {"type": "object", "properties": {}, "additionalProperties": False},
     "eda_get_consumer_status": {
         "type": "object",
-        "properties": {"equipment_name": {"type": "string"}},
+        "properties": {"equipment_name": {"type": "string", "description": "Equipment identifier (e.g. 'HB-C2W-9000-A'). Optional; omit to query all connected equipment."}},
         "additionalProperties": False,
     },
     "eda_query_collected_data": {
         "type": "object",
         "properties": {
-            "equipment_name": {"type": "string"},
+            "equipment_name": {"type": "string", "description": "Equipment identifier (e.g. 'HB-C2W-9000-A'). Optional; omit to query all connected equipment."},
             "plan_id": {"type": "string"},
             "parameter_names": {"type": "array", "items": {"type": "string"}},
-            "start_time": {"type": "string"},
-            "end_time": {"type": "string"},
+            "start_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-01T00:00:00Z)"},
+            "end_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-02T00:00:00Z)"},
         },
         "additionalProperties": False,
     },
     "eda_query_events": {
         "type": "object",
         "properties": {
-            "equipment_name": {"type": "string"},
+            "equipment_name": {"type": "string", "description": "Equipment identifier (e.g. 'HB-C2W-9000-A'). Optional; omit to query all connected equipment."},
             "event_name": {"type": "string"},
-            "start_time": {"type": "string"},
-            "end_time": {"type": "string"},
+            "start_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-01T00:00:00Z)"},
+            "end_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-02T00:00:00Z)"},
         },
         "additionalProperties": False,
     },
     "eda_query_exceptions": {
         "type": "object",
         "properties": {
-            "equipment_name": {"type": "string"},
+            "equipment_name": {"type": "string", "description": "Equipment identifier (e.g. 'HB-C2W-9000-A'). Optional; omit to query all connected equipment."},
             "severity": {"type": "string"},
-            "start_time": {"type": "string"},
-            "end_time": {"type": "string"},
+            "start_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-01T00:00:00Z)"},
+            "end_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-02T00:00:00Z)"},
         },
         "additionalProperties": False,
     },
     "eda_query_notifications": {
         "type": "object",
         "properties": {
-            "equipment_name": {"type": "string"},
+            "equipment_name": {"type": "string", "description": "Equipment identifier (e.g. 'HB-C2W-9000-A'). Optional; omit to query all connected equipment."},
             "notification_type": {"type": "string"},
-            "start_time": {"type": "string"},
-            "end_time": {"type": "string"},
+            "start_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-01T00:00:00Z)"},
+            "end_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-02T00:00:00Z)"},
         },
         "additionalProperties": False,
     },
@@ -93,7 +107,7 @@ class MinimalMcpStdioServer:
                         "tools": [
                             {
                                 "name": name,
-                                "description": f"Phase 1 EDA read-only tool: {name}",
+                                "description": TOOL_DESCRIPTIONS.get(name, f"EDA read-only tool: {name}"),
                                 "inputSchema": schema,
                             }
                             for name, schema in TOOL_SCHEMAS.items()
@@ -115,8 +129,11 @@ class MinimalMcpStdioServer:
                     },
                 )
             return self._error(request_id, -32601, f"method not found: {method}")
+        except McpAdapterError as exc:
+            code = -32602 if exc.kind == "invalid_request" else -32000
+            return self._error(request_id, code, str(exc))
         except Exception as exc:
-            return self._error(request_id, -32000, str(exc))
+            return self._error(request_id, -32000, f"internal error: {type(exc).__name__}")
 
     @staticmethod
     def _response(request_id: Any, result: dict[str, Any]) -> dict[str, Any]:

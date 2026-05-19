@@ -14,15 +14,31 @@ from eda_sdk.models.records import (
 from eda_sdk.service import EdaService
 
 
+class McpAdapterError(Exception):
+    def __init__(self, message: str, kind: str = "internal_error") -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
 class EdaMcpAdapter:
     def __init__(self, sdk: EdaService) -> None:
         self._sdk = sdk
 
     async def eda_list_connections(self) -> dict[str, Any]:
-        return {"connections": await self._sdk.list_connections()}
+        try:
+            return {"connections": await self._sdk.list_connections()}
+        except RuntimeError as exc:
+            raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except Exception as exc:
+            raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
     async def eda_get_consumer_status(self, equipment_name: str | None = None) -> dict[str, Any]:
-        return {"status": record_to_dict(self._sdk.get_consumer_status(equipment_name))}
+        try:
+            return {"status": record_to_dict(self._sdk.get_consumer_status(equipment_name))}
+        except RuntimeError as exc:
+            raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except Exception as exc:
+            raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
     async def eda_query_collected_data(
         self,
@@ -32,19 +48,26 @@ class EdaMcpAdapter:
         start_time: str | None = None,
         end_time: str | None = None,
     ) -> dict[str, Any]:
-        records = await self._sdk.query_collected_data(
-            DataQuery(
-                equipment_name=equipment_name,
-                plan_id=plan_id,
-                parameter_names=tuple(parameter_names or ()),
-                time_range=_time_range(start_time, end_time),
+        try:
+            records = await self._sdk.query_collected_data(
+                DataQuery(
+                    equipment_name=equipment_name,
+                    plan_id=plan_id,
+                    parameter_names=tuple(parameter_names or ()),
+                    time_range=_time_range(start_time, end_time),
+                )
             )
-        )
-        return {
-            "records": [record_to_dict(record) for record in records],
-            "summary": _summarize_data(records),
-            "retention_limited": False,
-        }
+            return {
+                "records": [record_to_dict(record) for record in records],
+                "summary": _summarize_data(records),
+                "retention_limited": False,
+            }
+        except McpAdapterError:
+            raise
+        except RuntimeError as exc:
+            raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except Exception as exc:
+            raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
     async def eda_query_events(
         self,
@@ -53,10 +76,17 @@ class EdaMcpAdapter:
         start_time: str | None = None,
         end_time: str | None = None,
     ) -> dict[str, Any]:
-        records = await self._sdk.query_events(
-            EventQuery(equipment_name=equipment_name, event_name=event_name, time_range=_time_range(start_time, end_time))
-        )
-        return {"records": [record_to_dict(record) for record in records], "retention_limited": False}
+        try:
+            records = await self._sdk.query_events(
+                EventQuery(equipment_name=equipment_name, event_name=event_name, time_range=_time_range(start_time, end_time))
+            )
+            return {"records": [record_to_dict(record) for record in records], "retention_limited": False}
+        except McpAdapterError:
+            raise
+        except RuntimeError as exc:
+            raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except Exception as exc:
+            raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
     async def eda_query_exceptions(
         self,
@@ -65,10 +95,17 @@ class EdaMcpAdapter:
         start_time: str | None = None,
         end_time: str | None = None,
     ) -> dict[str, Any]:
-        records = await self._sdk.query_exceptions(
-            ExceptionQuery(equipment_name=equipment_name, severity=severity, time_range=_time_range(start_time, end_time))
-        )
-        return {"records": [record_to_dict(record) for record in records], "retention_limited": False}
+        try:
+            records = await self._sdk.query_exceptions(
+                ExceptionQuery(equipment_name=equipment_name, severity=severity, time_range=_time_range(start_time, end_time))
+            )
+            return {"records": [record_to_dict(record) for record in records], "retention_limited": False}
+        except McpAdapterError:
+            raise
+        except RuntimeError as exc:
+            raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except Exception as exc:
+            raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
     async def eda_query_notifications(
         self,
@@ -77,14 +114,21 @@ class EdaMcpAdapter:
         start_time: str | None = None,
         end_time: str | None = None,
     ) -> dict[str, Any]:
-        records = await self._sdk.query_notifications(
-            NotificationQuery(
-                equipment_name=equipment_name,
-                notification_type=notification_type,
-                time_range=_time_range(start_time, end_time),
+        try:
+            records = await self._sdk.query_notifications(
+                NotificationQuery(
+                    equipment_name=equipment_name,
+                    notification_type=notification_type,
+                    time_range=_time_range(start_time, end_time),
+                )
             )
-        )
-        return {"records": [record_to_dict(record) for record in records], "retention_limited": False}
+            return {"records": [record_to_dict(record) for record in records], "retention_limited": False}
+        except McpAdapterError:
+            raise
+        except RuntimeError as exc:
+            raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except Exception as exc:
+            raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
     def tool_registry(self) -> dict[str, Any]:
         return {
@@ -104,7 +148,10 @@ def _time_range(start_time: str | None, end_time: str | None) -> TimeRange:
 def _parse_time(value: str | None) -> datetime | None:
     if value is None:
         return None
-    return datetime.fromisoformat(value)
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise McpAdapterError(f"invalid ISO 8601 timestamp: {value!r}", "invalid_request") from exc
 
 
 def _summarize_data(records: list[Any]) -> dict[str, Any]:
@@ -114,9 +161,10 @@ def _summarize_data(records: list[Any]) -> dict[str, Any]:
     return {
         parameter_name: {
             "count": len(values),
-            "min": min(values),
-            "max": max(values),
-            "latest": values[-1],
+            "min": min(values) if values else None,
+            "max": max(values) if values else None,
+            "latest": values[-1] if values else None,
         }
         for parameter_name, values in by_parameter.items()
+        if values
     }

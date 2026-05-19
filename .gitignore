@@ -50,3 +50,7 @@ htmlcov/
 # Environment variables
 .env
 .env.local
+
+# Claude Code
+.claude/settings.local.json
+CLAUDE.md

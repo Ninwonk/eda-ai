@@ -19,6 +19,8 @@ from simulator.model.equipment import EquipmentModel, default_equipment_model
 from simulator.persistence.ports import (
     GeneratedRecord,
     InMemorySimulatorPersistence,
+    PlanSnapshot,
+    SessionSnapshot,
     SimulatorPersistencePort,
 )
 from simulator.security.auth import AuthService, PrincipalRecord
@@ -70,18 +72,28 @@ class Phase1Simulator:
         )
         self._sessions: dict[str, SessionRecord] = {}
         self._plans: dict[str, PlanRecord] = {}
-        self._consumers: list[RecordConsumer] = []
+        self._consumers: dict[str, RecordConsumer] = {}
+        self._consumer_closers: dict[str, Callable[[], None]] = {}
         self._generator_tasks: dict[str, asyncio.Task[None]] = {}
         self._challenges: dict[str, bytes] = {}
         self._sequence = 0
 
-    def register_consumer(self, consumer: RecordConsumer) -> None:
-        if consumer not in self._consumers:
-            self._consumers.append(consumer)
+    async def register_consumer(
+        self,
+        key: str,
+        consumer: RecordConsumer,
+        closer: Callable[[], None] | None = None,
+    ) -> None:
+        if key not in self._consumers:
+            self._consumers[key] = consumer
+            if closer is not None:
+                self._consumer_closers[key] = closer
 
-    def unregister_consumer(self, consumer: RecordConsumer) -> None:
-        if consumer in self._consumers:
-            self._consumers.remove(consumer)
+    async def unregister_consumer(self, key: str) -> None:
+        self._consumers.pop(key, None)
+        closer = self._consumer_closers.pop(key, None)
+        if closer is not None:
+            closer()
 
     async def get_interfaces(self) -> list[str]:
         return ["E125EquipmentMetadataManagement", "E132SessionManagement", "E134DataCollectionManagement"]
@@ -99,7 +111,7 @@ class Phase1Simulator:
     async def establish_session(self, principal_id: str, password: str) -> SessionRecord:
         principal = self._auth.authenticate(principal_id, password)
         self._auth.require(principal, "session.establish")
-        return self._create_session(principal)
+        return await self._create_session(principal)
 
     async def establish_session_with_challenge_hash(
         self,
@@ -113,7 +125,7 @@ class Phase1Simulator:
         if challenge_password_hash != expected:
             raise PermissionError("invalid E132 challenge response")
         self._auth.require(principal, "session.establish")
-        return self._create_session(principal, consumer_endpoint)
+        return await self._create_session(principal, consumer_endpoint)
 
     def get_or_create_challenge(self, principal_id: str) -> bytes:
         challenge = uuid.uuid4().bytes
@@ -138,7 +150,7 @@ class Phase1Simulator:
             raise PermissionError("unknown or closed session")
         return session
 
-    def _create_session(self, principal: PrincipalRecord, consumer_endpoint: str | None = None) -> SessionRecord:
+    async def _create_session(self, principal: PrincipalRecord, consumer_endpoint: str | None = None) -> SessionRecord:
         session = SessionRecord(
             session_id=str(uuid.uuid4()),
             principal_id=principal.principal_id,
@@ -147,6 +159,13 @@ class Phase1Simulator:
             consumer_endpoint=consumer_endpoint,
         )
         self._sessions[session.session_id] = session
+        await self.persistence.save_session_snapshot(
+            SessionSnapshot(
+                session_id=session.session_id,
+                principal_id=session.principal_id,
+                equipment_name=session.equipment_name,
+            )
+        )
         return session
 
     async def close_session(self, session_id: str) -> None:
@@ -193,6 +212,9 @@ class Phase1Simulator:
             owner_session_id=session.session_id,
         )
         self._plans[plan.plan_id] = plan
+        await self.persistence.save_plan_snapshot(
+            PlanSnapshot(plan_id=plan.plan_id, plan_name=plan.plan_name, equipment_name=plan.equipment_name, active=False)
+        )
         await self._publish(
             GeneratedRecord(
                 kind="notification",
@@ -212,6 +234,9 @@ class Phase1Simulator:
         plan = self._require_plan(plan_id)
         active_plan = PlanRecord(**{**plan.__dict__, "active": True})
         self._plans[plan_id] = active_plan
+        await self.persistence.save_plan_snapshot(
+            PlanSnapshot(plan_id=active_plan.plan_id, plan_name=active_plan.plan_name, equipment_name=active_plan.equipment_name, active=True)
+        )
         await self._publish(
             GeneratedRecord(
                 kind="notification",
@@ -232,6 +257,9 @@ class Phase1Simulator:
         self._require_session(session_id, "dcp.deactivate")
         plan = self._require_plan(plan_id)
         self._plans[plan_id] = PlanRecord(**{**plan.__dict__, "active": False})
+        await self.persistence.save_plan_snapshot(
+            PlanSnapshot(plan_id=plan.plan_id, plan_name=plan.plan_name, equipment_name=plan.equipment_name, active=False)
+        )
         task = self._generator_tasks.pop(plan_id, None)
         if task:
             task.cancel()
@@ -343,6 +371,19 @@ class Phase1Simulator:
                             attributes={"severity": "warning", "state": "set"},
                         )
                     )
+                elif tick % 5 == 2:
+                    await self._publish(
+                        GeneratedRecord(
+                            kind="exception",
+                            equipment_name=plan.equipment_name,
+                            plan_id=plan.plan_id,
+                            name="HeadTemperatureHigh",
+                            value=False,
+                            equipment_time=self._now(),
+                            sequence=self._next_sequence(),
+                            attributes={"severity": "warning", "state": "cleared"},
+                        )
+                    )
         except asyncio.CancelledError:
             raise
 
@@ -362,7 +403,7 @@ class Phase1Simulator:
 
     async def _publish(self, record: GeneratedRecord) -> None:
         await self.persistence.save_generated_record(record)
-        for consumer in list(self._consumers):
+        for consumer in list(self._consumers.values()):
             await consumer(record)
 
     def _next_sequence(self) -> int:

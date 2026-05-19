@@ -4,6 +4,7 @@ import asyncio
 import sys
 import threading
 from concurrent import futures
+from datetime import timezone
 from pathlib import Path
 
 import grpc
@@ -21,20 +22,21 @@ import semi_e134_02_1225_pb2_grpc as e134_grpc  # noqa: E402
 
 
 class E134ConsumerServicer(e134_grpc.E134DataCollectionConsumerServicer):
-    def __init__(self, consumer: EdaConsumer, run_coro) -> None:
+    def __init__(self, consumer: EdaConsumer, run_coro, equipment_name: str) -> None:
         self._consumer = consumer
         self._run_coro = run_coro
+        self._equipment_name = equipment_name
 
     def ConsumerDataCollectionUsageStream(self, request_iterator, context):
         for request in request_iterator:
             if request.HasField("new_data"):
-                for record in _generated_records_from_new_data(request.new_data):
+                for record in _generated_records_from_new_data(request.new_data, self._equipment_name):
                     self._run_coro(self._consumer.receive(record))
         return iter(())
 
 
 class E134ConsumerGrpcServer:
-    def __init__(self, consumer: EdaConsumer, host: str = "127.0.0.1", port: int = 0) -> None:
+    def __init__(self, consumer: EdaConsumer, host: str = "127.0.0.1", port: int = 0, equipment_name: str = "") -> None:
         self.host = host
         self.port = port
         self._loop = asyncio.new_event_loop()
@@ -46,7 +48,7 @@ class E134ConsumerGrpcServer:
             raise RuntimeError("failed to bind E134 Consumer gRPC server")
         self.port = bound_port
         e134_grpc.add_E134DataCollectionConsumerServicer_to_server(
-            E134ConsumerServicer(consumer, self.run_coroutine),
+            E134ConsumerServicer(consumer, self.run_coroutine, equipment_name),
             self._server,
         )
 
@@ -70,7 +72,7 @@ class E134ConsumerGrpcServer:
         self._loop.run_forever()
 
 
-def _generated_records_from_new_data(new_data):
+def _generated_records_from_new_data(new_data, equipment_name: str):
     for report in new_data.reports:
         if report.HasField("cached_data_report"):
             cached = report.cached_data_report
@@ -90,11 +92,11 @@ def _generated_records_from_new_data(new_data):
                     parameter_name = name_array.array_string_item.array_elements[0]
             yield GeneratedRecord(
                 kind="data",
-                equipment_name="HB-C2W-9000-A",
+                equipment_name=equipment_name,
                 plan_id=new_data.plan_id,
                 name=parameter_name,
                 value=value,
-                equipment_time=new_data.report_time.ToDatetime().astimezone().isoformat(),
+                equipment_time=new_data.report_time.ToDatetime(tzinfo=timezone.utc).isoformat(),
                 sequence=cached.cached_data_request_id,
                 attributes={"transport": "e134-grpc"},
             )
@@ -106,7 +108,7 @@ def _generated_records_from_new_data(new_data):
                 plan_id=new_data.plan_id,
                 name=event.event_name,
                 value=event.event_name,
-                equipment_time=event.event_time.ToDatetime().astimezone().isoformat(),
+                equipment_time=event.event_time.ToDatetime(tzinfo=timezone.utc).isoformat(),
                 sequence=event.event_request_id,
                 attributes={"description": event.event_name, "transport": "e134-grpc"},
             )
@@ -118,7 +120,7 @@ def _generated_records_from_new_data(new_data):
                 plan_id=new_data.plan_id,
                 name=exception.exception_name,
                 value=True,
-                equipment_time=exception.exception_time.ToDatetime().astimezone().isoformat(),
+                equipment_time=exception.exception_time.ToDatetime(tzinfo=timezone.utc).isoformat(),
                 sequence=exception.exception_request_id,
                 attributes={"severity": "warning", "state": "set", "transport": "e134-grpc"},
             )

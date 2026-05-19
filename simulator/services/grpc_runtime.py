@@ -8,7 +8,7 @@ import threading
 import grpc
 
 from simulator.services.e132_grpc import add_e132_servicers
-from simulator.services.e134_grpc import add_e134_management_servicer, E134DataCollectionManagementServicer
+from simulator.services.e134_grpc import add_e134_management_servicer
 from simulator.services.e125_grpc import add_e125_servicers
 from simulator.services.phase1 import Phase1Simulator
 
@@ -31,7 +31,7 @@ class Phase1GrpcServer:
         self.port = bound_port
         add_e132_servicers(self._server, self.simulator, self.endpoint, self.run_coroutine)
         add_e125_servicers(self._server, self.simulator)
-        self.e134_management: E134DataCollectionManagementServicer = add_e134_management_servicer(
+        add_e134_management_servicer(
             self._server,
             self.simulator,
             run_coro=self.run_coroutine,

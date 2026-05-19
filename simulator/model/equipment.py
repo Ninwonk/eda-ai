@@ -19,6 +19,7 @@ class EquipmentModel:
     simple_events: tuple[str, ...]
     exceptions: tuple[str, ...]
     revision: str = "phase1-static-rev-1"
+    revision_datetime: str = "2025-01-01T00:00:00Z"
 
 
 def default_equipment_model() -> EquipmentModel:
