@@ -94,7 +94,7 @@ Engineer Browser
   v
 Simulator Web Backend
   |
-  | in-process service calls or simulator diagnostics API
+  | Phase 1 embedded diagnostics service calls
   v
 Simulator Runtime
   |  E132/E125/E134 gRPC
@@ -122,6 +122,32 @@ The simulator web backend and SDK web backend may run independently. In a local 
 | SDK frontend dev server | `5174` | Optional local frontend dev server |
 
 Ports are examples only and should be configurable.
+
+### 13.4.1 Phase 1 Deployment Choice
+
+Phase 1 should use an embedded simulator web backend by default: the simulator process hosts the diagnostics backend and reads runtime services through internal, read-only interfaces. This avoids a second diagnostics authority, reduces synchronization risk, and makes localhost demos easier to run.
+
+A sidecar simulator diagnostics API may be added later, but it must use the same snapshot contract and redaction rules as the embedded backend.
+
+The SDK web backend remains a separate process because it hosts browser-facing SDK operations and coordinates with the SDK Consumer endpoint.
+
+### 13.4.2 UI API Conventions
+
+Both web backends should use the same UI-facing conventions:
+
+| Concern | Rule |
+|---|---|
+| Time format | ISO 8601 timestamps with timezone; UTC is preferred for serialized API responses |
+| Response envelope | `{ "request_id": "...", "status": "ok", "data": ... }` on success |
+| Error envelope | `{ "request_id": "...", "status": "error", "error": { "code": "...", "message": "...", "details": ... } }` |
+| Pagination | list endpoints accept `limit` and optional `cursor`; responses include `next_cursor` when more records exist |
+| Request identity | mutating requests carry a client-generated `request_id`; repeated requests with the same ID are idempotent within the backend retention window |
+| Snapshot identity | simulator snapshot responses include `snapshot_id`, `run_id`, `sequence_cursor`, and `created_at` |
+| WebSocket envelope | live messages use `{ "type": "...", "sequence": n, "sent_at": "...", "payload": ... }` |
+| Reconnect | browser reconnects provide the last seen `sequence`; backend either resumes from buffer or instructs the UI to refresh the snapshot |
+| Result caps | every query endpoint has a configured maximum result size and returns a truncation indicator when capped |
+
+These conventions are UI/API design constraints, not SDK domain model changes.
 
 ## 13.5 Simulator Web App Design
 
@@ -158,6 +184,20 @@ The backend should read from existing simulator components instead of duplicatin
 | DCP Registry | defined/active plan summaries |
 | `SimulatorPersistencePort` or runtime buffer | current-run generated records |
 
+`RuntimeSnapshotService` must build a consistent diagnostics snapshot. A snapshot response should not mix parameter values from one simulation tick with event, exception, session, or DCP state from a later tick unless that partial state is explicitly marked.
+
+Phase 1 snapshot rules:
+
+| Rule | Requirement |
+|---|---|
+| Snapshot ID | Generate a monotonic `snapshot_id` for every full snapshot response |
+| Run ID | Include the simulator `run_id` in every snapshot and generated-record response |
+| Sequence cursor | Include the latest generated-record `sequence_cursor` represented by the snapshot |
+| Creation time | Include `created_at` from the simulator host clock |
+| Consistency | Copy or lock runtime state long enough to serialize a coherent response |
+| Staleness | If a value is stale or skipped due to contention, mark it with `quality: "partial"` or equivalent diagnostics metadata |
+| Live update ordering | WebSocket/SSE events carry monotonic sequence numbers per simulator run |
+
 ### 13.5.3 Current Run Semantics
 
 The simulator web app needs a stable concept of "single run" because the user wants to inspect one simulator execution:
@@ -168,6 +208,7 @@ The simulator web app needs a stable concept of "single run" because the user wa
 | `scenario_name` | Active scenario, if any |
 | `started_at` | Simulator run start time |
 | `last_tick_at` | Most recent simulation tick time |
+| `snapshot_id` | Monotonic diagnostics snapshot identity for full snapshot responses |
 | `sequence_cursor` | Last generated sequence number visible to the diagnostics layer |
 | `retention` | In-memory record cap/window for current-run display |
 
@@ -202,6 +243,14 @@ The exact framework can vary, but the backend should expose UI-oriented JSON end
 | `/ws/runtime` | `WS` | Live parameter/event/exception/status updates |
 
 Responses should use stable JSON names aligned with [06-data-contract.md](06-data-contract.md) where possible: `equipment_name`, `equipment_id`, `equipment_time`, `received_at` where applicable, `quality`, `sequence_number`, `locator`, `parameter_name`, `event_id`, `exception_id`, and `state`.
+
+Debug endpoints must be explicitly protected:
+
+- bind to localhost by default;
+- require a demo token when remote binding is enabled;
+- redact or hash session IDs, session hashes, principal IDs, credential references, client endpoint secrets, and TLS material;
+- return DCP definitions without credential material or transport secrets;
+- never include plaintext passwords, challenge hashes, private keys, or complete bearer/session tokens in responses, logs, or WebSocket messages.
 
 ## 13.6 SDK Web App Design
 
@@ -261,13 +310,31 @@ Minimum fields:
 
 The UI may offer a "Local Simulator" preset that fills host, port, profile, and default demo credential references.
 
-### 13.6.4 SDK Web API
+### 13.6.4 Connection Lifecycle and Idempotency
+
+The SDK web backend owns browser-facing connection lifecycle semantics. It should make repeated browser actions safe instead of letting refreshes or retries create duplicate sessions or DCP mutations.
+
+| Case | Required Behavior |
+|---|---|
+| Repeated `connect` with same `request_id` | Return the original result or current equivalent connection status |
+| `connect` for existing connected `equipment_name` and same endpoint | Treat as idempotent status refresh unless `force_reconnect` is true |
+| `connect` for existing `equipment_name` and different endpoint | Reject with a conflict error unless the request explicitly updates the connection |
+| Consumer port already in use | Return a typed port conflict error and do not partially establish a session |
+| Browser refresh | Reload backend state through `list_connections`; do not re-submit DCP mutations automatically |
+| Reconnect after transport break | Mark connection degraded, stop new DCP writes, reconnect through SDK lifecycle, then refresh DCP projection |
+| Duplicate DCP mutation | Use the request `request_id` plus plan ID and normalized plan hash as the UI idempotency key |
+
+Connection states exposed to the UI should include at least `DISCONNECTED`, `CONNECTING`, `CONNECTED`, `DEGRADED`, `RECONNECTING`, and `ERROR`. These are UI/backend states and must not be confused with SEMI session states.
+
+### 13.6.5 SDK Web API
 
 | Endpoint | Method | SDK Call | Purpose |
 |---|---|---|---|
 | `/api/connections` | `GET` | `list_connections` | Show known/active connections |
 | `/api/connections` | `POST` | `connect` | Create in-memory connection config and establish session |
+| `/api/connections/{equipment_name}` | `PATCH` | connection update + optional reconnect | Update in-memory endpoint/profile config when disconnected or explicitly forced |
 | `/api/connections/{equipment_name}` | `DELETE` | `disconnect` | Close session and stop connection |
+| `/api/connections/{equipment_name}/reconnect` | `POST` | SDK reconnect lifecycle | Re-establish session and refresh projections after degraded state |
 | `/api/connections/{equipment_name}/health` | `POST` | `health_check` | Verify simulator is alive |
 | `/api/connections/{equipment_name}/interfaces` | `GET` | `discover_interfaces` | Show E125/E132/E134 availability |
 | `/api/connections/{equipment_name}/metadata/structure` | `GET` | `get_equipment_structure` | Show equipment tree |
@@ -286,7 +353,7 @@ The UI may offer a "Local Simulator" preset that fills host, port, profile, and 
 | `/api/history/notifications` | `GET` | `query_notifications` | Query DCP/session notification history |
 | `/ws/sdk` | `WS` | live update bridge | Push connection, DCP, DCR, event, exception, and notification updates |
 
-### 13.6.5 DCP Builder
+### 13.6.6 DCP Builder
 
 The Phase 1 DCP builder should be constrained enough to avoid invalid E134 combinations:
 
@@ -296,14 +363,14 @@ The Phase 1 DCP builder should be constrained enough to avoid invalid E134 combi
 | Trigger type | DCP trigger model | Default to periodic collection |
 | Sampling interval | collection interval | Default `1s`; enforce simulator-supported minimum |
 | Parameter selector | parameter list | Choose from SDK metadata when available; allow manual entry for early Phase 1 |
-| Event selector | event trigger/list | Optional until event delivery shape is finalized |
-| Exception selector | exception trigger/list | Optional until exception delivery shape is finalized |
+| Event selector | event trigger/list | Phase 1 uses the simulator-extension event envelope defined in [phase1-e2e-validation.md](phase1-e2e-validation.md#51-phase-1-event-and-exception-delivery-contract) |
+| Exception selector | exception trigger/list | Phase 1 uses the simulator-extension exception envelope defined in [phase1-e2e-validation.md](phase1-e2e-validation.md#51-phase-1-event-and-exception-delivery-contract) |
 | Destination | E132 route | Consumer destination in Phase 1 |
 | Auto-activate | lifecycle option | Optional convenience after successful define |
 
 The UI should show the normalized SDK `PlanDefinition` before submission. It should not expose raw protobuf fields unless a developer debug mode is enabled.
 
-### 13.6.6 DCR and History Display
+### 13.6.7 DCR and History Display
 
 The SDK web app should have two complementary views:
 
@@ -317,6 +384,7 @@ DCR display should support both report-level and parameter-level layouts:
 | Field | Display Use |
 |---|---|
 | `record_id` | Debug identity and duplicate detection |
+| `run_id` | Local demo correlation between simulator diagnostics and SDK-received records when available |
 | `equipment_name` | Multi-equipment filter |
 | `plan_id` | DCP filter and grouping |
 | `report_id` | Report-level grouping |
@@ -331,7 +399,9 @@ DCR display should support both report-level and parameter-level layouts:
 
 Latest parameter cards/tables should be derived from the most recent `DataRecord` per `(equipment_name, parameter_name, locator)` plus explicit `read_parameters` results. The UI must distinguish "latest observed by SDK" from "current value read from equipment".
 
-### 13.6.7 In-Memory Query Behavior
+Event and exception rows produced by the Phase 1 simulator-extension envelope must display `raw_type` and `source_profile` so the user can see that they came from the simulator demo profile rather than strict SEMI behavior.
+
+### 13.6.8 In-Memory Query Behavior
 
 The SDK web app delegates all history reads to the SDK query APIs. Phase 1 query filters:
 
@@ -388,7 +458,7 @@ Default behavior:
 ### 13.7.4 Event and Exception Flow
 
 1. Simulator scenario or parameter threshold creates an event or exception.
-2. Simulator pushes the record using the agreed Phase 1 event/exception delivery shape.
+2. Simulator pushes the record using the Phase 1 simulator-extension envelope defined in [phase1-e2e-validation.md §5.1](phase1-e2e-validation.md#51-phase-1-event-and-exception-delivery-contract).
 3. SDK Consumer normalizes it into `EventRecord` or `ExceptionRecord`.
 4. SDK stores it in memory.
 5. SDK web app displays it in live lists and history query results.
@@ -407,6 +477,8 @@ Default behavior:
 | Web UI view state | Browser | Local UI only |
 
 The SDK web app must make projection confidence visible when relevant, especially after reconnect or failed DCP mutations. Phase 1 may show simpler states, but the field names should leave room for `confidence`, `source`, and `observed_at`.
+
+For local simulator demos, generated records should carry `run_id` when available. If `run_id` cannot be represented in strict SDK domain fields, it may be carried as profile-labeled diagnostics metadata and must not become a required field for non-simulator equipment.
 
 ## 13.9 Security and Demo Profiles
 
@@ -437,6 +509,7 @@ Both apps should expose enough status to debug the demo without reading logs fir
 | generated DCR/event/exception count | Yes | No |
 | received DCR/event/exception count | No | Yes |
 | Consumer stream status | No | Yes |
+| latest snapshot ID / sequence | Yes | Optional live update sequence |
 | history retention window/count | Optional | Yes |
 | last error | Yes | Yes |
 
@@ -497,9 +570,14 @@ The demo web design is implemented correctly when:
 | SDK web connects to simulator by host and port | Session established, Consumer ready, health OK |
 | Invalid simulator port | Connection error is shown without crashing backend |
 | Unauthorized credentials | E132 authentication/authorization error is surfaced clearly |
+| Repeated connect request | Same `request_id` does not create duplicate sessions |
+| Consumer port conflict | SDK web reports typed conflict and does not partially connect |
 | Define and activate default DCP | Plan appears active in SDK web and simulator diagnostics |
+| Duplicate DCP submit | Same `request_id` does not create duplicate plans or activations |
 | Receive DCR stream | Live DCR table updates and history query returns records |
 | Event/exception scenario | Live and queried event/exception lists show expected records |
+| Simulator snapshot consistency | Snapshot response includes `snapshot_id`, `run_id`, `sequence_cursor`, and coherent parameter/event/exception state |
+| Debug endpoint protection | Remote debug access requires demo token and redacts sensitive session/credential fields |
 | SDK restart | Prior in-memory history disappears and status explains memory-only retention |
 | Simulator restart | Sessions/DCPs reset and SDK connection becomes disconnected until reconnect |
 | Browser refresh | UI reloads current backend state without duplicating DCP mutations |
