@@ -581,7 +581,7 @@
     <div class="logo">E</div>
     <div>
       <h1>EDA SDK Demo</h1>
-      <span>SEMI E125/E132/E134 Operator Console - Phase 2</span>
+      <span>SEMI E125/E132/E134 Operator Console - Phase 3</span>
     </div>
   </div>
   <div class="header-status">
@@ -607,7 +607,7 @@
   <!-- Connection Tab -->
   <div class="panel active" id="panel-connection">
     <div style="background:rgba(0,180,216,0.08);border:1px solid rgba(0,180,216,0.3);color:#80d8ff;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:12px;">
-      <strong>&#10003; Phase 2 &mdash; Extended metadata &amp; governance:</strong> SDK exposes full E125 metadata (structure, parameters, units, type definitions). Governance layer enforces query bounds and approval flows for DCP writes.
+      <strong>&#10003; Phase 3: Governance Routing + Durable Persistence:</strong> DCP writes are routed through GovernedEdaService with approval flow support. SDK exposes full E125 metadata. Governance layer enforces query bounds and approval flows for DCP writes.
     </div>
     <div class="card">
       <div class="card-title">Equipment Connection</div>
@@ -872,7 +872,7 @@
   <!-- Status Tab -->
   <div class="panel" id="panel-status">
     <div style="background:rgba(0,180,216,0.08);border:1px solid rgba(0,180,216,0.3);color:#80d8ff;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:16px;">
-      <strong>&#10003; Phase 2 &mdash; Governance active:</strong> GovernedEdaService enforces query bounds (max 24 h time range, max 5000 records). DCP writes require approval when policy is set. All operations emit audit events.
+      <strong>&#10003; Phase 3 &mdash; Governance active:</strong> GovernedEdaService enforces query bounds (max 24 h time range, max 5000 records). DCP writes route through governance with approval flow. All operations emit audit events.
     </div>
     <div class="stats-row" id="statusStats">
       <div class="stat-card"><div class="stat-value" id="statData">-</div><div class="stat-label">Data Records</div></div>
@@ -898,8 +898,33 @@
         </div>
       </div>
     </div>
+    <div class="card">
+      <div class="card-title">Persistence Status</div>
+      <div class="stats-row" style="margin-bottom:0">
+        <div class="stat-card">
+          <div class="stat-value" id="persistenceMode" style="font-size:16px">-</div>
+          <div class="stat-label">Storage Mode</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="persistenceDepth" style="font-size:16px">-</div>
+          <div class="stat-label">Queue Depth</div>
+        </div>
+      </div>
+    </div>
   </div>
 
+</div>
+
+<!-- Approval Modal -->
+<div id="approvalModal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center;">
+  <div style="background:#1e2a3a; border:1px solid #3d5a80; border-radius:8px; padding:24px; max-width:400px; width:90%;">
+    <h3 style="color:#e0e6ed; margin-top:0;">Approval Required</h3>
+    <p style="color:#b0bec5;" id="approvalModalMsg">This DCP write operation requires governance approval. Proceed?</p>
+    <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:16px;">
+      <button id="approvalCancelBtn" style="padding:8px 16px; background:#455a64; color:#fff; border:none; border-radius:4px; cursor:pointer;">Cancel</button>
+      <button id="approvalApproveBtn" style="padding:8px 16px; background:#1565c0; color:#fff; border:none; border-radius:4px; cursor:pointer;">Approve</button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -1015,6 +1040,17 @@ function renderConsumerStatus(cs) {
       <div class="info-item"><div class="info-label">Notifications</div><div class="info-value">${cs.notification_records}</div></div>
     </div>
   `;
+
+  // Update Persistence Status card (Phase 3)
+  const mode = cs.persistence_mode || (cs.in_memory_only ? 'in_memory' : 'in_memory');
+  const modeLabel = mode === 'sqlite' ? 'SQLite (Durable)' : 'In-Memory';
+  const modeEl = document.getElementById('persistenceMode');
+  const depthEl = document.getElementById('persistenceDepth');
+  if (modeEl) modeEl.textContent = modeLabel;
+  if (depthEl) {
+    const depth = cs.queue_depth;
+    depthEl.textContent = depth !== undefined && depth !== null ? depth : '-';
+  }
 }
 
 function renderConnSummary(connections) {
@@ -1165,6 +1201,22 @@ function fillPreset() {
 }
 
 // ============================================================
+// Approval Modal (Phase 3)
+// ============================================================
+function showApprovalModal(token, equipmentName, onApprove, onCancel) {
+  const modal = document.getElementById('approvalModal');
+  modal.style.display = 'flex';
+  document.getElementById('approvalApproveBtn').onclick = () => {
+    modal.style.display = 'none';
+    onApprove(token, equipmentName);
+  };
+  document.getElementById('approvalCancelBtn').onclick = () => {
+    modal.style.display = 'none';
+    onCancel();
+  };
+}
+
+// ============================================================
 // DCPs
 // ============================================================
 async function refreshDcps() {
@@ -1221,6 +1273,36 @@ async function doDefineDcp() {
       body: JSON.stringify({ plan_name, parameters: checked, sampling_interval_seconds, auto_activate }),
     });
     if (resp.status === 'ok') {
+      // Check if governance approval is required (Phase 3)
+      if (resp.data && resp.data.approval_required) {
+        const token = resp.data.approval_token;
+        showApprovalModal(
+          token,
+          equipment_name,
+          async (tok, eqName) => {
+            try {
+              const approveResp = await apiFetch(
+                `/api/connections/${encodeURIComponent(eqName)}/dcps/approve`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ approval_token: tok, approved: true }),
+                }
+              );
+              if (approveResp.status === 'ok') {
+                showAlert('dcpAlert', 'success', `DCP operation approved and executed: plan "${approveResp.data.plan_name || plan_name}" ${approveResp.data.active ? 'active' : 'defined'}.`);
+                await refreshDcps();
+              } else {
+                showAlert('dcpAlert', 'error', approveResp.error?.message || 'Approval execution failed');
+              }
+            } catch (e) {
+              showAlert('dcpAlert', 'error', 'Network error during approval: ' + e.message);
+            }
+          },
+          () => showAlert('dcpAlert', 'info', 'DCP operation cancelled.')
+        );
+        return;
+      }
       showAlert('dcpAlert', 'success', `Plan "${plan_name}" defined${auto_activate ? ' and activated' : ''}.`);
       await refreshDcps();
     } else {

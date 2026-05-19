@@ -10,11 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
+from eda_sdk.governance.governed_service import GovernedEdaService, GovernancePolicy
 from eda_sdk.service import EdaService
+from eda_sdk.store.sqlite_persistence import SqliteSdkPersistence
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +44,7 @@ class _SdkRegistry:
                         self._sdk.close()
                     except Exception:
                         pass
-                self._sdk = EdaService(e132_endpoint=endpoint)
+                self._sdk = EdaService(e132_endpoint=endpoint, store=SqliteSdkPersistence(db_path="sdk_demo.db"))
                 self._endpoint = endpoint
         return self._sdk
 
@@ -96,16 +98,31 @@ def create_app() -> FastAPI:
     from web.controllers import ConnectionController, DcpController, HistoryController, MetadataController
     from web.live_bridge import LiveUpdateBridge
 
-    app = FastAPI(title="EDA SDK Web API", version="2.0.0")
+    app = FastAPI(title="EDA SDK Web API", version="3.0.0")
 
     def _get_sdk() -> EdaService | None:
         return _sdk_registry.get()
+
+    def _get_governed() -> GovernedEdaService | None:
+        sdk = _sdk_registry.get()
+        if sdk is None:
+            return None
+        return GovernedEdaService(sdk, GovernancePolicy())
 
     conn_ctrl = ConnectionController(_get_sdk)
     dcp_ctrl = DcpController(_get_sdk)
     hist_ctrl = HistoryController(_get_sdk)
     meta_ctrl = MetadataController(_get_sdk)
     bridge = LiveUpdateBridge(_get_sdk, interval_seconds=2.0)
+
+    # Wire the governed service into dcp_ctrl on each request via a helper
+    # Since GovernedEdaService wraps the sdk, we build it lazily per request
+    # by setting it on the controller before each DCP write.
+    # For simplicity, we create a governed wrapper at app startup and refresh lazily.
+    def _refresh_governed() -> None:
+        sdk = _sdk_registry.get()
+        if sdk is not None:
+            dcp_ctrl.set_governed_service(GovernedEdaService(sdk, GovernancePolicy()))
 
     # ------------------------------------------------------------------
     # Static frontend
@@ -209,6 +226,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/connections/{equipment_name}/dcps")
     async def define_dcp(equipment_name: str, body: DefineDcpRequest) -> JSONResponse:
+        _refresh_governed()
         result = await dcp_ctrl.define_dcp(
             equipment_name=equipment_name,
             plan_name=body.plan_name,
@@ -227,19 +245,32 @@ def create_app() -> FastAPI:
 
     @app.post("/api/connections/{equipment_name}/dcps/{plan_id}/activate")
     async def activate_dcp(equipment_name: str, plan_id: str, request_id: str = "") -> JSONResponse:
+        _refresh_governed()
         result = await dcp_ctrl.activate_dcp(equipment_name, plan_id, request_id or None)
         status_code = 200 if result["status"] == "ok" else 400
         return JSONResponse(result, status_code=status_code)
 
     @app.post("/api/connections/{equipment_name}/dcps/{plan_id}/deactivate")
     async def deactivate_dcp(equipment_name: str, plan_id: str, request_id: str = "") -> JSONResponse:
+        _refresh_governed()
         result = await dcp_ctrl.deactivate_dcp(equipment_name, plan_id, request_id or None)
         status_code = 200 if result["status"] == "ok" else 400
         return JSONResponse(result, status_code=status_code)
 
     @app.delete("/api/connections/{equipment_name}/dcps/{plan_id}")
     async def delete_dcp(equipment_name: str, plan_id: str, request_id: str = "") -> JSONResponse:
+        _refresh_governed()
         result = await dcp_ctrl.delete_dcp(equipment_name, plan_id, request_id or None)
+        status_code = 200 if result["status"] == "ok" else 400
+        return JSONResponse(result, status_code=status_code)
+
+    @app.post("/api/connections/{equipment_name}/dcps/approve")
+    async def approve_dcp_write(equipment_name: str, request: Request) -> JSONResponse:
+        body = await request.json()
+        token = body.get("approval_token", "")
+        approved = body.get("approved", True)
+        original_args = body.get("args", {})
+        result = await dcp_ctrl.approve_dcp_write(token, approved, original_args, str(uuid.uuid4()))
         status_code = 200 if result["status"] == "ok" else 400
         return JSONResponse(result, status_code=status_code)
 

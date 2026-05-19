@@ -23,6 +23,9 @@ class DataRecord:
     equipment_time: datetime
     sequence: int
     attributes: dict[str, Any]
+    record_id: str = ""                    # stable identity (Phase 3)
+    quality: str = "good"                  # "good", "replayed", "dropped" (Phase 3)
+    persisted_at: datetime | None = None   # set when written to SQLite (Phase 3)
 
 
 @dataclass(frozen=True)
@@ -34,6 +37,9 @@ class EventRecord:
     equipment_time: datetime
     sequence: int
     attributes: dict[str, Any]
+    record_id: str = ""                    # stable identity (Phase 3)
+    quality: str = "good"                  # "good", "replayed", "dropped" (Phase 3)
+    persisted_at: datetime | None = None   # set when written to SQLite (Phase 3)
 
 
 @dataclass(frozen=True)
@@ -46,6 +52,9 @@ class ExceptionRecord:
     equipment_time: datetime
     sequence: int
     attributes: dict[str, Any]
+    record_id: str = ""                    # stable identity (Phase 3)
+    quality: str = "good"                  # "good", "replayed", "dropped" (Phase 3)
+    persisted_at: datetime | None = None   # set when written to SQLite (Phase 3)
 
 
 @dataclass(frozen=True)
@@ -57,6 +66,9 @@ class NotificationRecord:
     equipment_time: datetime
     sequence: int
     attributes: dict[str, Any]
+    record_id: str = ""                    # stable identity (Phase 3)
+    quality: str = "good"                  # "good", "replayed", "dropped" (Phase 3)
+    persisted_at: datetime | None = None   # set when written to SQLite (Phase 3)
 
 
 @dataclass(frozen=True)
@@ -124,6 +136,8 @@ class ConsumerStatus:
     exception_records: int
     notification_records: int
     in_memory_only: bool = True
+    persistence_mode: str = "in_memory"    # "in_memory" or "sqlite" (Phase 3)
+    queue_depth: int = 0                   # pending unread records in SQLite queue (Phase 3)
 
 
 @dataclass(frozen=True)

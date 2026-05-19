@@ -16,6 +16,7 @@ from eda_sdk.models.records import (
 
 
 class SdkPersistencePort(Protocol):
+    async def initialize(self) -> None: ...
     async def append_data(self, record: DataRecord) -> None: ...
     async def append_event(self, record: EventRecord) -> None: ...
     async def append_exception(self, record: ExceptionRecord) -> None: ...
@@ -32,6 +33,9 @@ class InMemorySdkPersistence:
         self._events: deque[EventRecord] = deque(maxlen=max_records_per_class)
         self._exceptions: deque[ExceptionRecord] = deque(maxlen=max_records_per_class)
         self._notifications: deque[NotificationRecord] = deque(maxlen=max_records_per_class)
+
+    async def initialize(self) -> None:
+        pass
 
     async def append_data(self, record: DataRecord) -> None:
         self._data.append(record)

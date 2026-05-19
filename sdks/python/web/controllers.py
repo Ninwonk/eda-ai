@@ -8,6 +8,7 @@ from typing import Any
 
 import grpc
 
+from eda_sdk.governance.governed_service import ApprovalRequired
 from eda_sdk.models.records import (
     DataQuery,
     EventQuery,
@@ -141,14 +142,21 @@ class ConnectionController:
 
 
 class DcpController:
-    def __init__(self, get_sdk: Any) -> None:
+    def __init__(self, get_sdk: Any, governed_service: Any = None) -> None:
         self._get_sdk = get_sdk
+        self._governed_service = governed_service
+        self._pending_approvals: dict[str, dict[str, Any]] = {}
 
-    def _require_sdk(self, request_id: str | None = None) -> tuple[EdaService | None, dict[str, Any] | None]:
+    def set_governed_service(self, governed_service: Any) -> None:
+        self._governed_service = governed_service
+
+    def _require_sdk(self, request_id: str | None = None) -> tuple[Any | None, dict[str, Any] | None]:
         sdk = self._get_sdk()
         if sdk is None:
             return None, make_error("NOT_CONNECTED", "No active SDK instance", request_id)
-        return sdk, None
+        # Use governed service if available, otherwise fall back to raw sdk
+        svc = self._governed_service if self._governed_service is not None else sdk
+        return svc, None
 
     async def list_dcps(self, equipment_name: str, request_id: str | None = None) -> dict[str, Any]:
         sdk, err = self._require_sdk(request_id)
@@ -177,7 +185,28 @@ class DcpController:
             return err
         assert sdk is not None
         try:
-            plan = await sdk.define_plan(plan_name, tuple(parameters), sampling_interval_seconds)
+            plan_or_approval = await sdk.define_plan(plan_name, tuple(parameters), sampling_interval_seconds)
+            if isinstance(plan_or_approval, ApprovalRequired):
+                token = str(uuid.uuid4())
+                self._pending_approvals[token] = {
+                    "operation": "define_plan",
+                    "equipment_name": equipment_name,
+                    "plan_name": plan_name,
+                    "parameters": parameters,
+                    "sampling_interval_seconds": sampling_interval_seconds,
+                    "auto_activate": auto_activate,
+                    "correlation_id": plan_or_approval.correlation_id,
+                }
+                return make_ok(
+                    {
+                        "approval_required": True,
+                        "scope": plan_or_approval.message,
+                        "approval_token": token,
+                        "risk_summary": plan_or_approval.risk_summary,
+                    },
+                    request_id,
+                )
+            plan = plan_or_approval
             result = {
                 "plan_id": plan.plan_id,
                 "plan_name": plan.plan_name,
@@ -187,8 +216,19 @@ class DcpController:
                 "active": False,
             }
             if auto_activate and plan.plan_id:
-                await sdk.activate_plan(plan.plan_id)
-                result["active"] = True
+                activate_result = await sdk.activate_plan(plan.plan_id)
+                if isinstance(activate_result, ApprovalRequired):
+                    token = str(uuid.uuid4())
+                    self._pending_approvals[token] = {
+                        "operation": "activate_plan",
+                        "equipment_name": equipment_name,
+                        "plan_id": plan.plan_id,
+                        "correlation_id": activate_result.correlation_id,
+                    }
+                    result["activation_approval_required"] = True
+                    result["activation_approval_token"] = token
+                else:
+                    result["active"] = True
             return make_ok(result, request_id)
         except Exception as exc:
             logger.exception("define_dcp failed")
@@ -223,7 +263,24 @@ class DcpController:
             return err
         assert sdk is not None
         try:
-            plan = await sdk.activate_plan(plan_id)
+            result_or_approval = await sdk.activate_plan(plan_id)
+            if isinstance(result_or_approval, ApprovalRequired):
+                token = str(uuid.uuid4())
+                self._pending_approvals[token] = {
+                    "operation": "activate_plan",
+                    "equipment_name": equipment_name,
+                    "plan_id": plan_id,
+                    "correlation_id": result_or_approval.correlation_id,
+                }
+                return make_ok(
+                    {
+                        "approval_required": True,
+                        "scope": result_or_approval.message,
+                        "approval_token": token,
+                    },
+                    request_id,
+                )
+            plan = result_or_approval
             return make_ok(
                 {
                     "plan_id": plan.plan_id,
@@ -244,7 +301,23 @@ class DcpController:
             return err
         assert sdk is not None
         try:
-            await sdk.deactivate_plan(plan_id)
+            result_or_approval = await sdk.deactivate_plan(plan_id)
+            if isinstance(result_or_approval, ApprovalRequired):
+                token = str(uuid.uuid4())
+                self._pending_approvals[token] = {
+                    "operation": "deactivate_plan",
+                    "equipment_name": equipment_name,
+                    "plan_id": plan_id,
+                    "correlation_id": result_or_approval.correlation_id,
+                }
+                return make_ok(
+                    {
+                        "approval_required": True,
+                        "scope": result_or_approval.message,
+                        "approval_token": token,
+                    },
+                    request_id,
+                )
             return make_ok({"plan_id": plan_id, "active": False}, request_id)
         except Exception as exc:
             logger.exception("deactivate_dcp failed for plan_id=%s", plan_id)
@@ -256,11 +329,77 @@ class DcpController:
             return err
         assert sdk is not None
         try:
-            await sdk.delete_plan(plan_id)
+            result_or_approval = await sdk.delete_plan(plan_id)
+            if isinstance(result_or_approval, ApprovalRequired):
+                token = str(uuid.uuid4())
+                self._pending_approvals[token] = {
+                    "operation": "delete_plan",
+                    "equipment_name": equipment_name,
+                    "plan_id": plan_id,
+                    "correlation_id": result_or_approval.correlation_id,
+                }
+                return make_ok(
+                    {
+                        "approval_required": True,
+                        "scope": result_or_approval.message,
+                        "approval_token": token,
+                    },
+                    request_id,
+                )
             return make_ok({"plan_id": plan_id, "deleted": True}, request_id)
         except Exception as exc:
             logger.exception("delete_dcp failed for plan_id=%s", plan_id)
             return make_error("DELETE_DCP_FAILED", _friendly_error(exc), request_id)
+
+    async def approve_dcp_write(
+        self,
+        approval_token: str,
+        approved: bool,
+        original_call_args: dict[str, Any],
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        pending = self._pending_approvals.pop(approval_token, None)
+        if pending is None:
+            return make_error("INVALID_TOKEN", "Approval token not found or already used", request_id)
+        if not approved:
+            return make_ok({"approved": False, "message": "Operation cancelled by user"}, request_id)
+
+        sdk_raw = self._get_sdk()
+        if sdk_raw is None:
+            return make_error("NOT_CONNECTED", "No active SDK instance", request_id)
+
+        operation = pending.get("operation", "")
+        try:
+            if operation == "define_plan":
+                plan = await sdk_raw.define_plan(
+                    pending["plan_name"],
+                    tuple(pending["parameters"]),
+                    pending["sampling_interval_seconds"],
+                )
+                result: dict[str, Any] = {
+                    "approved": True,
+                    "plan_id": plan.plan_id,
+                    "plan_name": plan.plan_name,
+                    "active": False,
+                }
+                if pending.get("auto_activate") and plan.plan_id:
+                    await sdk_raw.activate_plan(plan.plan_id)
+                    result["active"] = True
+                return make_ok(result, request_id)
+            elif operation == "activate_plan":
+                plan = await sdk_raw.activate_plan(pending["plan_id"])
+                return make_ok({"approved": True, "plan_id": plan.plan_id, "active": True}, request_id)
+            elif operation == "deactivate_plan":
+                await sdk_raw.deactivate_plan(pending["plan_id"])
+                return make_ok({"approved": True, "plan_id": pending["plan_id"], "active": False}, request_id)
+            elif operation == "delete_plan":
+                await sdk_raw.delete_plan(pending["plan_id"])
+                return make_ok({"approved": True, "plan_id": pending["plan_id"], "deleted": True}, request_id)
+            else:
+                return make_error("UNKNOWN_OPERATION", f"Unknown pending operation: {operation}", request_id)
+        except Exception as exc:
+            logger.exception("approve_dcp_write failed for operation=%s", operation)
+            return make_error("APPROVAL_EXECUTE_FAILED", _friendly_error(exc), request_id)
 
 
 class MetadataController:

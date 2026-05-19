@@ -476,7 +476,7 @@
     </svg>
     <span class="header-title">EDA Simulator</span>
   </div>
-  <span class="header-subtitle">SEMI E125/E132/E134 · Phase 2 Diagnostics</span>
+  <span class="header-subtitle">SEMI E125/E132/E134 · Phase 3 Diagnostics</span>
   <div class="header-spacer"></div>
   <div class="ws-status">
     <div class="ws-dot" id="ws-dot"></div>
@@ -501,7 +501,7 @@
   <!-- ============================================== OVERVIEW TAB -->
   <section class="tab-panel active" id="tab-overview">
     <div style="background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.3);color:#79c0ff;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:16px;">
-      <strong>&#10003; SQLite durable mode (Phase 2):</strong> Sessions, DCP state, and audit records are persisted to SQLite. Generated records use an in-memory store with bounded retention; simulator state is recoverable on restart.
+      <strong>&#10003; Phase 3: Delivery Reliability + Durable Storage:</strong> Sessions, DCP state, and audit records are persisted to SQLite. Generated records use an in-memory store with bounded retention; simulator state is recoverable on restart. Delivery metrics available below.
     </div>
     <div class="section-header">
       <h2><span class="live-dot"></span>Runtime Overview</h2>
@@ -551,6 +551,21 @@
         <div class="count-chip">
           <span class="count-chip-label">Notifications</span>
           <span class="count-chip-val count-notification" id="cnt-notification">–</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Delivery Status (Phase 3) -->
+    <div class="card" id="deliveryCard">
+      <div class="card-title">Delivery Status (Phase 3)</div>
+      <div class="kv-list">
+        <div class="kv-row">
+          <span class="kv-key">Active Consumers</span>
+          <span class="kv-val" id="activeConsumers">–</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-key">Buffering Consumers</span>
+          <span class="kv-val" id="bufferingConsumers">–</span>
         </div>
       </div>
     </div>
@@ -1152,9 +1167,26 @@ async function loadAudit() {
 }
 
 // ====================================================================
+// Delivery Metrics (Phase 3)
+// ====================================================================
+async function loadDeliveryMetrics() {
+  try {
+    const resp = await fetch('/api/debug/delivery');
+    if (!resp.ok) return;
+    const json = await resp.json();
+    if (json.status === 'ok') {
+      const d = json.data;
+      setText('activeConsumers', d.active_consumers ?? '–');
+      setText('bufferingConsumers', d.buffering_consumers ?? '–');
+    }
+  } catch (e) { /* ignore */ }
+}
+
+// ====================================================================
 // Initialise
 // ====================================================================
 connectWs();
+loadDeliveryMetrics();
 
 // Poll parameter tab if visible
 setInterval(() => {
@@ -1170,6 +1202,14 @@ setInterval(() => {
   if (panel && panel.classList.contains('active')) {
     loadEvents();
     loadExceptions();
+  }
+}, 5000);
+
+// Poll delivery metrics every 5 seconds when overview tab is active
+setInterval(() => {
+  const panel = document.getElementById('tab-overview');
+  if (panel && panel.classList.contains('active')) {
+    loadDeliveryMetrics();
   }
 }, 5000);
 </script>

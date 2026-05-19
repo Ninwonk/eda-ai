@@ -94,6 +94,10 @@ def _build_app(snapshot: RuntimeSnapshotService) -> FastAPI:
         data = await snapshot.get_audit_records(limit=limit, category=category or None)
         return _ok(data)
 
+    @app.get("/api/debug/delivery")
+    async def debug_delivery() -> JSONResponse:
+        return _ok(snapshot.get_delivery_metrics())
+
     # ------------------------------------------------------------------ #
     # WebSocket – real-time snapshot push every 2 seconds
     # ------------------------------------------------------------------ #

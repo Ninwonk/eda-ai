@@ -70,6 +70,7 @@ class EdaService:
         principal_id: str = DEFAULT_PRINCIPAL_ID,
         password: str = DEFAULT_PASSWORD,
     ) -> None:
+        await self._store.initialize()
         await self._consumer.start(equipment_name)
         self._e134_consumer_server = E134ConsumerGrpcServer(self._consumer, equipment_name=equipment_name)
         self._e134_consumer_server.start()

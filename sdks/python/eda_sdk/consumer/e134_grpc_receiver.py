@@ -7,6 +7,8 @@ from concurrent import futures
 from datetime import timezone
 from pathlib import Path
 
+import hashlib
+
 import grpc
 
 from simulator.persistence.ports import GeneratedRecord
@@ -72,6 +74,12 @@ class E134ConsumerGrpcServer:
         self._loop.run_forever()
 
 
+def _grpc_record_id(equipment_name: str, plan_id: str, name: str, sequence: int, equipment_time: str) -> str:
+    """Generate a deterministic record_id from content fields (gRPC path doesn't carry attributes)."""
+    key = f"{equipment_name}:{plan_id}:{name}:{sequence}:{equipment_time}"
+    return hashlib.md5(key.encode(), usedforsecurity=False).hexdigest()
+
+
 def _generated_records_from_new_data(new_data, equipment_name: str):
     for report in new_data.reports:
         if report.HasField("cached_data_report"):
@@ -90,37 +98,52 @@ def _generated_records_from_new_data(new_data, equipment_name: str):
                 name_array = cached.parameter_array_values[1]
                 if name_array.array_string_item.array_elements:
                     parameter_name = name_array.array_string_item.array_elements[0]
+            eq_time = new_data.report_time.ToDatetime(tzinfo=timezone.utc).isoformat()
             yield GeneratedRecord(
                 kind="data",
                 equipment_name=equipment_name,
                 plan_id=new_data.plan_id,
                 name=parameter_name,
                 value=value,
-                equipment_time=new_data.report_time.ToDatetime(tzinfo=timezone.utc).isoformat(),
+                equipment_time=eq_time,
                 sequence=cached.cached_data_request_id,
-                attributes={"transport": "e134-grpc"},
+                attributes={
+                    "transport": "e134-grpc",
+                    "record_id": _grpc_record_id(equipment_name, new_data.plan_id, parameter_name, cached.cached_data_request_id, eq_time),
+                },
             )
         elif report.HasField("event_report"):
             event = report.event_report
+            eq_time = event.event_time.ToDatetime(tzinfo=timezone.utc).isoformat()
             yield GeneratedRecord(
                 kind="event",
                 equipment_name=event.source_id,
                 plan_id=new_data.plan_id,
                 name=event.event_name,
                 value=event.event_name,
-                equipment_time=event.event_time.ToDatetime(tzinfo=timezone.utc).isoformat(),
+                equipment_time=eq_time,
                 sequence=event.event_request_id,
-                attributes={"description": event.event_name, "transport": "e134-grpc"},
+                attributes={
+                    "description": event.event_name,
+                    "transport": "e134-grpc",
+                    "record_id": _grpc_record_id(event.source_id, new_data.plan_id, event.event_name, event.event_request_id, eq_time),
+                },
             )
         elif report.HasField("exception_report"):
             exception = report.exception_report
+            eq_time = exception.exception_time.ToDatetime(tzinfo=timezone.utc).isoformat()
             yield GeneratedRecord(
                 kind="exception",
                 equipment_name=exception.source_id,
                 plan_id=new_data.plan_id,
                 name=exception.exception_name,
                 value=True,
-                equipment_time=exception.exception_time.ToDatetime(tzinfo=timezone.utc).isoformat(),
+                equipment_time=eq_time,
                 sequence=exception.exception_request_id,
-                attributes={"severity": "warning", "state": "set", "transport": "e134-grpc"},
+                attributes={
+                    "severity": "warning",
+                    "state": "set",
+                    "transport": "e134-grpc",
+                    "record_id": _grpc_record_id(exception.source_id, new_data.plan_id, exception.exception_name, exception.exception_request_id, eq_time),
+                },
             )

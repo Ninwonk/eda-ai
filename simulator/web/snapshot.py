@@ -151,6 +151,20 @@ class RuntimeSnapshotService:
             )
         return result
 
+    def get_delivery_metrics(self) -> dict[str, Any]:
+        """Get delivery buffer metrics if Phase 3 delivery is available."""
+        sim = self._sim
+        if hasattr(sim, "get_delivery_metrics"):
+            metrics: dict[str, Any] = sim.get_delivery_metrics()
+        else:
+            consumers = getattr(sim, "_consumers", {})
+            metrics = {
+                "active_consumers": len(consumers),
+                "buffering_consumers": 0,
+                "buffer_depths": {},
+            }
+        return metrics
+
     def get_dcps(self) -> list[dict[str, Any]]:
         result = []
         for plan in self._sim._plans.values():

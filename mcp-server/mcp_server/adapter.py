@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from eda_sdk.models.records import (
@@ -85,6 +86,18 @@ _TOOL_GROUPS: dict[str, list[str]] = {
 }
 
 
+@dataclass
+class AuditEvent:
+    event_id: str
+    tool_name: str
+    outcome: str  # "allowed", "denied", "approval_required", "rate_limited", "error"
+    client_id: str | None = None
+    user_id: str | None = None
+    correlation_id: str | None = None
+    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+    details: dict = field(default_factory=dict)
+
+
 class McpAdapterError(Exception):
     def __init__(self, message: str, kind: str = "internal_error") -> None:
         super().__init__(message)
@@ -119,6 +132,51 @@ class EdaMcpAdapter:
             self._sdk = GovernedEdaService(sdk, policy=policy)
         else:
             self._sdk = sdk  # type: ignore[assignment]
+
+        self._audit_log: list[AuditEvent] = []
+
+    # ------------------------------------------------------------------
+    # Audit helpers
+    # ------------------------------------------------------------------
+
+    def get_audit_events(self) -> list[AuditEvent]:
+        return list(self._audit_log)
+
+    def _record_audit(
+        self,
+        tool_name: str,
+        outcome: str,
+        identity: Any = None,
+        details: dict | None = None,
+    ) -> None:
+        event = AuditEvent(
+            event_id=secrets.token_hex(8),
+            tool_name=tool_name,
+            outcome=outcome,
+            client_id=getattr(identity, "client_id", None),
+            user_id=getattr(identity, "user_id", None),
+            correlation_id=getattr(identity, "correlation_id", None),
+            details=details or {},
+        )
+        self._audit_log.append(event)
+
+    async def call_tool_with_audit(self, tool_name: str, identity: Any = None, **kwargs: Any) -> dict:
+        """Call a tool method and record audit event."""
+        tool_method = getattr(self, tool_name, None)
+        if tool_method is None:
+            raise McpAdapterError(f"no tool: {tool_name}", "unknown_tool")
+        try:
+            result = await tool_method(**kwargs)
+            outcome = "approval_required" if result.get("approval_required") else "allowed"
+            self._record_audit(tool_name, outcome, identity)
+            return result
+        except McpAdapterError as e:
+            outcome = "denied" if "denied" in e.kind else "error"
+            self._record_audit(tool_name, outcome, identity, {"error": str(e)})
+            raise
+        except Exception as e:
+            self._record_audit(tool_name, "error", identity, {"error": type(e).__name__})
+            raise
 
     # ------------------------------------------------------------------
     # Validation helpers

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import math
 import uuid
@@ -91,6 +92,9 @@ class Phase1Simulator:
         self._generator_tasks: dict[str, asyncio.Task[None]] = {}
         self._challenges: dict[str, bytes] = {}
         self._sequence = 0
+        self._delivery_buffers: dict[str, list[GeneratedRecord]] = {}
+        self._buffering_consumers: set[str] = set()
+        self._max_buffer_size: int = 500
 
     async def register_consumer(
         self,
@@ -102,12 +106,27 @@ class Phase1Simulator:
             self._consumers[key] = consumer
             if closer is not None:
                 self._consumer_closers[key] = closer
+            # Replay buffered records if any (reconnect scenario)
+            if key in self._buffering_consumers and key in self._delivery_buffers:
+                buffered = list(self._delivery_buffers.pop(key, []))
+                self._buffering_consumers.discard(key)
+                for buffered_record in buffered:
+                    replayed = dataclasses.replace(
+                        buffered_record,
+                        attributes={**buffered_record.attributes, "quality": "replayed"},
+                    )
+                    await self.persistence.save_generated_record(replayed)
+                    await consumer(replayed)
 
     async def unregister_consumer(self, key: str) -> None:
         self._consumers.pop(key, None)
         closer = self._consumer_closers.pop(key, None)
         if closer is not None:
             closer()
+        # Start buffering for this consumer key
+        if key not in self._delivery_buffers:
+            self._delivery_buffers[key] = []
+        self._buffering_consumers.add(key)
 
     async def get_interfaces(self) -> list[str]:
         return ["E125EquipmentMetadataManagement", "E132SessionManagement", "E134DataCollectionManagement"]
@@ -184,6 +203,11 @@ class Phase1Simulator:
 
     async def close_session(self, session_id: str) -> None:
         session = self._require_session(session_id, "session.close")
+        # Cascade: deactivate all active plans owned by this session before removing it,
+        # so generator tasks stop and DCPDeactivated notifications are published.
+        owned_active = [p for p in self._plans.values() if p.owner_session_id == session_id and p.active]
+        for plan in owned_active:
+            await self.deactivate_plan(session_id, plan.plan_id)
         self._sessions.pop(session.session_id, None)
 
     async def get_parameters(self, session_id: str) -> list[dict[str, object]]:
@@ -418,9 +442,26 @@ class Phase1Simulator:
         )
 
     async def _publish(self, record: GeneratedRecord) -> None:
+        if "record_id" not in record.attributes:
+            record = dataclasses.replace(record, attributes={**record.attributes, "record_id": str(uuid.uuid4())})
         await self.persistence.save_generated_record(record)
         for consumer in list(self._consumers.values()):
             await consumer(record)
+        # Buffer for disconnected consumers
+        for key in list(self._buffering_consumers):
+            buf = self._delivery_buffers.setdefault(key, [])
+            buf.append(record)
+            # Overflow: drop oldest
+            while len(buf) > self._max_buffer_size:
+                buf.pop(0)
+
+    def get_delivery_metrics(self) -> dict[str, object]:
+        return {
+            "active_consumers": len(self._consumers),
+            "buffering_consumers": len(self._buffering_consumers),
+            "buffer_depths": {key: len(buf) for key, buf in self._delivery_buffers.items()},
+            "max_buffer_size": self._max_buffer_size,
+        }
 
     def _next_sequence(self) -> int:
         self._sequence += 1
