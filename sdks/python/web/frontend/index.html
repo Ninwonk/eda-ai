@@ -605,6 +605,9 @@
 
   <!-- Connection Tab -->
   <div class="panel active" id="panel-connection">
+    <div style="background:rgba(255,152,0,0.1);border:1px solid rgba(255,152,0,0.4);color:#ffcc02;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:12px;">
+      <strong>&#9888; Phase 1 &mdash; In-memory mode:</strong> SDK history and session state are held in process memory only. Restarting the SDK or simulator clears all state.
+    </div>
     <div class="card">
       <div class="card-title">Equipment Connection</div>
       <div id="connAlert" class="alert"></div>
@@ -834,6 +837,9 @@
 
   <!-- Status Tab -->
   <div class="panel" id="panel-status">
+    <div style="background:rgba(255,152,0,0.1);border:1px solid rgba(255,152,0,0.4);color:#ffcc02;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:16px;">
+      <strong>&#9888; In-memory mode (Phase 1):</strong> SDK history is stored in process memory only. Restarting the SDK clears all received records. No data is persisted to disk.
+    </div>
     <div class="stats-row" id="statusStats">
       <div class="stat-card"><div class="stat-value" id="statData">-</div><div class="stat-label">Data Records</div></div>
       <div class="stat-card"><div class="stat-value" id="statEvents">-</div><div class="stat-label">Events</div></div>

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from simulator.persistence.ports import GeneratedRecord
 
@@ -11,9 +11,16 @@ def parse_time(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
+def _received_at() -> str:
+    return datetime.now(UTC).isoformat()
+
+
 def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | ExceptionRecord | NotificationRecord:
     equipment_time = parse_time(record.equipment_time)
     if record.kind == "data":
+        attrs = dict(record.attributes)
+        attrs.setdefault("raw_type", "simulator_extension_data")
+        attrs["received_at"] = _received_at()
         return DataRecord(
             equipment_name=record.equipment_name,
             plan_id=record.plan_id or "",
@@ -21,30 +28,41 @@ def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | Excepti
             value=float(record.value),
             equipment_time=equipment_time,
             sequence=record.sequence,
-            attributes=dict(record.attributes),
+            attributes=attrs,
         )
     if record.kind == "event":
+        attrs = dict(record.attributes)
+        attrs["raw_type"] = "simulator_extension_event"
+        attrs["source_profile"] = "simulator_extended"
+        attrs["received_at"] = _received_at()
         return EventRecord(
             equipment_name=record.equipment_name,
             plan_id=record.plan_id,
             event_name=record.name,
-            description=str(record.attributes.get("description", record.value or "")),
+            description=str(attrs.get("description", record.value or "")),
             equipment_time=equipment_time,
             sequence=record.sequence,
-            attributes=dict(record.attributes),
+            attributes=attrs,
         )
     if record.kind == "exception":
+        attrs = dict(record.attributes)
+        attrs["raw_type"] = "simulator_extension_exception"
+        attrs["source_profile"] = "simulator_extended"
+        attrs["received_at"] = _received_at()
         return ExceptionRecord(
             equipment_name=record.equipment_name,
             plan_id=record.plan_id,
             exception_name=record.name,
-            severity=str(record.attributes.get("severity", "info")),
-            state=str(record.attributes.get("state", "set")),
+            severity=str(attrs.get("severity", "info")),
+            state=str(attrs.get("state", "set")),
             equipment_time=equipment_time,
             sequence=record.sequence,
-            attributes=dict(record.attributes),
+            attributes=attrs,
         )
     if record.kind == "notification":
+        attrs = dict(record.attributes)
+        attrs.setdefault("raw_type", "simulator_extension_notification")
+        attrs["received_at"] = _received_at()
         return NotificationRecord(
             equipment_name=record.equipment_name,
             plan_id=record.plan_id,
@@ -52,6 +70,6 @@ def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | Excepti
             message=str(record.value or record.name),
             equipment_time=equipment_time,
             sequence=record.sequence,
-            attributes=dict(record.attributes),
+            attributes=attrs,
         )
     raise ValueError(f"unsupported generated record kind: {record.kind}")
