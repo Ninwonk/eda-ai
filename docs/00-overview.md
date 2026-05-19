@@ -70,7 +70,7 @@ The first MVP is a smallest useful end-to-end loop, not the final production bas
 
 Module-local MVP and delivery plans live under each module's `docs/` folder.
 
-The cross-module E2E validation path is defined in [phase1-e2e-validation.md](phase1-e2e-validation.md).
+Cross-module validation is defined in [phase1-e2e-validation.md](phase1-e2e-validation.md), [phase2-cross-validation.md](phase2-cross-validation.md), [phase3-cross-validation.md](phase3-cross-validation.md), [phase4-cross-validation.md](phase4-cross-validation.md), and [phase5-cross-validation.md](phase5-cross-validation.md).
 
 The simulator and SDK demo web applications are defined in [11-web-demo-apps.md](11-web-demo-apps.md).
 
@@ -243,7 +243,12 @@ eda-ai-project/
 │   ├── 08-compatibility-profile.md  # Strict, simulator, vendor, and local-dev profiles
 │   ├── 09-semi-conformance-matrix.md # Standard-by-standard conformance checklist
 │   ├── 10-sdk-contract.md           # Language-neutral SDK contract
-│   └── 11-web-demo-apps.md          # Simulator and SDK demo web app design
+│   ├── 11-web-demo-apps.md          # Simulator and SDK demo web app design
+│   ├── phase1-e2e-validation.md     # Phase 1 cross-module validation
+│   ├── phase2-cross-validation.md   # Phase 2 cross-module validation
+│   ├── phase3-cross-validation.md   # Phase 3 cross-module validation
+│   ├── phase4-cross-validation.md   # Phase 4 cross-module validation
+│   └── phase5-cross-validation.md   # Phase 5 cross-module validation
 ├── pdfs/                            # SEMI standard reference PDFs
 ├── simulator/                       # Part 1 — EDA Server Simulator
 │   ├── docs/                        # Module-local MVP and delivery plans
@@ -335,6 +340,8 @@ The detailed module-level plans are maintained in:
 - [../mcp-server/docs/phase1-smallest-mvp.md](../mcp-server/docs/phase1-smallest-mvp.md) and [../mcp-server/docs/delivery-roadmap.md](../mcp-server/docs/delivery-roadmap.md)
 - [../agent/docs/phase1-smallest-mvp.md](../agent/docs/phase1-smallest-mvp.md) and [../agent/docs/delivery-roadmap.md](../agent/docs/delivery-roadmap.md)
 
+For Simulator, Python SDK, and MCP Adapter, each module roadmap links the detailed Phase 2 through Phase 5 design documents. Agent module stage documents are intentionally not expanded in this documentation pass.
+
 ### Phase-Based Delivery Plan
 
 | Phase | Scope | Main Outputs |
@@ -342,7 +349,7 @@ The detailed module-level plans are maintained in:
 | Phase 1 — Smallest MVP | Simulator auth/ACL + in-memory session/DCP, generated DCR/event/exception push; SDK bootstrap connection/DCP/Consumer receive + in-memory history; MCP historical query validation | End-to-end demo for historical alarms/events/sensor data |
 | Phase 2 — Completeness Baseline | Full metadata coverage, richer query filters, controlled operator tools, simulator durable baseline | Broader E125/E134 behavior and safer demos |
 | Phase 3 — Durability & Reliability | SDK durable persistence behind reserved port, simulator delivery reliability, MCP transport/identity hardening | Restart-tolerant query and delivery behavior |
-| Phase 4 — Scenarios & Agent Runtime | Rich simulation scenarios, notify-then-query support, optional Agent Client for proactive streams | Realistic monitoring and analysis workflows |
+| Phase 4 — Scenarios & Runtime Reliability | Rich simulation scenarios, notify-then-query support, SDK runtime recovery, and optional future Agent Client compatibility notes | Realistic monitoring and analysis workflows |
 | Phase 5 — Production Readiness | Governance, conformance evidence, production security, C#/C++ readiness | Production-grade architecture evidence |
 
 ### Architecture Milestones
@@ -362,5 +369,5 @@ The detailed module-level plans are maintained in:
 | M11 — MCP Adapter | Governed MCP tool/resource registration, end-to-end with Simulator ↔ SDK ↔ MCP | M9, M10 |
 | M12 — Agent Exploration | Read-first LangChain integration through `GovernedEdaService` | M8, M10 |
 | M13 — Agent Workflows | Multi-step autonomous workflows with bounded budgets and approval-gated writes | M9, M12 |
-| M14 — SEMI Conformance Evidence | Freeze-set validation, service/RPC coverage matrix, profile-specific conformance tests | M11, M13 |
+| M14 — SEMI Conformance Evidence | Freeze-set validation, service/RPC coverage matrix, profile-specific conformance tests | M11 |
 | M15 — Multi-Language SDK Readiness | Shared SDK fixtures, C# SDK spike, C++ SDK spike, cross-language conformance harness | M14 |
