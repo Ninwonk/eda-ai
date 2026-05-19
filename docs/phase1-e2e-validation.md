@@ -53,6 +53,23 @@ The default DCP should be deterministic enough for repeatable validation.
 | `exceptions` | at least one warning/alarm condition |
 | `duration_before_query` | minimum 10 seconds after activation |
 
+## 5.1 Phase 1 Event and Exception Delivery Contract
+
+Phase 1 includes the event/exception delivery shape as a required dependency for the web demo, SDK query API, and MCP query validation.
+
+Required Phase 1 decision:
+
+- The simulator emits events and exceptions through a clearly labeled simulator-extension operational envelope on the E134 Consumer delivery path.
+- The envelope is allowed only under `simulator_extended` or explicit local demo profiles. It is not treated as strict SEMI standard behavior.
+- Each event payload is normalized by the SDK Consumer into an `EventRecord`.
+- Each exception payload is normalized by the SDK Consumer into an `ExceptionRecord`.
+- Normalized records must populate `equipment_name`, `equipment_id` when available, `equipment_time`, `received_at`, `quality`, `sequence_number` when available, and `raw_type`.
+- `raw_type` must distinguish `simulator_extension_event` from `simulator_extension_exception`.
+- The SDK in-memory history store is the only Phase 1 query source for these normalized records.
+- Simulator diagnostics may show the generated event/exception from its current-run buffer, but SDK/MCP/web query validation must use SDK-received records.
+
+This decision keeps the first demo implementable while preserving the compatibility boundary. Later phases may replace or supplement this envelope with stricter SEMI-profile event, exception, or notification mappings.
+
 ## 6. Required MCP Query Checks
 
 | Check | MCP Tool | Pass Criteria |
@@ -100,6 +117,5 @@ Phase 1 E2E fails when:
 
 These decisions must be closed before coding the E2E test:
 
-- Whether Phase 1 event/exception records are delivered as E134 collected data reports, DCP notifications, or clearly labeled simulator-extension records.
 - Whether SDK and MCP run in the same process for Phase 1, or MCP calls an SDK service endpoint.
 - The exact default DCP protobuf shape based on the selected E134 request types.
