@@ -2,36 +2,35 @@
 
 This project bridges SEMI Equipment Data Acquisition (EDA) standards with AI-facing tooling. It defines a SEMI EDA simulator, a language-neutral SDK contract, a Python SDK reference implementation, governed MCP access, and a conceptual AI agent path.
 
-The current repository is primarily architecture and scaffold. Implementation should follow the contracts in `docs/` and the module-local plans under each module's `docs/` folder rather than inferring behavior from placeholder folders.
+## Phase Status
 
-## Phase 1 MVP Boundary
-
-The first MVP is intentionally smaller than the production target:
-
-- **Simulator**: implements authentication, ACL checks, in-memory session state, in-memory DCP state, generated DCR/event/exception push, and a reserved persistence interface.
-- **Python SDK**: initializes the Phase 1 loop by establishing the connection, defining/activating default DCPs, receiving Consumer data, keeping in-memory historical data/event/exception storage, and reserving a persistence interface. It does not write SDK data to disk in Phase 1.
-- **MCP Adapter**: exposes read-only historical query tools over SDK memory for data, events, exceptions, notifications, and Consumer status. It does not initialize connections or DCPs in Phase 1.
-- **Agent**: remains an exploration/demo path for read-only historical questions; proactive streaming requires a later Agent Client/Runtime.
+| Phase | Scope | Status |
+|---|---|---|
+| Phase 1 | Smallest MVP: simulator auth/ACL + in-memory session/DCP, SDK bootstrap + in-memory history, MCP read-only query tools | **Complete** |
+| Phase 2 | Metadata/query completeness, SQLite durable persistence, MCP operational tooling | **Complete** |
+| Phase 3 | HTTP transport, identity & rate limiting hardening, governance layer, delivery reliability | **First version complete** |
+| Phase 4 | Scenario richness, notify-then-query support, SDK runtime recovery | Planned |
+| Phase 5 | Production security, conformance evidence, multi-language SDK readiness | Planned |
 
 ## Architecture
 
 ```text
-AI Client / Agent / Future REST or CLI
+AI Client / Agent / REST Client
         |
         v
-MCP Adapter / Agent Wrappers
+MCP Adapter (stdio + HTTP transports, identity, rate limiting)
         |
         v
-Governed SDK Facade
+GovernedEdaService (operation classification, policy bounds, approval gating, audit)
         |
         v
-Language-Neutral SDK Contract
+Python SDK / EdaService (connection, session, DCP, Consumer receiver, history store)
         |
         v
-Python SDK Reference Implementation
+SEMI EDA gRPC Services (E125 / E132 / E134 — generated stubs)
         |
         v
-SEMI EDA Equipment or Simulator
+Simulator (Python gRPC server implementing EDA standards)
 ```
 
 Key design rule: the Python SDK is the first reference implementation, not the normative implementation for every language. C# and C++ SDKs should implement the same SDK contract using native runtime patterns.
@@ -54,52 +53,102 @@ The selected SEMI EDA freeze/version set is documented in [docs/09-semi-conforma
 
 ```text
 eda-ai-project/
-├── protos/                 # SEMI EDA proto definitions
-├── pdfs/                   # SEMI standard reference PDFs
+├── protos/                 # SEMI EDA proto definitions + generated Python stubs
+├── pdfs/                   # SEMI standard reference PDFs (E120/E125/E132/E134/E164/E178)
 ├── docs/                   # Architecture, contracts, and conformance docs
-├── simulator/              # Python EDA server simulator scaffold
-│   ├── docs/
-│   ├── generated/
-│   ├── services/
-│   ├── security/
-│   ├── model/
-│   ├── persistence/
-│   ├── simulation/
-│   ├── web/                 # Simulator diagnostics demo web app
-│   └── config/
+├── simulator/              # Python EDA server simulator
+│   ├── docs/               # Phase-specific delivery plans
+│   ├── services/           # E125/E132/E134 gRPC servicers + gRPC runtime
+│   ├── security/           # Auth/ACL logic
+│   ├── model/              # Equipment definition (Hybrid Bonding C2W)
+│   ├── persistence/        # PersistencePort interface + SQLite implementation
+│   ├── web/                # Diagnostic web UI (FastAPI, port 51080)
+│   └── config/             # Defaults
 ├── sdks/
-│   ├── contract/           # Shared SDK schemas, golden files, conformance fixtures
-│   ├── python/             # Python SDK reference implementation scaffold
-│   │   ├── docs/
+│   ├── contract/           # Shared SDK schemas and conformance fixtures (future)
+│   ├── python/             # Python SDK reference implementation
+│   │   ├── docs/           # Phase-specific delivery plans
 │   │   ├── eda_sdk/
-│   │   │   ├── client/
-│   │   │   ├── consumer/
-│   │   │   ├── governance/
-│   │   │   ├── models/
-│   │   │   ├── security/
-│   │   │   ├── store/
-│   │   │   └── transforms/
-│   │   ├── web/             # SDK demo web app
+│   │   │   ├── client/     # E125/E132/E134 gRPC clients
+│   │   │   ├── consumer/   # E134 Consumer gRPC receiver
+│   │   │   ├── governance/ # GovernedEdaService, GovernancePolicy, AuditEvent
+│   │   │   ├── models/     # Domain records + metadata models
+│   │   │   ├── store/      # SdkPersistencePort, in-memory + SQLite implementations
+│   │   │   └── transforms/ # Protobuf-to-domain-model conversion
+│   │   ├── web/            # SDK data explorer web UI (FastAPI, port 52080)
 │   │   └── config/
-│   ├── csharp/             # Future C# SDK implementation
-│   └── cpp/                # Future C++ SDK implementation
-├── mcp-server/             # MCP adapter scaffold
+│   ├── csharp/             # Future C# SDK
+│   └── cpp/                # Future C++ SDK
+├── mcp-server/             # MCP adapter
+│   ├── docs/               # Phase-specific delivery plans
+│   └── mcp_server/         # stdio_server, adapter, http_server, identity, rate_limiter, config
+├── agent/                  # Python AI agent exploration path (placeholder)
 │   ├── docs/
-│   ├── tools/
-│   ├── resources/
-│   └── config/
-├── agent/                  # Python AI agent exploration path
-│   ├── docs/
-│   ├── tools/
-│   ├── agents/
-│   ├── chains/
-│   └── notebooks/
+│   ├── tools/, agents/, chains/, notebooks/
 └── tests/
-    ├── test_eda_sdk/
-    ├── test_simulator/
-    ├── test_mcp_server/
-    └── test_integration/
+    ├── test_integration/   # Full end-to-end tests (Phase 1/2/3 cross-validation)
+    ├── test_eda_sdk/       # SDK unit/integration tests
+    ├── test_simulator/     # Simulator-specific tests
+    └── test_mcp_server/    # MCP adapter tests
 ```
+
+## Development Quick Start
+
+```powershell
+uv sync --dev
+uv run python tools/generate_proto.py
+uv run pytest
+```
+
+The proto generation command writes Python outputs to `protos/generated/`. These generated files are used by the E125, E132, and E134 gRPC implementation.
+
+### Run the MCP stdio Server
+
+For local MCP-client validation (e.g. Claude Desktop):
+
+```powershell
+$env:PYTHONPATH=".;sdks/python;mcp-server"
+uv run python -m mcp_server.stdio_server
+```
+
+Bootstraps an in-process simulator and SDK, then serves read-only MCP query tools.
+
+### Run Demo Web Applications
+
+Three interactive demo servers are available:
+
+```powershell
+uv run python simulator_demo.py   # Simulator diagnostics UI  → http://localhost:51080
+uv run python sdk_demo.py         # SDK data explorer UI      → http://localhost:52080
+uv run python mcp_demo.py         # MCP HTTP playground       → http://localhost:53080
+```
+
+Each bootstraps an in-process simulator and exposes a web frontend for live exploration.
+
+## Current Status
+
+**Simulator** — Phase 1/2/3 complete:
+- E132 gRPC: authentication, ACL, interface discovery, session registry
+- E125 gRPC: full metadata coverage (structure, parameters, events, exceptions, type definitions, units, revisions)
+- E134 gRPC: DCP lifecycle, Consumer push, generated data/event/exception/notification records
+- SQLite persistence backend (Phase 2)
+- Delivery reliability improvements (Phase 3)
+- Diagnostic web UI with live WebSocket streaming
+
+**Python SDK** — Phase 1/2/3 complete:
+- E132/E125/E134 gRPC clients with full metadata query coverage
+- Consumer gRPC server receiving simulator pushes
+- In-memory and SQLite persistence backends
+- `GovernedEdaService` wrapping `EdaService`: operation classification (READ / DIAGNOSTIC / DATA_COLLECTION_WRITE / ADMIN / UNSAFE), `GovernancePolicy` bounds enforcement (time range, limit, parameter count), approval gating for DCP write operations, structured `AuditEvent` emission
+- SDK data explorer web UI
+
+**MCP Adapter** — Phase 1/2/3 complete:
+- stdio transport: read-only query tools (`eda_list_connections`, `eda_get_consumer_status`, `eda_query_collected_data`, `eda_query_events`, `eda_query_exceptions`, `eda_query_notifications`)
+- Phase 2 operational tools: plan management, metadata discovery, health checks
+- Phase 3 HTTP transport (`/health`, `/mcp/call`) with per-client token-bucket rate limiting and identity extraction from trusted-proxy headers
+- MCP HTTP playground web demo
+
+**Tests** — full integration + module-specific coverage across Phase 1/2/3.
 
 ## Documentation Map
 
@@ -122,97 +171,8 @@ eda-ai-project/
 | [docs/phase3-cross-validation.md](docs/phase3-cross-validation.md) | Phase 3 cross-module validation plan |
 | [docs/phase4-cross-validation.md](docs/phase4-cross-validation.md) | Phase 4 cross-module validation plan |
 | [docs/phase5-cross-validation.md](docs/phase5-cross-validation.md) | Phase 5 cross-module validation plan |
-| [simulator/docs/phase1-smallest-mvp.md](simulator/docs/phase1-smallest-mvp.md) | Simulator Phase 1 MVP design |
-| [simulator/docs/phase2-durable-baseline.md](simulator/docs/phase2-durable-baseline.md) | Simulator Phase 2 durable baseline design |
-| [simulator/docs/phase3-delivery-reliability.md](simulator/docs/phase3-delivery-reliability.md) | Simulator Phase 3 delivery reliability design |
-| [simulator/docs/phase4-scenario-richness.md](simulator/docs/phase4-scenario-richness.md) | Simulator Phase 4 scenario richness design |
-| [simulator/docs/phase5-production-readiness.md](simulator/docs/phase5-production-readiness.md) | Simulator Phase 5 production readiness design |
-| [simulator/docs/delivery-roadmap.md](simulator/docs/delivery-roadmap.md) | Simulator staged delivery plan |
-| [sdks/python/docs/phase1-smallest-mvp.md](sdks/python/docs/phase1-smallest-mvp.md) | Python SDK Phase 1 MVP design |
-| [sdks/python/docs/phase2-metadata-query-completeness.md](sdks/python/docs/phase2-metadata-query-completeness.md) | Python SDK Phase 2 metadata and query completeness design |
-| [sdks/python/docs/phase3-durable-persistence.md](sdks/python/docs/phase3-durable-persistence.md) | Python SDK Phase 3 durable persistence design |
-| [sdks/python/docs/phase4-runtime-reliability.md](sdks/python/docs/phase4-runtime-reliability.md) | Python SDK Phase 4 runtime reliability design |
-| [sdks/python/docs/phase5-governance-multilanguage.md](sdks/python/docs/phase5-governance-multilanguage.md) | Python SDK Phase 5 governance and multi-language readiness design |
-| [sdks/python/docs/delivery-roadmap.md](sdks/python/docs/delivery-roadmap.md) | Python SDK staged delivery plan |
-| [mcp-server/docs/phase1-smallest-mvp.md](mcp-server/docs/phase1-smallest-mvp.md) | MCP Adapter Phase 1 MVP design |
-| [mcp-server/docs/phase2-operational-tooling.md](mcp-server/docs/phase2-operational-tooling.md) | MCP Adapter Phase 2 operational tooling design |
-| [mcp-server/docs/phase3-transport-identity-hardening.md](mcp-server/docs/phase3-transport-identity-hardening.md) | MCP Adapter Phase 3 transport and identity hardening design |
-| [mcp-server/docs/phase4-notify-then-query.md](mcp-server/docs/phase4-notify-then-query.md) | MCP Adapter Phase 4 notify-then-query design |
-| [mcp-server/docs/phase5-production-integration.md](mcp-server/docs/phase5-production-integration.md) | MCP Adapter Phase 5 production integration design |
-| [mcp-server/docs/delivery-roadmap.md](mcp-server/docs/delivery-roadmap.md) | MCP Adapter staged delivery plan |
-| [agent/docs/phase1-smallest-mvp.md](agent/docs/phase1-smallest-mvp.md) | Agent Phase 1 demo-path design |
-| [agent/docs/delivery-roadmap.md](agent/docs/delivery-roadmap.md) | Agent staged delivery plan |
 
-## Roadmap
-
-The detailed roadmap is maintained in [docs/00-overview.md](docs/00-overview.md). The current architectural milestones are:
-
-| Milestone | Scope |
-|---|---|
-| Phase 1 | Smallest MVP: simulator auth/ACL + in-memory session/DCP, SDK bootstrap connection/DCP/Consumer + in-memory history, MCP historical query validation |
-| Phase 2 | Metadata and query completeness, controlled operator tooling, simulator durable baseline |
-| Phase 3 | Durable SDK persistence, data delivery reliability, transport/identity hardening |
-| Phase 4 | Scenario richness, notify-then-query support, SDK runtime recovery, and optional future Agent Client compatibility notes |
-| Phase 5 | Production security, governance, conformance evidence, and multi-language SDK readiness |
-
-## Development Quick Start
-
-Phase 1 now has a runnable Python reference loop. It uses one project-level `uv`
-environment. E132 authentication, ACL visibility, interface discovery, and
-session registry access run through generated SEMI E132 gRPC stubs. Phase 1
-metadata reads run through generated SEMI E125 gRPC stubs. The Phase 1 E134 DCP
-lifecycle and Consumer data push path also run through generated SEMI E134 gRPC
-stubs for the default collection loop, with the SDK Consumer endpoint passed
-through the E132 session request.
-
-```powershell
-uv sync --dev
-uv run python tools/generate_proto.py
-uv run pytest
-```
-
-The proto generation command writes Python outputs to `protos/generated/`. These
-generated files are used by the E125, E132, and E134 gRPC implementation and
-remain the protocol baseline for deeper service coverage.
-
-### Run the Phase 1 MCP stdio Server
-
-For local MCP-client validation, start the stdio server with the project module
-paths on `PYTHONPATH`:
-
-```powershell
-$env:PYTHONPATH=".;sdks/python;mcp-server"
-uv run python -m mcp_server.stdio_server
-```
-
-The server bootstraps a Phase 1 simulator and SDK collection automatically, then
-serves these read-only MCP tools:
-
-- `eda_list_connections`
-- `eda_get_consumer_status`
-- `eda_query_collected_data`
-- `eda_query_events`
-- `eda_query_exceptions`
-- `eda_query_notifications`
-
-## Current Status
-
-- Architecture contracts and module-local Phase 1 plans remain the source of truth.
-- Python proto generation from checked-in SEMI proto files is working.
-- Simulator Phase 1 has E125 gRPC metadata reads, E132 gRPC auth, ACL visibility, interface discovery, in-memory session registry, E134 gRPC DCP management, E134 Consumer push, in-memory DCP state, generated data/event/exception/notification records, and a reserved persistence port.
-- Python SDK Phase 1 can establish the E132 session through gRPC, pass its E134 Consumer endpoint through the E132 session request, read metadata through E125 gRPC, define/activate the default DCP through E134 gRPC, receive E134 Consumer pushes, keep in-memory history, and expose typed query APIs.
-- MCP Adapter Phase 1 exposes read-only historical query methods over SDK memory and keeps no adapter-local data store.
-- Integration tests validate E125 gRPC metadata reads, E132 gRPC authentication, ACL and active-session registry reads, E134 gRPC DCP/Consumer push with automatic Consumer endpoint propagation, SDK-owned bootstrap, simulator push, SDK memory history, MCP historical query, MCP stdio JSON-RPC handling, DCP lifecycle, query filters, ACL denial, restart memory loss, generated proto imports, and invalid-principal rejection.
-
-## Phase 1 Implementation Boundary
-
-Phase 1 is complete as a local reference implementation for the agreed MVP
-boundary. E125 metadata reads, E132 authentication/ACL/interface discovery/
-session registry, and E134 DCP management/Consumer data push are implemented
-over generated SEMI gRPC stubs for the default collection loop. Broader E125
-metadata coverage, broader E134 report semantics, vendor equipment interop,
-durable SDK persistence, and proactive Agent streaming remain later roadmap
-items.
+Each module's `docs/` folder contains phase-specific delivery plans (`phase1-smallest-mvp.md` through `phase5-*.md`) and a `delivery-roadmap.md`.
 
 ## License
 
