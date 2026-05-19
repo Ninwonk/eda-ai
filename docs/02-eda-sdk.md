@@ -12,6 +12,7 @@
 > - [08-compatibility-profile.md](08-compatibility-profile.md) — Compatibility Profile
 > - [09-semi-conformance-matrix.md](09-semi-conformance-matrix.md) — SEMI Conformance Matrix
 > - [10-sdk-contract.md](10-sdk-contract.md) — Language-Neutral SDK Contract
+> - [11-web-demo-apps.md](11-web-demo-apps.md) — Demo Web Applications
 
 ## 4.1 Objective
 
@@ -27,6 +28,8 @@ This boundary keeps the integration model simple:
 - Future C# and C++ SDKs implement the same contract instead of copying Python internals.
 
 Production-facing adapters call `GovernedEdaService`, a policy-enforcing wrapper around `EdaService`, instead of duplicating policy logic in each adapter. The pure `EdaService` remains the protocol-agnostic EDA domain facade.
+
+The SDK-side demo web application is a thin web adapter over the SDK facade for simulator connection, DCP operations, DCR display, and in-memory history query. Its design is defined in [11-web-demo-apps.md](11-web-demo-apps.md).
 
 ## 4.2 Technology Stack
 

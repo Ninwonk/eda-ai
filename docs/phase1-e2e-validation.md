@@ -64,6 +64,19 @@ The default DCP should be deterministic enough for repeatable validation.
 | Exceptions/alarms | `eda_query_exceptions` | Returns at least one `ExceptionRecord` or a deterministic empty result when the selected scenario has no active exception |
 | Notifications | `eda_query_notifications` | Returns DCP activation or data-collection notification when implemented in Phase 1 |
 
+## 6.1 Optional Web Demo Checks
+
+The demo web applications defined in [11-web-demo-apps.md](11-web-demo-apps.md) are optional visual validation surfaces for Phase 1. They do not replace the SDK bootstrap or MCP query checks above.
+
+| Check | Web App | Pass Criteria |
+|---|---|---|
+| Simulator runtime visibility | Simulator Web App | Shows current equipment model parameter values from simulator runtime state |
+| Simulator current-run records | Simulator Web App | Shows generated events and exceptions for the current simulator run |
+| SDK connection | SDK Web App | User can enter simulator gRPC host/IP and port, then establish an SDK session |
+| DCP operation | SDK Web App | User can define and activate a DCP through SDK APIs |
+| DCR display | SDK Web App | Live DCR table updates after simulator pushes records to SDK Consumer |
+| History query | SDK Web App | Data, event, and exception query results come from SDK in-memory history |
+
 ## 7. Pass/Fail Criteria
 
 Phase 1 E2E passes when:
@@ -90,4 +103,3 @@ These decisions must be closed before coding the E2E test:
 - Whether Phase 1 event/exception records are delivered as E134 collected data reports, DCP notifications, or clearly labeled simulator-extension records.
 - Whether SDK and MCP run in the same process for Phase 1, or MCP calls an SDK service endpoint.
 - The exact default DCP protobuf shape based on the selected E134 request types.
-

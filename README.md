@@ -65,6 +65,7 @@ eda-ai-project/
 │   ├── model/
 │   ├── persistence/
 │   ├── simulation/
+│   ├── web/                 # Simulator diagnostics demo web app
 │   └── config/
 ├── sdks/
 │   ├── contract/           # Shared SDK schemas, golden files, conformance fixtures
@@ -78,6 +79,7 @@ eda-ai-project/
 │   │   │   ├── security/
 │   │   │   ├── store/
 │   │   │   └── transforms/
+│   │   ├── web/             # SDK demo web app
 │   │   └── config/
 │   ├── csharp/             # Future C# SDK implementation
 │   └── cpp/                # Future C++ SDK implementation
@@ -114,6 +116,7 @@ eda-ai-project/
 | [docs/08-compatibility-profile.md](docs/08-compatibility-profile.md) | Strict, simulator, vendor, and local-dev profiles |
 | [docs/09-semi-conformance-matrix.md](docs/09-semi-conformance-matrix.md) | SEMI conformance checklist |
 | [docs/10-sdk-contract.md](docs/10-sdk-contract.md) | Language-neutral SDK contract for Python, C#, C++, and future SDKs |
+| [docs/11-web-demo-apps.md](docs/11-web-demo-apps.md) | Simulator and SDK demo web application design |
 | [docs/phase1-e2e-validation.md](docs/phase1-e2e-validation.md) | Phase 1 end-to-end validation plan |
 | [simulator/docs/phase1-smallest-mvp.md](simulator/docs/phase1-smallest-mvp.md) | Simulator Phase 1 MVP design |
 | [simulator/docs/delivery-roadmap.md](simulator/docs/delivery-roadmap.md) | Simulator staged delivery plan |
