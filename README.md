@@ -118,11 +118,27 @@ eda-ai-project/
 | [docs/10-sdk-contract.md](docs/10-sdk-contract.md) | Language-neutral SDK contract for Python, C#, C++, and future SDKs |
 | [docs/11-web-demo-apps.md](docs/11-web-demo-apps.md) | Simulator and SDK demo web application design |
 | [docs/phase1-e2e-validation.md](docs/phase1-e2e-validation.md) | Phase 1 end-to-end validation plan |
+| [docs/phase2-cross-validation.md](docs/phase2-cross-validation.md) | Phase 2 cross-module validation plan |
+| [docs/phase3-cross-validation.md](docs/phase3-cross-validation.md) | Phase 3 cross-module validation plan |
+| [docs/phase4-cross-validation.md](docs/phase4-cross-validation.md) | Phase 4 cross-module validation plan |
+| [docs/phase5-cross-validation.md](docs/phase5-cross-validation.md) | Phase 5 cross-module validation plan |
 | [simulator/docs/phase1-smallest-mvp.md](simulator/docs/phase1-smallest-mvp.md) | Simulator Phase 1 MVP design |
+| [simulator/docs/phase2-durable-baseline.md](simulator/docs/phase2-durable-baseline.md) | Simulator Phase 2 durable baseline design |
+| [simulator/docs/phase3-delivery-reliability.md](simulator/docs/phase3-delivery-reliability.md) | Simulator Phase 3 delivery reliability design |
+| [simulator/docs/phase4-scenario-richness.md](simulator/docs/phase4-scenario-richness.md) | Simulator Phase 4 scenario richness design |
+| [simulator/docs/phase5-production-readiness.md](simulator/docs/phase5-production-readiness.md) | Simulator Phase 5 production readiness design |
 | [simulator/docs/delivery-roadmap.md](simulator/docs/delivery-roadmap.md) | Simulator staged delivery plan |
 | [sdks/python/docs/phase1-smallest-mvp.md](sdks/python/docs/phase1-smallest-mvp.md) | Python SDK Phase 1 MVP design |
+| [sdks/python/docs/phase2-metadata-query-completeness.md](sdks/python/docs/phase2-metadata-query-completeness.md) | Python SDK Phase 2 metadata and query completeness design |
+| [sdks/python/docs/phase3-durable-persistence.md](sdks/python/docs/phase3-durable-persistence.md) | Python SDK Phase 3 durable persistence design |
+| [sdks/python/docs/phase4-runtime-reliability.md](sdks/python/docs/phase4-runtime-reliability.md) | Python SDK Phase 4 runtime reliability design |
+| [sdks/python/docs/phase5-governance-multilanguage.md](sdks/python/docs/phase5-governance-multilanguage.md) | Python SDK Phase 5 governance and multi-language readiness design |
 | [sdks/python/docs/delivery-roadmap.md](sdks/python/docs/delivery-roadmap.md) | Python SDK staged delivery plan |
 | [mcp-server/docs/phase1-smallest-mvp.md](mcp-server/docs/phase1-smallest-mvp.md) | MCP Adapter Phase 1 MVP design |
+| [mcp-server/docs/phase2-operational-tooling.md](mcp-server/docs/phase2-operational-tooling.md) | MCP Adapter Phase 2 operational tooling design |
+| [mcp-server/docs/phase3-transport-identity-hardening.md](mcp-server/docs/phase3-transport-identity-hardening.md) | MCP Adapter Phase 3 transport and identity hardening design |
+| [mcp-server/docs/phase4-notify-then-query.md](mcp-server/docs/phase4-notify-then-query.md) | MCP Adapter Phase 4 notify-then-query design |
+| [mcp-server/docs/phase5-production-integration.md](mcp-server/docs/phase5-production-integration.md) | MCP Adapter Phase 5 production integration design |
 | [mcp-server/docs/delivery-roadmap.md](mcp-server/docs/delivery-roadmap.md) | MCP Adapter staged delivery plan |
 | [agent/docs/phase1-smallest-mvp.md](agent/docs/phase1-smallest-mvp.md) | Agent Phase 1 demo-path design |
 | [agent/docs/delivery-roadmap.md](agent/docs/delivery-roadmap.md) | Agent staged delivery plan |
@@ -136,7 +152,7 @@ The detailed roadmap is maintained in [docs/00-overview.md](docs/00-overview.md)
 | Phase 1 | Smallest MVP: simulator auth/ACL + in-memory session/DCP, SDK bootstrap connection/DCP/Consumer + in-memory history, MCP historical query validation |
 | Phase 2 | Metadata and query completeness, controlled operator tooling, simulator durable baseline |
 | Phase 3 | Durable SDK persistence, data delivery reliability, transport/identity hardening |
-| Phase 4 | Scenario richness, notify-then-query support, Agent Client/Runtime when proactive streaming is needed |
+| Phase 4 | Scenario richness, notify-then-query support, SDK runtime recovery, and optional future Agent Client compatibility notes |
 | Phase 5 | Production security, governance, conformance evidence, and multi-language SDK readiness |
 
 ## Development Quick Start

@@ -2,9 +2,11 @@
 
 ## 1. Objective
 
-Phase 1 validates the smallest complete loop from simulator data generation to MCP query results.
+Phase 1 validates the smallest complete loop from simulator data generation to SDK in-memory history and MCP query results.
 
 The SDK owns initialization of the runtime loop. MCP is only an interface validation surface in Phase 1; it does not create connections, define DCPs, or activate plans.
+
+The `dev-phase_1` implementation validates the simulator and SDK portions primarily through the Simulator Web App, SDK Web App, and integration tests. MCP validation remains a thin adapter/tool validation over SDK history and does not replace the web demo flow.
 
 ## 2. Validation Boundary
 
@@ -41,7 +43,7 @@ Simulator
 
 ## 5. Default Phase 1 DCP
 
-The default DCP should be deterministic enough for repeatable validation.
+The default DCP should be deterministic enough for repeatable validation and should follow the SDK `start_phase1_default_collection` behavior used by the Phase 1 implementation.
 
 | Field | Value |
 |---|---|
@@ -81,9 +83,9 @@ This decision keeps the first demo implementable while preserving the compatibil
 | Exceptions/alarms | `eda_query_exceptions` | Returns at least one `ExceptionRecord` or a deterministic empty result when the selected scenario has no active exception |
 | Notifications | `eda_query_notifications` | Returns DCP activation or data-collection notification when implemented in Phase 1 |
 
-## 6.1 Optional Web Demo Checks
+## 6.1 Web Demo Checks
 
-The demo web applications defined in [11-web-demo-apps.md](11-web-demo-apps.md) are optional visual validation surfaces for Phase 1. They do not replace the SDK bootstrap or MCP query checks above.
+The demo web applications defined in [11-web-demo-apps.md](11-web-demo-apps.md) are the primary manual/operator validation surfaces for the implemented Phase 1 simulator-to-SDK loop. They validate Simulator and SDK behavior from the two runtime viewpoints. MCP validation is separate and remains focused on read-only tool mapping over SDK history.
 
 | Check | Web App | Pass Criteria |
 |---|---|---|
@@ -93,6 +95,20 @@ The demo web applications defined in [11-web-demo-apps.md](11-web-demo-apps.md) 
 | DCP operation | SDK Web App | User can define and activate a DCP through SDK APIs |
 | DCR display | SDK Web App | Live DCR table updates after simulator pushes records to SDK Consumer |
 | History query | SDK Web App | Data, event, and exception query results come from SDK in-memory history |
+
+## 6.2 Automated Test Coverage
+
+Phase 1 automated validation should cover the same boundaries as the web demo and the MCP adapter:
+
+| Test Area | Pass Criteria |
+|---|---|
+| SDK bootstrap loop | SDK connects to simulator, defines and activates `Phase1DefaultCollection`, receives DCRs/events/exceptions |
+| E132 auth/ACL | Valid principal establishes a session; invalid credentials or missing DCP privilege are rejected |
+| DCP lifecycle | Define, activate, deactivate, delete, list, and get plan definition work through SDK APIs |
+| Metadata surface | Phase 1 static metadata revision, parameters, simple events, and exceptions are queryable |
+| Query filters | SDK in-memory history can filter by equipment and parameter; unknown parameters return an empty result |
+| Restart memory limit | New SDK instance starts with empty in-memory history |
+| MCP adapter | MCP tools query SDK memory and do not store their own DCR/event/exception history |
 
 ## 7. Pass/Fail Criteria
 
@@ -113,9 +129,12 @@ Phase 1 E2E fails when:
 - MCP Adapter stores its own copy of DCR/event/exception history.
 - Simulator and SDK disagree on event/exception record encoding.
 
-## 8. Open Implementation Decisions
+## 8. Implementation Decisions
 
-These decisions must be closed before coding the E2E test:
+The Phase 1 implementation closes the earlier E2E fixture questions as follows:
 
-- Whether SDK and MCP run in the same process for Phase 1, or MCP calls an SDK service endpoint.
-- The exact default DCP protobuf shape based on the selected E134 request types.
+- Simulator and SDK communicate over local gRPC in tests and web demos.
+- SDK owns `start_phase1_default_collection` and the default DCP named `Phase1DefaultCollection`.
+- Simulator and SDK web applications are the primary Phase 1 manual validation flow.
+- MCP is validated as a read-only adapter over SDK history; it must not own bootstrap, DCP lifecycle, or storage.
+- Event and exception records use simulator-extension semantics only under `simulator_extended` or local demo profiles.
