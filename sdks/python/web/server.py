@@ -1,0 +1,326 @@
+"""SdkWebServer - FastAPI-based web server for EDA SDK Phase 1 operator console."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import uuid
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+from fastapi import FastAPI, WebSocket
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
+
+from eda_sdk.service import EdaService
+
+logger = logging.getLogger(__name__)
+
+FRONTEND_DIR = Path(__file__).parent / "frontend"
+
+
+# ---------------------------------------------------------------------------
+# Global SDK registry - one EdaService per gRPC endpoint
+# ---------------------------------------------------------------------------
+
+
+class _SdkRegistry:
+    """Holds a single EdaService instance (Phase 1: one endpoint at a time)."""
+
+    def __init__(self) -> None:
+        self._sdk: EdaService | None = None
+        self._endpoint: str | None = None
+        self._lock = threading.Lock()
+
+    def get_or_create(self, endpoint: str) -> EdaService:
+        with self._lock:
+            if self._sdk is None or self._endpoint != endpoint:
+                if self._sdk is not None:
+                    try:
+                        self._sdk.close()
+                    except Exception:
+                        pass
+                self._sdk = EdaService(e132_endpoint=endpoint)
+                self._endpoint = endpoint
+        return self._sdk
+
+    def get(self) -> EdaService | None:
+        return self._sdk
+
+    def close(self) -> None:
+        with self._lock:
+            if self._sdk is not None:
+                try:
+                    self._sdk.close()
+                except Exception:
+                    pass
+                self._sdk = None
+                self._endpoint = None
+
+
+_sdk_registry = _SdkRegistry()
+
+
+# ---------------------------------------------------------------------------
+# Pydantic request models
+# ---------------------------------------------------------------------------
+
+
+class ConnectRequest(BaseModel):
+    equipment_name: str = "HB-C2W-9000-A"
+    grpc_host: str = "127.0.0.1"
+    grpc_port: int = 50051
+    principal_id: str = "phase1-sdk"
+    password: str = "phase1-secret"
+    consumer_host: str = "127.0.0.1"
+    consumer_port: int = 50100
+    request_id: str = ""
+
+
+class DefineDcpRequest(BaseModel):
+    plan_name: str
+    parameters: list[str]
+    sampling_interval_seconds: float = 1.0
+    auto_activate: bool = False
+    request_id: str = ""
+
+
+# ---------------------------------------------------------------------------
+# FastAPI app factory
+# ---------------------------------------------------------------------------
+
+
+def create_app() -> FastAPI:
+    from web.controllers import ConnectionController, DcpController, HistoryController
+    from web.live_bridge import LiveUpdateBridge
+
+    app = FastAPI(title="EDA SDK Web API", version="1.0.0")
+
+    def _get_sdk() -> EdaService | None:
+        return _sdk_registry.get()
+
+    conn_ctrl = ConnectionController(_get_sdk)
+    dcp_ctrl = DcpController(_get_sdk)
+    hist_ctrl = HistoryController(_get_sdk)
+    bridge = LiveUpdateBridge(_get_sdk, interval_seconds=2.0)
+
+    # ------------------------------------------------------------------
+    # Static frontend
+    # ------------------------------------------------------------------
+
+    @app.get("/")
+    @app.get("/index.html")
+    async def serve_index() -> FileResponse:
+        return FileResponse(str(FRONTEND_DIR / "index.html"), media_type="text/html")
+
+    # ------------------------------------------------------------------
+    # WebSocket
+    # ------------------------------------------------------------------
+
+    @app.websocket("/ws/sdk")
+    async def websocket_endpoint(websocket: WebSocket) -> None:
+        await bridge.handle_client(websocket)
+
+    # ------------------------------------------------------------------
+    # Connection endpoints
+    # ------------------------------------------------------------------
+
+    @app.get("/api/connections")
+    async def list_connections(request_id: str = "") -> JSONResponse:
+        result = await conn_ctrl.list_connections(request_id or None)
+        return JSONResponse(result)
+
+    @app.post("/api/connections")
+    async def connect(body: ConnectRequest) -> JSONResponse:
+        result = await conn_ctrl.connect(
+            equipment_name=body.equipment_name,
+            grpc_host=body.grpc_host,
+            grpc_port=body.grpc_port,
+            principal_id=body.principal_id,
+            password=body.password,
+            consumer_host=body.consumer_host,
+            consumer_port=body.consumer_port,
+            request_id=body.request_id or str(uuid.uuid4()),
+        )
+        status_code = 200 if result["status"] == "ok" else 400
+        return JSONResponse(result, status_code=status_code)
+
+    @app.delete("/api/connections/{equipment_name}")
+    async def disconnect(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await conn_ctrl.disconnect(equipment_name, request_id or None)
+        status_code = 200 if result["status"] == "ok" else 400
+        return JSONResponse(result, status_code=status_code)
+
+    @app.get("/api/connections/{equipment_name}/health")
+    async def health_check(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await conn_ctrl.health_check(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    @app.get("/api/connections/{equipment_name}/metadata")
+    async def get_metadata(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await conn_ctrl.get_metadata(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    @app.get("/api/connections/{equipment_name}/consumer/status")
+    async def get_consumer_status(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await conn_ctrl.get_consumer_status(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    # ------------------------------------------------------------------
+    # DCP endpoints
+    # ------------------------------------------------------------------
+
+    @app.get("/api/connections/{equipment_name}/dcps")
+    async def list_dcps(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await dcp_ctrl.list_dcps(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    @app.post("/api/connections/{equipment_name}/dcps")
+    async def define_dcp(equipment_name: str, body: DefineDcpRequest) -> JSONResponse:
+        result = await dcp_ctrl.define_dcp(
+            equipment_name=equipment_name,
+            plan_name=body.plan_name,
+            parameters=body.parameters,
+            sampling_interval_seconds=body.sampling_interval_seconds,
+            auto_activate=body.auto_activate,
+            request_id=body.request_id or str(uuid.uuid4()),
+        )
+        status_code = 200 if result["status"] == "ok" else 400
+        return JSONResponse(result, status_code=status_code)
+
+    @app.get("/api/connections/{equipment_name}/dcps/{plan_id}")
+    async def get_dcp(equipment_name: str, plan_id: str, request_id: str = "") -> JSONResponse:
+        result = await dcp_ctrl.get_dcp(equipment_name, plan_id, request_id or None)
+        return JSONResponse(result)
+
+    @app.post("/api/connections/{equipment_name}/dcps/{plan_id}/activate")
+    async def activate_dcp(equipment_name: str, plan_id: str, request_id: str = "") -> JSONResponse:
+        result = await dcp_ctrl.activate_dcp(equipment_name, plan_id, request_id or None)
+        status_code = 200 if result["status"] == "ok" else 400
+        return JSONResponse(result, status_code=status_code)
+
+    @app.post("/api/connections/{equipment_name}/dcps/{plan_id}/deactivate")
+    async def deactivate_dcp(equipment_name: str, plan_id: str, request_id: str = "") -> JSONResponse:
+        result = await dcp_ctrl.deactivate_dcp(equipment_name, plan_id, request_id or None)
+        status_code = 200 if result["status"] == "ok" else 400
+        return JSONResponse(result, status_code=status_code)
+
+    @app.delete("/api/connections/{equipment_name}/dcps/{plan_id}")
+    async def delete_dcp(equipment_name: str, plan_id: str, request_id: str = "") -> JSONResponse:
+        result = await dcp_ctrl.delete_dcp(equipment_name, plan_id, request_id or None)
+        status_code = 200 if result["status"] == "ok" else 400
+        return JSONResponse(result, status_code=status_code)
+
+    # ------------------------------------------------------------------
+    # History endpoints
+    # ------------------------------------------------------------------
+
+    @app.get("/api/history/data")
+    async def query_data(
+        equipment_name: str | None = None,
+        plan_id: str | None = None,
+        parameter_names: str | None = None,
+        limit: int = 100,
+        request_id: str = "",
+    ) -> JSONResponse:
+        result = await hist_ctrl.query_data(equipment_name, plan_id, parameter_names, limit, request_id or None)
+        return JSONResponse(result)
+
+    @app.get("/api/history/events")
+    async def query_events(
+        equipment_name: str | None = None,
+        event_name: str | None = None,
+        limit: int = 100,
+        request_id: str = "",
+    ) -> JSONResponse:
+        result = await hist_ctrl.query_events(equipment_name, event_name, limit, request_id or None)
+        return JSONResponse(result)
+
+    @app.get("/api/history/exceptions")
+    async def query_exceptions(
+        equipment_name: str | None = None,
+        severity: str | None = None,
+        limit: int = 100,
+        request_id: str = "",
+    ) -> JSONResponse:
+        result = await hist_ctrl.query_exceptions(equipment_name, severity, limit, request_id or None)
+        return JSONResponse(result)
+
+    @app.get("/api/history/notifications")
+    async def query_notifications(
+        equipment_name: str | None = None,
+        notification_type: str | None = None,
+        limit: int = 100,
+        request_id: str = "",
+    ) -> JSONResponse:
+        result = await hist_ctrl.query_notifications(equipment_name, notification_type, limit, request_id or None)
+        return JSONResponse(result)
+
+    return app
+
+
+# ---------------------------------------------------------------------------
+# SdkWebServer
+# ---------------------------------------------------------------------------
+
+
+class SdkWebServer:
+    """Manages the FastAPI + uvicorn server in a background thread."""
+
+    def __init__(self, host: str = "127.0.0.1", port: int = 52080) -> None:
+        self._host = host
+        self._port = port
+        self._thread: threading.Thread | None = None
+        self._server: uvicorn.Server | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._app = create_app()
+
+    @property
+    def sdk(self) -> EdaService | None:
+        return _sdk_registry.get()
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+
+        config = uvicorn.Config(
+            app=self._app,
+            host=self._host,
+            port=self._port,
+            log_level="warning",
+            loop="asyncio",
+        )
+        self._server = uvicorn.Server(config)
+
+        started = threading.Event()
+
+        def _run() -> None:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            self._loop = loop
+
+            async def _serve() -> None:
+                started.set()
+                await self._server.serve()  # type: ignore[union-attr]
+
+            loop.run_until_complete(_serve())
+            loop.close()
+
+        self._thread = threading.Thread(target=_run, name="sdk-web-server", daemon=True)
+        self._thread.start()
+        started.wait(timeout=10.0)
+        logger.info("SdkWebServer started at http://%s:%d", self._host, self._port)
+
+    def stop(self) -> None:
+        if self._server is not None:
+            self._server.should_exit = True
+        if self._thread is not None:
+            self._thread.join(timeout=5.0)
+        _sdk_registry.close()
+        logger.info("SdkWebServer stopped")
+
+    @property
+    def url(self) -> str:
+        return f"http://{self._host}:{self._port}"

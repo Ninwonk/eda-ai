@@ -1,0 +1,1030 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EDA Simulator - Diagnostics</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface2: #21262d;
+    --border: #30363d;
+    --accent: #1f6feb;
+    --accent2: #388bfd;
+    --text: #c9d1d9;
+    --text-muted: #8b949e;
+    --text-dim: #484f58;
+    --green: #3fb950;
+    --yellow: #d29922;
+    --red: #f85149;
+    --orange: #db6d28;
+    --cyan: #56d364;
+    --radius: 6px;
+    --mono: 'Consolas', 'Menlo', monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+
+  /* ── Header ── */
+  .header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px;
+    display: flex;
+    align-items: center;
+    height: 56px;
+    gap: 16px;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+
+  .header-logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .header-logo svg { color: var(--accent2); }
+
+  .header-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: 0.02em;
+  }
+
+  .header-subtitle {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-family: var(--mono);
+  }
+
+  .header-spacer { flex: 1; }
+
+  .ws-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .ws-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--text-dim);
+    transition: background 0.3s;
+  }
+  .ws-dot.connected { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  .ws-dot.error { background: var(--red); }
+
+  /* ── Tabs ── */
+  .tabs-bar {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px;
+    display: flex;
+    gap: 0;
+    overflow-x: auto;
+  }
+
+  .tab-btn {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 14px;
+    padding: 12px 16px;
+    transition: color 0.2s, border-color 0.2s;
+    white-space: nowrap;
+  }
+
+  .tab-btn:hover { color: var(--text); }
+  .tab-btn.active { color: var(--accent2); border-bottom-color: var(--accent2); }
+
+  /* ── Main layout ── */
+  .main { padding: 24px; max-width: 1400px; margin: 0 auto; }
+
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  /* ── Cards ── */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+
+  .card-title {
+    font-size: 13px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+
+  @media (max-width: 900px) {
+    .grid-4 { grid-template-columns: repeat(2, 1fr); }
+    .grid-3 { grid-template-columns: repeat(2, 1fr); }
+    .grid-2 { grid-template-columns: 1fr; }
+  }
+
+  /* ── Stat cards ── */
+  .stat-card {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+
+  .stat-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+  }
+
+  .stat-value {
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--accent2);
+    font-family: var(--mono);
+    line-height: 1;
+    margin-bottom: 4px;
+  }
+
+  .stat-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: var(--mono);
+  }
+
+  /* ── KV list ── */
+  .kv-list { display: flex; flex-direction: column; gap: 8px; }
+
+  .kv-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .kv-row:last-child { border-bottom: none; }
+
+  .kv-key {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  .kv-val {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text);
+    text-align: right;
+    max-width: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ── Tables ── */
+  .table-wrap {
+    overflow-x: auto;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  thead tr { background: var(--surface2); }
+
+  th {
+    padding: 10px 14px;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  td {
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+
+  tbody tr:hover { background: rgba(255,255,255,0.02); }
+  tbody tr:last-child td { border-bottom: none; }
+
+  .empty-row td {
+    text-align: center;
+    color: var(--text-dim);
+    padding: 24px;
+    font-family: sans-serif;
+    font-size: 13px;
+  }
+
+  /* ── Badges ── */
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: 600;
+    font-family: sans-serif;
+  }
+
+  .badge-green { background: rgba(63,185,80,0.15); color: var(--green); }
+  .badge-yellow { background: rgba(210,153,34,0.15); color: var(--yellow); }
+  .badge-red { background: rgba(248,81,73,0.15); color: var(--red); }
+  .badge-blue { background: rgba(31,111,235,0.15); color: var(--accent2); }
+  .badge-gray { background: rgba(139,148,158,0.15); color: var(--text-muted); }
+
+  /* ── Equipment tree ── */
+  .tree-node {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    margin-bottom: 12px;
+  }
+
+  .tree-root {
+    background: var(--surface2);
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+    font-size: 15px;
+  }
+
+  .tree-root-icon { color: var(--accent2); font-size: 18px; }
+
+  .tree-section {
+    border-top: 1px solid var(--border);
+    padding: 12px 16px;
+  }
+
+  .tree-section-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+  }
+
+  .tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-family: var(--mono);
+    color: var(--text);
+  }
+
+  .tag-unit {
+    color: var(--text-muted);
+    font-size: 10px;
+    margin-left: 2px;
+  }
+
+  /* ── Toolbar ── */
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .btn {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 6px 14px;
+    transition: border-color 0.2s, background 0.2s;
+  }
+
+  .btn:hover {
+    border-color: var(--accent);
+    background: rgba(31,111,235,0.08);
+    color: var(--accent2);
+  }
+
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .btn-primary:hover { background: var(--accent2); border-color: var(--accent2); color: #fff; }
+
+  .toolbar-spacer { flex: 1; }
+
+  .toolbar-label {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  /* ── Record counts mini bar ── */
+  .counts-row {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .count-chip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 6px 12px;
+  }
+
+  .count-chip-label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .count-chip-val { font-size: 16px; font-weight: 700; font-family: var(--mono); }
+
+  .count-data { color: var(--accent2); }
+  .count-event { color: var(--green); }
+  .count-exception { color: var(--red); }
+  .count-notification { color: var(--yellow); }
+
+  /* ── Loading / error states ── */
+  .loading {
+    text-align: center;
+    padding: 40px;
+    color: var(--text-dim);
+    font-size: 13px;
+  }
+
+  .error-msg {
+    background: rgba(248,81,73,0.08);
+    border: 1px solid rgba(248,81,73,0.3);
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    color: var(--red);
+    font-size: 13px;
+    margin-bottom: 12px;
+  }
+
+  /* ── Section header ── */
+  .section-header {
+    display: flex;
+    align-items: center;
+    margin-bottom: 16px;
+    gap: 12px;
+  }
+
+  .section-header h2 {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .section-header p {
+    font-size: 13px;
+    color: var(--text-muted);
+    flex: 1;
+  }
+
+  /* ── Pulse animation for live ── */
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  .live-dot {
+    display: inline-block;
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+    animation: pulse 1.5s ease-in-out infinite;
+    margin-right: 4px;
+  }
+
+  /* ── Uptime display ── */
+  #uptime-display {
+    font-family: var(--mono);
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--green);
+  }
+
+  /* ── Run ID ── */
+  .run-id-display {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    word-break: break-all;
+  }
+</style>
+</head>
+<body>
+
+<!-- ================================================================ HEADER -->
+<header class="header">
+  <div class="header-logo">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+      <rect x="2" y="2" width="8" height="8" rx="1.5"/>
+      <rect x="14" y="2" width="8" height="8" rx="1.5"/>
+      <rect x="2" y="14" width="8" height="8" rx="1.5"/>
+      <rect x="14" y="14" width="8" height="8" rx="1.5"/>
+    </svg>
+    <span class="header-title">EDA Simulator</span>
+  </div>
+  <span class="header-subtitle">SEMI E125/E132/E134 · Phase 1 Diagnostics</span>
+  <div class="header-spacer"></div>
+  <div class="ws-status">
+    <div class="ws-dot" id="ws-dot"></div>
+    <span id="ws-label">Connecting…</span>
+  </div>
+</header>
+
+<!-- ================================================================ TABS -->
+<nav class="tabs-bar">
+  <button class="tab-btn active" data-tab="overview">Overview</button>
+  <button class="tab-btn" data-tab="model">Equipment Model</button>
+  <button class="tab-btn" data-tab="parameters">Parameters</button>
+  <button class="tab-btn" data-tab="events">Events &amp; Exceptions</button>
+  <button class="tab-btn" data-tab="dcp">DCP / Sessions</button>
+</nav>
+
+<!-- ================================================================ MAIN -->
+<main class="main">
+
+  <!-- ============================================== OVERVIEW TAB -->
+  <section class="tab-panel active" id="tab-overview">
+    <div class="section-header">
+      <h2><span class="live-dot"></span>Runtime Overview</h2>
+      <p id="overview-equipment-sub">Loading…</p>
+    </div>
+
+    <!-- Top stat cards -->
+    <div class="grid-4" style="margin-bottom:16px">
+      <div class="stat-card">
+        <div class="stat-label">Active Sessions</div>
+        <div class="stat-value" id="stat-sessions">–</div>
+        <div class="stat-sub">established</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Active Plans (DCP)</div>
+        <div class="stat-value" id="stat-plans">–</div>
+        <div class="stat-sub">collecting</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Uptime</div>
+        <div id="uptime-display">–</div>
+        <div class="stat-sub" id="stat-started-at">–</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Total Records</div>
+        <div class="stat-value" id="stat-total-records">–</div>
+        <div class="stat-sub">generated (in-memory)</div>
+      </div>
+    </div>
+
+    <!-- Record counts -->
+    <div class="card">
+      <div class="card-title">Generated Record Counts</div>
+      <div class="counts-row">
+        <div class="count-chip">
+          <span class="count-chip-label">Data</span>
+          <span class="count-chip-val count-data" id="cnt-data">–</span>
+        </div>
+        <div class="count-chip">
+          <span class="count-chip-label">Events</span>
+          <span class="count-chip-val count-event" id="cnt-event">–</span>
+        </div>
+        <div class="count-chip">
+          <span class="count-chip-label">Exceptions</span>
+          <span class="count-chip-val count-exception" id="cnt-exception">–</span>
+        </div>
+        <div class="count-chip">
+          <span class="count-chip-label">Notifications</span>
+          <span class="count-chip-val count-notification" id="cnt-notification">–</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Run info -->
+    <div class="card">
+      <div class="card-title">Run Info</div>
+      <div class="kv-list">
+        <div class="kv-row">
+          <span class="kv-key">Run ID</span>
+          <span class="kv-val run-id-display" id="kv-run-id">–</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-key">Equipment Name</span>
+          <span class="kv-val" id="kv-equipment-name">–</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-key">Started At</span>
+          <span class="kv-val" id="kv-started-at">–</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-key">WebSocket</span>
+          <span class="kv-val" id="kv-ws-seq">–</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================ EQUIPMENT MODEL TAB -->
+  <section class="tab-panel" id="tab-model">
+    <div class="section-header">
+      <h2>Equipment Model</h2>
+      <p>Static SEMI E125 metadata from the simulator.</p>
+    </div>
+    <div id="model-container"><div class="loading">Loading model…</div></div>
+  </section>
+
+  <!-- ============================================== PARAMETERS TAB -->
+  <section class="tab-panel" id="tab-parameters">
+    <div class="section-header">
+      <h2>Current Parameters</h2>
+      <p>Real-time parameter values with simulated drift around nominal.</p>
+    </div>
+    <div class="toolbar">
+      <span class="toolbar-label">Auto-refresh every 3 s</span>
+      <div class="toolbar-spacer"></div>
+      <button class="btn" onclick="loadParameters()">Refresh Now</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Parameter</th>
+            <th>Unit</th>
+            <th>Nominal</th>
+            <th>Current Value</th>
+            <th>Quality</th>
+            <th>Sampled At</th>
+          </tr>
+        </thead>
+        <tbody id="params-tbody">
+          <tr class="empty-row"><td colspan="6">Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ======================================= EVENTS & EXCEPTIONS TAB -->
+  <section class="tab-panel" id="tab-events">
+    <div class="section-header">
+      <h2>Events &amp; Exceptions</h2>
+      <p>Most recent records (newest first).</p>
+    </div>
+
+    <div class="grid-2">
+      <!-- Events -->
+      <div>
+        <div class="toolbar">
+          <span class="card-title" style="margin:0">Events</span>
+          <div class="toolbar-spacer"></div>
+          <button class="btn" onclick="loadEvents()">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>#</th><th>Name</th><th>Value</th><th>Equipment Time</th></tr>
+            </thead>
+            <tbody id="events-tbody">
+              <tr class="empty-row"><td colspan="4">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Exceptions -->
+      <div>
+        <div class="toolbar">
+          <span class="card-title" style="margin:0">Exceptions</span>
+          <div class="toolbar-spacer"></div>
+          <button class="btn" onclick="loadExceptions()">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>#</th><th>Name</th><th>State</th><th>Equipment Time</th></tr>
+            </thead>
+            <tbody id="exceptions-tbody">
+              <tr class="empty-row"><td colspan="4">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================= DCP/SESSIONS TAB -->
+  <section class="tab-panel" id="tab-dcp">
+    <div class="section-header">
+      <h2>DCP / Sessions</h2>
+      <p>Active sessions and defined data collection plans.</p>
+    </div>
+
+    <div class="toolbar">
+      <div class="toolbar-spacer"></div>
+      <button class="btn" onclick="loadDcpSessions()">Refresh</button>
+    </div>
+
+    <div class="grid-2">
+      <!-- Sessions -->
+      <div>
+        <div class="card-title">Active Sessions</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Session ID</th><th>Principal</th><th>Established At</th><th>Consumer</th></tr>
+            </thead>
+            <tbody id="sessions-tbody">
+              <tr class="empty-row"><td colspan="4">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- DCPs -->
+      <div>
+        <div class="card-title">Defined DCPs</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Plan</th><th>Status</th><th>Parameters</th><th>Interval</th></tr>
+            </thead>
+            <tbody id="dcps-tbody">
+              <tr class="empty-row"><td colspan="4">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+// ====================================================================
+// Utilities
+// ====================================================================
+const BASE = '';  // same origin
+
+async function apiFetch(path) {
+  const res = await fetch(BASE + path);
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+  const json = await res.json();
+  return json.data;
+}
+
+function fmtTime(iso) {
+  if (!iso) return '–';
+  try {
+    const d = new Date(iso);
+    return d.toISOString().replace('T', ' ').replace('Z', ' UTC');
+  } catch { return iso; }
+}
+
+function fmtUptime(secs) {
+  if (secs == null) return '–';
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = Math.floor(secs % 60);
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function setText(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = val ?? '–';
+}
+
+// ====================================================================
+// Tab switching
+// ====================================================================
+const tabBtns = document.querySelectorAll('.tab-btn');
+const tabPanels = document.querySelectorAll('.tab-panel');
+
+tabBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    const target = btn.dataset.tab;
+    tabBtns.forEach(b => b.classList.toggle('active', b === btn));
+    tabPanels.forEach(p => p.classList.toggle('active', p.id === `tab-${target}`));
+    // Lazy-load tab data on first switch
+    if (target === 'model') loadModel();
+    if (target === 'parameters') loadParameters();
+    if (target === 'events') { loadEvents(); loadExceptions(); }
+    if (target === 'dcp') loadDcpSessions();
+  });
+});
+
+// ====================================================================
+// WebSocket – real-time overview
+// ====================================================================
+let wsSeq = 0;
+let wsRetryMs = 2000;
+
+function connectWs() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws/runtime`);
+  const dot = document.getElementById('ws-dot');
+  const label = document.getElementById('ws-label');
+
+  ws.onopen = () => {
+    dot.className = 'ws-dot connected';
+    label.textContent = 'Live';
+    wsRetryMs = 2000;
+  };
+
+  ws.onmessage = (evt) => {
+    try {
+      const msg = JSON.parse(evt.data);
+      if (msg.type === 'snapshot') {
+        wsSeq = msg.sequence;
+        applyOverviewData(msg.payload);
+        setText('kv-ws-seq', `seq ${msg.sequence} · ${fmtTime(msg.sent_at)}`);
+      }
+    } catch (e) { /* ignore parse errors */ }
+  };
+
+  ws.onclose = () => {
+    dot.className = 'ws-dot error';
+    label.textContent = `Reconnecting in ${wsRetryMs / 1000}s…`;
+    setTimeout(connectWs, wsRetryMs);
+    wsRetryMs = Math.min(wsRetryMs * 2, 30000);
+  };
+
+  ws.onerror = () => {
+    dot.className = 'ws-dot error';
+    label.textContent = 'Error';
+  };
+}
+
+function applyOverviewData(d) {
+  if (!d) return;
+  setText('stat-sessions', d.active_sessions_count ?? 0);
+  setText('stat-plans', d.active_plans_count ?? 0);
+  document.getElementById('uptime-display').textContent = fmtUptime(d.uptime_seconds);
+  setText('stat-started-at', fmtTime(d.started_at));
+  const cnt = d.generated_record_counts || {};
+  setText('stat-total-records', cnt.total ?? 0);
+  setText('cnt-data', cnt.data ?? 0);
+  setText('cnt-event', cnt.event ?? 0);
+  setText('cnt-exception', cnt.exception ?? 0);
+  setText('cnt-notification', cnt.notification ?? 0);
+  setText('kv-run-id', d.run_id);
+  setText('kv-equipment-name', d.equipment_name);
+  setText('kv-started-at', fmtTime(d.started_at));
+  setText('overview-equipment-sub', d.equipment_name ?? '');
+}
+
+// ====================================================================
+// Equipment Model
+// ====================================================================
+async function loadModel() {
+  const container = document.getElementById('model-container');
+  try {
+    const data = await apiFetch('/api/model/tree');
+    container.innerHTML = renderModelTree(data);
+  } catch (e) {
+    container.innerHTML = `<div class="error-msg">Failed to load model: ${e.message}</div>`;
+  }
+}
+
+function renderModelTree(d) {
+  const params = (d.parameters || []).map(p =>
+    `<div class="tag"><span>${p.name}</span><span class="tag-unit">${p.unit} · nom ${p.nominal}</span></div>`
+  ).join('');
+
+  const events = (d.events || []).map(e =>
+    `<div class="tag">${e}</div>`
+  ).join('') || '<span style="color:var(--text-dim)">none</span>';
+
+  const excs = (d.exceptions || []).map(e =>
+    `<div class="tag" style="border-color:rgba(248,81,73,0.3);color:var(--red)">${e}</div>`
+  ).join('') || '<span style="color:var(--text-dim)">none</span>';
+
+  return `
+    <div class="tree-node">
+      <div class="tree-root">
+        <span class="tree-root-icon">⬡</span>
+        <span>${d.equipment_name}</span>
+        <span class="badge badge-blue" style="margin-left:auto;font-size:10px">${d.revision || ''}</span>
+      </div>
+      <div class="tree-section">
+        <div class="tree-section-title">Parameters (${(d.parameters||[]).length})</div>
+        <div class="tag-list">${params}</div>
+      </div>
+      <div class="tree-section">
+        <div class="tree-section-title">Simple Events (${(d.events||[]).length})</div>
+        <div class="tag-list">${events}</div>
+      </div>
+      <div class="tree-section">
+        <div class="tree-section-title">Exceptions (${(d.exceptions||[]).length})</div>
+        <div class="tag-list">${excs}</div>
+      </div>
+    </div>`;
+}
+
+// ====================================================================
+// Parameters
+// ====================================================================
+async function loadParameters() {
+  const tbody = document.getElementById('params-tbody');
+  try {
+    const data = await apiFetch('/api/parameters/current');
+    if (!data || data.length === 0) {
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="6">No parameters</td></tr>';
+      return;
+    }
+    tbody.innerHTML = data.map(p => {
+      const delta = (p.current_value - p.nominal).toFixed(4);
+      const sign = delta >= 0 ? '+' : '';
+      return `<tr>
+        <td>${p.name}</td>
+        <td>${p.unit}</td>
+        <td style="color:var(--text-muted)">${p.nominal}</td>
+        <td style="color:var(--accent2);font-weight:600">${p.current_value}
+          <span style="color:var(--text-muted);font-size:10px">(${sign}${delta})</span></td>
+        <td><span class="badge badge-green">${p.quality}</span></td>
+        <td style="color:var(--text-muted)">${fmtTime(p.sampled_at)}</td>
+      </tr>`;
+    }).join('');
+  } catch (e) {
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="6" style="color:var(--red)">${e.message}</td></tr>`;
+  }
+}
+
+// ====================================================================
+// Events
+// ====================================================================
+async function loadEvents() {
+  const tbody = document.getElementById('events-tbody');
+  try {
+    const data = await apiFetch('/api/run/events?limit=50');
+    if (!data || data.length === 0) {
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="4">No events recorded yet</td></tr>';
+      return;
+    }
+    tbody.innerHTML = data.map(r =>
+      `<tr>
+        <td style="color:var(--text-muted)">${r.sequence}</td>
+        <td style="color:var(--green)">${r.name}</td>
+        <td>${r.value ?? '–'}</td>
+        <td style="color:var(--text-muted)">${fmtTime(r.equipment_time)}</td>
+      </tr>`
+    ).join('');
+  } catch (e) {
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="4" style="color:var(--red)">${e.message}</td></tr>`;
+  }
+}
+
+// ====================================================================
+// Exceptions
+// ====================================================================
+async function loadExceptions() {
+  const tbody = document.getElementById('exceptions-tbody');
+  try {
+    const data = await apiFetch('/api/run/exceptions?limit=50');
+    if (!data || data.length === 0) {
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="4">No exceptions recorded yet</td></tr>';
+      return;
+    }
+    tbody.innerHTML = data.map(r => {
+      const state = r.attributes && r.attributes.state ? r.attributes.state : String(r.value);
+      const badgeClass = state === 'set' ? 'badge-red' : 'badge-green';
+      return `<tr>
+        <td style="color:var(--text-muted)">${r.sequence}</td>
+        <td style="color:var(--red)">${r.name}</td>
+        <td><span class="badge ${badgeClass}">${state}</span></td>
+        <td style="color:var(--text-muted)">${fmtTime(r.equipment_time)}</td>
+      </tr>`;
+    }).join('');
+  } catch (e) {
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="4" style="color:var(--red)">${e.message}</td></tr>`;
+  }
+}
+
+// ====================================================================
+// DCP / Sessions
+// ====================================================================
+async function loadDcpSessions() {
+  await Promise.all([loadSessions(), loadDcps()]);
+}
+
+async function loadSessions() {
+  const tbody = document.getElementById('sessions-tbody');
+  try {
+    const data = await apiFetch('/api/debug/sessions');
+    if (!data || data.length === 0) {
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="4">No active sessions</td></tr>';
+      return;
+    }
+    tbody.innerHTML = data.map(s =>
+      `<tr>
+        <td style="color:var(--accent2)">${s.session_id_redacted}</td>
+        <td>${s.principal_id}</td>
+        <td style="color:var(--text-muted)">${fmtTime(s.established_at)}</td>
+        <td style="color:var(--text-muted);font-size:11px">${s.consumer_endpoint || '–'}</td>
+      </tr>`
+    ).join('');
+  } catch (e) {
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="4" style="color:var(--red)">${e.message}</td></tr>`;
+  }
+}
+
+async function loadDcps() {
+  const tbody = document.getElementById('dcps-tbody');
+  try {
+    const data = await apiFetch('/api/debug/dcps');
+    if (!data || data.length === 0) {
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="4">No DCPs defined</td></tr>';
+      return;
+    }
+    tbody.innerHTML = data.map(p => {
+      const badgeClass = p.active ? 'badge-green' : 'badge-gray';
+      const statusText = p.active ? 'Active' : 'Inactive';
+      return `<tr>
+        <td>
+          <div style="color:var(--text)">${p.plan_name}</div>
+          <div style="color:var(--text-muted);font-size:10px">${p.plan_id}</div>
+        </td>
+        <td><span class="badge ${badgeClass}">${statusText}</span></td>
+        <td style="font-size:11px;color:var(--text-muted)">${(p.parameters || []).join(', ')}</td>
+        <td>${p.sampling_interval_seconds}s</td>
+      </tr>`;
+    }).join('');
+  } catch (e) {
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="4" style="color:var(--red)">${e.message}</td></tr>`;
+  }
+}
+
+// ====================================================================
+// Initialise
+// ====================================================================
+connectWs();
+
+// Poll parameter tab if visible
+setInterval(() => {
+  const paramPanel = document.getElementById('tab-parameters');
+  if (paramPanel && paramPanel.classList.contains('active')) {
+    loadParameters();
+  }
+}, 3000);
+
+// Poll events/exceptions tab if visible
+setInterval(() => {
+  const panel = document.getElementById('tab-events');
+  if (panel && panel.classList.contains('active')) {
+    loadEvents();
+    loadExceptions();
+  }
+}, 5000);
+</script>
+</body>
+</html>

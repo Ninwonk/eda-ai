@@ -1,0 +1,1484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EDA SDK Demo - Operator Console</title>
+<style>
+  :root {
+    --bg-primary: #0a0e1a;
+    --bg-secondary: #0f1629;
+    --bg-card: #131d35;
+    --bg-card-hover: #1a2640;
+    --border: #1e3a5f;
+    --border-active: #0d8fce;
+    --accent-blue: #00b4d8;
+    --accent-cyan: #00e5ff;
+    --accent-green: #00e676;
+    --accent-orange: #ff9800;
+    --accent-red: #f44336;
+    --text-primary: #e0f4ff;
+    --text-secondary: #7ba5c8;
+    --text-muted: #4a6a8a;
+    --tab-bg: #0d1829;
+    --tab-active: #00b4d8;
+    --input-bg: #0a1525;
+    --input-border: #1e3a5f;
+    --input-focus: #00b4d8;
+    --btn-primary: linear-gradient(135deg, #006994, #00b4d8);
+    --btn-success: linear-gradient(135deg, #006a3c, #00e676);
+    --btn-danger: linear-gradient(135deg, #7f1d1d, #f44336);
+    --btn-warning: linear-gradient(135deg, #7f4800, #ff9800);
+    --scrollbar: #1e3a5f;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Segoe UI', 'Consolas', monospace;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Scrollbars */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: var(--bg-primary); }
+  ::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 3px; }
+
+  /* Header */
+  .header {
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .header-title {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .header-title .logo {
+    width: 32px;
+    height: 32px;
+    background: linear-gradient(135deg, #006994, #00e5ff);
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    font-weight: bold;
+    color: white;
+  }
+
+  .header-title h1 {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--accent-cyan);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+  }
+
+  .header-title span {
+    font-size: 11px;
+    color: var(--text-muted);
+    letter-spacing: 0.5px;
+  }
+
+  .header-status {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 12px;
+  }
+
+  .ws-indicator {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+  }
+
+  .ws-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    transition: background 0.3s;
+  }
+
+  .ws-dot.connected { background: var(--accent-green); box-shadow: 0 0 6px var(--accent-green); }
+  .ws-dot.error { background: var(--accent-red); }
+
+  .conn-badge {
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    border: 1px solid transparent;
+  }
+
+  .conn-badge.disconnected { background: rgba(244,67,54,0.15); border-color: rgba(244,67,54,0.4); color: #ef9a9a; }
+  .conn-badge.connecting { background: rgba(255,152,0,0.15); border-color: rgba(255,152,0,0.4); color: #ffcc02; animation: pulse 1s infinite; }
+  .conn-badge.connected { background: rgba(0,230,118,0.15); border-color: rgba(0,230,118,0.4); color: #69f0ae; }
+  .conn-badge.error { background: rgba(244,67,54,0.15); border-color: rgba(244,67,54,0.4); color: #ef9a9a; }
+
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+  /* Tab Bar */
+  .tabs {
+    display: flex;
+    background: var(--tab-bg);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    padding: 0 20px;
+  }
+
+  .tab {
+    padding: 12px 20px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    border-bottom: 2px solid transparent;
+    transition: all 0.2s;
+    user-select: none;
+    position: relative;
+    top: 1px;
+  }
+
+  .tab:hover { color: var(--text-secondary); }
+  .tab.active { color: var(--accent-cyan); border-bottom-color: var(--accent-cyan); }
+
+  /* Main content */
+  .content {
+    flex: 1;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .panel {
+    display: none;
+    height: 100%;
+    overflow-y: auto;
+    padding: 20px;
+  }
+
+  .panel.active { display: block; }
+
+  /* Cards */
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+
+  .card-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--accent-blue);
+    margin-bottom: 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .card-title::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+
+  /* Form */
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 12px;
+  }
+
+  .form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .form-group label {
+    font-size: 11px;
+    color: var(--text-secondary);
+    letter-spacing: 0.5px;
+    font-weight: 600;
+  }
+
+  .form-group input,
+  .form-group select {
+    background: var(--input-bg);
+    border: 1px solid var(--input-border);
+    border-radius: 5px;
+    padding: 8px 10px;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+
+  .form-group input:focus,
+  .form-group select:focus {
+    border-color: var(--input-focus);
+    box-shadow: 0 0 0 2px rgba(0,180,216,0.15);
+  }
+
+  .form-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 14px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  /* Buttons */
+  .btn {
+    padding: 8px 18px;
+    border: none;
+    border-radius: 5px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    cursor: pointer;
+    transition: all 0.2s;
+    font-family: inherit;
+  }
+
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .btn-primary { background: var(--btn-primary); color: white; }
+  .btn-primary:hover:not(:disabled) { filter: brightness(1.2); transform: translateY(-1px); }
+
+  .btn-success { background: var(--btn-success); color: white; }
+  .btn-success:hover:not(:disabled) { filter: brightness(1.2); transform: translateY(-1px); }
+
+  .btn-danger { background: var(--btn-danger); color: white; }
+  .btn-danger:hover:not(:disabled) { filter: brightness(1.2); transform: translateY(-1px); }
+
+  .btn-warning { background: var(--btn-warning); color: white; }
+  .btn-warning:hover:not(:disabled) { filter: brightness(1.2); transform: translateY(-1px); }
+
+  .btn-outline {
+    background: transparent;
+    border: 1px solid var(--border-active);
+    color: var(--accent-blue);
+  }
+  .btn-outline:hover:not(:disabled) { background: rgba(0,180,216,0.1); }
+
+  .btn-sm { padding: 5px 12px; font-size: 11px; }
+
+  .btn-preset {
+    background: rgba(0,229,255,0.08);
+    border: 1px dashed rgba(0,229,255,0.3);
+    color: var(--accent-cyan);
+    padding: 5px 14px;
+    font-size: 11px;
+  }
+  .btn-preset:hover { background: rgba(0,229,255,0.15); }
+
+  /* Tables */
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+
+  .data-table th {
+    background: rgba(0,180,216,0.1);
+    color: var(--accent-blue);
+    font-size: 10px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    padding: 8px 10px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  .data-table td {
+    padding: 7px 10px;
+    border-bottom: 1px solid rgba(30,58,95,0.5);
+    color: var(--text-primary);
+    font-family: 'Consolas', monospace;
+    font-size: 11px;
+  }
+
+  .data-table tbody tr:hover { background: var(--bg-card-hover); }
+
+  .data-table .value-cell {
+    color: var(--accent-cyan);
+    font-weight: 600;
+  }
+
+  .data-table .time-cell {
+    color: var(--text-muted);
+    font-size: 10px;
+  }
+
+  .data-table .param-cell { color: var(--accent-blue); }
+
+  /* Status badges */
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }
+
+  .badge-active { background: rgba(0,230,118,0.15); color: #69f0ae; border: 1px solid rgba(0,230,118,0.3); }
+  .badge-inactive { background: rgba(100,100,100,0.15); color: #9e9e9e; border: 1px solid rgba(100,100,100,0.3); }
+  .badge-error { background: rgba(244,67,54,0.15); color: #ef9a9a; border: 1px solid rgba(244,67,54,0.3); }
+  .badge-warning { background: rgba(255,152,0,0.15); color: #ffcc02; border: 1px solid rgba(255,152,0,0.3); }
+
+  /* Alert messages */
+  .alert {
+    padding: 10px 14px;
+    border-radius: 5px;
+    font-size: 12px;
+    margin-bottom: 12px;
+    display: none;
+    word-break: break-word;
+    line-height: 1.5;
+  }
+
+  .alert.show { display: block; }
+  .alert-error { background: rgba(244,67,54,0.1); border: 1px solid rgba(244,67,54,0.3); color: #ef9a9a; }
+  .alert-success { background: rgba(0,230,118,0.1); border: 1px solid rgba(0,230,118,0.3); color: #69f0ae; }
+  .alert-info { background: rgba(0,180,216,0.1); border: 1px solid rgba(0,180,216,0.3); color: #80d8ff; }
+
+  /* Stats row */
+  .stats-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .stat-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px;
+    text-align: center;
+  }
+
+  .stat-value {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--accent-cyan);
+    font-family: 'Consolas', monospace;
+  }
+
+  .stat-label {
+    font-size: 10px;
+    color: var(--text-muted);
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    margin-top: 4px;
+  }
+
+  /* Checkbox group */
+  .checkbox-group {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  .checkbox-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--text-secondary);
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--input-bg);
+    transition: all 0.2s;
+  }
+
+  .checkbox-item:hover { border-color: var(--border-active); color: var(--text-primary); }
+  .checkbox-item input[type=checkbox] { accent-color: var(--accent-blue); width: 14px; height: 14px; }
+
+  /* DCP list */
+  .dcp-item {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px 16px;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .dcp-info { flex: 1; }
+  .dcp-name { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+  .dcp-id { font-size: 10px; color: var(--text-muted); font-family: monospace; margin-top: 2px; }
+  .dcp-params { font-size: 11px; color: var(--text-secondary); margin-top: 4px; }
+  .dcp-actions { display: flex; gap: 6px; }
+
+  /* Live stream */
+  .stream-container {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  .stream-pane {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    height: 350px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .stream-header {
+    padding: 10px 14px;
+    background: rgba(0,180,216,0.08);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .stream-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--accent-blue);
+  }
+
+  .stream-count {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: monospace;
+  }
+
+  .stream-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0;
+  }
+
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    color: var(--text-muted);
+    font-size: 12px;
+    gap: 8px;
+  }
+
+  .empty-icon { font-size: 32px; opacity: 0.3; }
+
+  /* Divider */
+  .divider {
+    height: 1px;
+    background: var(--border);
+    margin: 16px 0;
+  }
+
+  /* Connection info panel */
+  .conn-info-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 12px;
+  }
+
+  .info-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .info-label {
+    font-size: 10px;
+    color: var(--text-muted);
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+  }
+
+  .info-value {
+    font-size: 13px;
+    color: var(--text-primary);
+    font-family: monospace;
+  }
+
+  /* Loading spinner */
+  .spinner {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border: 2px solid rgba(0,180,216,0.3);
+    border-top-color: var(--accent-blue);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    vertical-align: middle;
+    margin-right: 6px;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Scrollable table wrapper */
+  .table-wrapper {
+    overflow-x: auto;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+  }
+
+  /* Glow effect for active elements */
+  .glow { box-shadow: 0 0 12px rgba(0,180,216,0.3); }
+
+  /* Two-column layout */
+  .two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  @media (max-width: 900px) {
+    .two-col, .stream-container { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-title">
+    <div class="logo">E</div>
+    <div>
+      <h1>EDA SDK Demo</h1>
+      <span>SEMI E125/E132/E134 Operator Console - Phase 1</span>
+    </div>
+  </div>
+  <div class="header-status">
+    <div class="ws-indicator">
+      <div class="ws-dot" id="wsDot"></div>
+      <span id="wsLabel">WS Disconnected</span>
+    </div>
+    <div class="conn-badge disconnected" id="connBadge">DISCONNECTED</div>
+  </div>
+</div>
+
+<div class="tabs">
+  <div class="tab active" onclick="switchTab('connection')">Connection</div>
+  <div class="tab" onclick="switchTab('dcps')">DCPs</div>
+  <div class="tab" onclick="switchTab('live')">Live Stream</div>
+  <div class="tab" onclick="switchTab('history')">History</div>
+  <div class="tab" onclick="switchTab('status')">Status</div>
+</div>
+
+<div class="content">
+
+  <!-- Connection Tab -->
+  <div class="panel active" id="panel-connection">
+    <div class="card">
+      <div class="card-title">Equipment Connection</div>
+      <div id="connAlert" class="alert"></div>
+      <div class="form-grid">
+        <div class="form-group">
+          <label>Equipment Name</label>
+          <input type="text" id="fEquipmentName" value="HB-C2W-9000-A">
+        </div>
+        <div class="form-group">
+          <label>gRPC Host</label>
+          <input type="text" id="fGrpcHost" value="127.0.0.1">
+        </div>
+        <div class="form-group">
+          <label>gRPC Port</label>
+          <input type="number" id="fGrpcPort" value="50051">
+        </div>
+        <div class="form-group">
+          <label>Client ID (Principal)</label>
+          <input type="text" id="fPrincipalId" value="phase1-sdk">
+        </div>
+        <div class="form-group">
+          <label>Password</label>
+          <input type="password" id="fPassword" value="phase1-secret">
+        </div>
+        <div class="form-group">
+          <label>Consumer Host</label>
+          <input type="text" id="fConsumerHost" value="127.0.0.1">
+        </div>
+        <div class="form-group">
+          <label>Consumer Port</label>
+          <input type="number" id="fConsumerPort" value="50100">
+        </div>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary" id="btnConnect" onclick="doConnect()">Connect</button>
+        <button class="btn btn-danger" id="btnDisconnect" onclick="doDisconnect()" disabled>Disconnect</button>
+        <button class="btn btn-outline btn-sm btn-preset" onclick="fillPreset()">Local Simulator Preset</button>
+      </div>
+    </div>
+
+    <div class="card" id="sessionInfoCard" style="display:none">
+      <div class="card-title">Active Session</div>
+      <div class="conn-info-grid" id="sessionInfoGrid"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Connections</div>
+      <div id="connList">
+        <div class="empty-state">
+          <div class="empty-icon">&#9636;</div>
+          <span>No connections established</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- DCPs Tab -->
+  <div class="panel" id="panel-dcps">
+    <div class="two-col">
+      <div>
+        <div class="card">
+          <div class="card-title">Define New DCP</div>
+          <div id="dcpAlert" class="alert"></div>
+          <div class="form-group" style="margin-bottom:12px">
+            <label>Plan Name</label>
+            <input type="text" id="fPlanName" value="DefaultPlan" placeholder="e.g. DefaultPlan">
+          </div>
+          <div class="form-group" style="margin-bottom:12px">
+            <label>Parameters</label>
+            <div class="checkbox-group" id="paramCheckboxes">
+              <label class="checkbox-item"><input type="checkbox" value="BondForce" checked> BondForce</label>
+              <label class="checkbox-item"><input type="checkbox" value="HeadTemperature" checked> HeadTemperature</label>
+              <label class="checkbox-item"><input type="checkbox" value="AlignmentAccuracy" checked> AlignmentAccuracy</label>
+              <label class="checkbox-item"><input type="checkbox" value="ParticleCount_Surface" checked> ParticleCount_Surface</label>
+            </div>
+          </div>
+          <div class="form-grid" style="margin-bottom:12px">
+            <div class="form-group">
+              <label>Sampling Interval (s)</label>
+              <input type="number" id="fSamplingInterval" value="1.0" min="0.1" step="0.1">
+            </div>
+          </div>
+          <div class="form-group" style="margin-bottom:14px">
+            <label class="checkbox-item" style="width:fit-content">
+              <input type="checkbox" id="fAutoActivate" checked> Auto-activate after define
+            </label>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary" onclick="doDefineDcp()">Define DCP</button>
+            <button class="btn btn-outline btn-sm" onclick="refreshDcps()">Refresh</button>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <div class="card-title">Defined Plans</div>
+          <div id="dcpList">
+            <div class="empty-state">
+              <div class="empty-icon">&#9636;</div>
+              <span>No plans defined</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Stream Tab -->
+  <div class="panel" id="panel-live">
+    <div class="stats-row" id="liveStats">
+      <div class="stat-card"><div class="stat-value" id="liveDataCount">0</div><div class="stat-label">Data Records</div></div>
+      <div class="stat-card"><div class="stat-value" id="liveEventCount">0</div><div class="stat-label">Events</div></div>
+      <div class="stat-card"><div class="stat-value" id="liveExcCount">0</div><div class="stat-label">Exceptions</div></div>
+      <div class="stat-card"><div class="stat-value" id="liveSeqCount">0</div><div class="stat-label">WS Seq</div></div>
+    </div>
+    <div class="stream-container">
+      <div class="stream-pane">
+        <div class="stream-header">
+          <span class="stream-title">Data Records</span>
+          <span class="stream-count" id="liveDataTableCount">0 records</span>
+        </div>
+        <div class="stream-body">
+          <table class="data-table" id="liveDataTable">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Equipment</th>
+                <th>Parameter</th>
+                <th>Value</th>
+                <th>Seq</th>
+              </tr>
+            </thead>
+            <tbody id="liveDataBody"></tbody>
+          </table>
+          <div class="empty-state" id="liveDataEmpty" style="height:260px">
+            <div class="empty-icon">&#128225;</div>
+            <span>Waiting for data...</span>
+          </div>
+        </div>
+      </div>
+      <div class="stream-pane">
+        <div class="stream-header">
+          <span class="stream-title">Events & Exceptions</span>
+          <span class="stream-count" id="liveEvtTableCount">0 records</span>
+        </div>
+        <div class="stream-body">
+          <table class="data-table" id="liveEvtTable">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Type</th>
+                <th>Name</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
+            <tbody id="liveEvtBody"></tbody>
+          </table>
+          <div class="empty-state" id="liveEvtEmpty" style="height:260px">
+            <div class="empty-icon">&#128225;</div>
+            <span>Waiting for events...</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- History Tab -->
+  <div class="panel" id="panel-history">
+    <div class="two-col">
+      <div class="card">
+        <div class="card-title">Query Filters</div>
+        <div id="histAlert" class="alert"></div>
+        <div class="form-grid" style="margin-bottom:12px">
+          <div class="form-group">
+            <label>Equipment Name</label>
+            <input type="text" id="hEquipmentName" placeholder="HB-C2W-9000-A">
+          </div>
+          <div class="form-group">
+            <label>Plan ID</label>
+            <input type="text" id="hPlanId" placeholder="optional">
+          </div>
+          <div class="form-group">
+            <label>Parameter Names (comma-sep)</label>
+            <input type="text" id="hParamNames" placeholder="BondForce,HeadTemperature">
+          </div>
+          <div class="form-group">
+            <label>Event Name</label>
+            <input type="text" id="hEventName" placeholder="optional">
+          </div>
+          <div class="form-group">
+            <label>Severity</label>
+            <select id="hSeverity">
+              <option value="">Any</option>
+              <option value="CRITICAL">CRITICAL</option>
+              <option value="MAJOR">MAJOR</option>
+              <option value="MINOR">MINOR</option>
+              <option value="WARNING">WARNING</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Limit</label>
+            <input type="number" id="hLimit" value="100" min="1" max="1000">
+          </div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary btn-sm" onclick="queryData()">Query Data</button>
+          <button class="btn btn-outline btn-sm" onclick="queryEvents()">Query Events</button>
+          <button class="btn btn-outline btn-sm" onclick="queryExceptions()">Query Exceptions</button>
+          <button class="btn btn-outline btn-sm" onclick="queryNotifications()">Query Notifications</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">Result Summary</div>
+        <div id="histSummary" style="color:var(--text-muted);font-size:12px">Run a query to see results.</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title" id="histTableTitle">Query Results</div>
+      <div id="histTableWrap">
+        <div class="empty-state" style="height:200px">
+          <div class="empty-icon">&#128202;</div>
+          <span>No results yet</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Status Tab -->
+  <div class="panel" id="panel-status">
+    <div class="stats-row" id="statusStats">
+      <div class="stat-card"><div class="stat-value" id="statData">-</div><div class="stat-label">Data Records</div></div>
+      <div class="stat-card"><div class="stat-value" id="statEvents">-</div><div class="stat-label">Events</div></div>
+      <div class="stat-card"><div class="stat-value" id="statExc">-</div><div class="stat-label">Exceptions</div></div>
+      <div class="stat-card"><div class="stat-value" id="statNotif">-</div><div class="stat-label">Notifications</div></div>
+    </div>
+    <div class="two-col">
+      <div class="card">
+        <div class="card-title">Consumer Status</div>
+        <div id="consumerStatusDetail">
+          <div class="empty-state" style="height:120px">
+            <span>Not connected</span>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">Connection Summary</div>
+        <div id="connSummary">
+          <div class="empty-state" style="height:120px">
+            <span>No connections</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ============================================================
+// State
+// ============================================================
+const state = {
+  connected: false,
+  connectedEquipment: null,
+  ws: null,
+  wsSeq: 0,
+  liveDataRows: [],
+  liveEvtRows: [],
+  LIVE_MAX: 50,
+};
+
+// ============================================================
+// Tab switching
+// ============================================================
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach((t, i) => {
+    const names = ['connection','dcps','live','history','status'];
+    t.classList.toggle('active', names[i] === name);
+  });
+  document.querySelectorAll('.panel').forEach(p => {
+    p.classList.toggle('active', p.id === 'panel-' + name);
+  });
+  if (name === 'dcps' && state.connected) refreshDcps();
+  if (name === 'status' && state.connected) refreshStatus();
+}
+
+// ============================================================
+// WebSocket
+// ============================================================
+function initWebSocket() {
+  const wsUrl = `ws://${location.host}/ws/sdk`;
+  state.ws = new WebSocket(wsUrl);
+
+  state.ws.onopen = () => {
+    document.getElementById('wsDot').className = 'ws-dot connected';
+    document.getElementById('wsLabel').textContent = 'WS Connected';
+  };
+
+  state.ws.onclose = () => {
+    document.getElementById('wsDot').className = 'ws-dot';
+    document.getElementById('wsLabel').textContent = 'WS Disconnected';
+    setTimeout(initWebSocket, 3000);
+  };
+
+  state.ws.onerror = () => {
+    document.getElementById('wsDot').className = 'ws-dot error';
+  };
+
+  state.ws.onmessage = (evt) => {
+    try {
+      const msg = JSON.parse(evt.data);
+      if (msg.type === 'status') {
+        state.wsSeq = msg.sequence;
+        handleStatusUpdate(msg.payload);
+      }
+    } catch (e) {}
+  };
+}
+
+function handleStatusUpdate(payload) {
+  const { connections, consumer_status } = payload;
+
+  // Update header badge
+  const anyConnected = connections && connections.some(c => c.connected);
+  const badge = document.getElementById('connBadge');
+  if (anyConnected) {
+    badge.textContent = 'CONNECTED';
+    badge.className = 'conn-badge connected';
+    state.connected = true;
+  } else {
+    if (!state.connected) {
+      badge.textContent = 'DISCONNECTED';
+      badge.className = 'conn-badge disconnected';
+    }
+  }
+
+  // Live stream stats
+  document.getElementById('liveSeqCount').textContent = state.wsSeq;
+  if (consumer_status) {
+    document.getElementById('liveDataCount').textContent = consumer_status.data_records || 0;
+    document.getElementById('liveEventCount').textContent = consumer_status.event_records || 0;
+    document.getElementById('liveExcCount').textContent = consumer_status.exception_records || 0;
+
+    // Status tab
+    document.getElementById('statData').textContent = consumer_status.data_records || 0;
+    document.getElementById('statEvents').textContent = consumer_status.event_records || 0;
+    document.getElementById('statExc').textContent = consumer_status.exception_records || 0;
+    document.getElementById('statNotif').textContent = consumer_status.notification_records || 0;
+
+    renderConsumerStatus(consumer_status);
+  }
+
+  if (connections) renderConnSummary(connections);
+}
+
+function renderConsumerStatus(cs) {
+  const div = document.getElementById('consumerStatusDetail');
+  div.innerHTML = `
+    <div class="conn-info-grid">
+      <div class="info-item"><div class="info-label">Connected</div><div class="info-value">${cs.connected ? '<span class="badge badge-active">YES</span>' : '<span class="badge badge-inactive">NO</span>'}</div></div>
+      <div class="info-item"><div class="info-label">Receiving</div><div class="info-value">${cs.receiving ? '<span class="badge badge-active">YES</span>' : '<span class="badge badge-inactive">NO</span>'}</div></div>
+      <div class="info-item"><div class="info-label">Equipment</div><div class="info-value">${cs.equipment_name || '-'}</div></div>
+      <div class="info-item"><div class="info-label">Storage</div><div class="info-value">${cs.in_memory_only ? '<span class="badge badge-warning">IN-MEMORY</span>' : '<span class="badge badge-active">DURABLE</span>'}</div></div>
+      <div class="info-item"><div class="info-label">Data Records</div><div class="info-value" style="color:var(--accent-cyan)">${cs.data_records}</div></div>
+      <div class="info-item"><div class="info-label">Events</div><div class="info-value">${cs.event_records}</div></div>
+      <div class="info-item"><div class="info-label">Exceptions</div><div class="info-value">${cs.exception_records}</div></div>
+      <div class="info-item"><div class="info-label">Notifications</div><div class="info-value">${cs.notification_records}</div></div>
+    </div>
+  `;
+}
+
+function renderConnSummary(connections) {
+  const div = document.getElementById('connSummary');
+  if (!connections || connections.length === 0) {
+    div.innerHTML = '<div class="empty-state" style="height:120px"><span>No connections</span></div>';
+    return;
+  }
+  div.innerHTML = connections.map(c => `
+    <div class="dcp-item" style="margin-bottom:8px">
+      <div class="dcp-info">
+        <div class="dcp-name">${c.equipment_name}</div>
+        <div class="dcp-id">Session: ${c.session_id || 'N/A'} &bull; ${c.principal_id || ''}</div>
+      </div>
+      ${c.connected ? '<span class="badge badge-active">ACTIVE</span>' : '<span class="badge badge-inactive">INACTIVE</span>'}
+    </div>
+  `).join('');
+}
+
+// ============================================================
+// Connection
+// ============================================================
+async function doConnect() {
+  const equipment_name = document.getElementById('fEquipmentName').value.trim();
+  const grpc_host = document.getElementById('fGrpcHost').value.trim();
+  const grpc_port = parseInt(document.getElementById('fGrpcPort').value);
+  const principal_id = document.getElementById('fPrincipalId').value.trim();
+  const password = document.getElementById('fPassword').value;
+  const consumer_host = document.getElementById('fConsumerHost').value.trim();
+  const consumer_port = parseInt(document.getElementById('fConsumerPort').value);
+
+  if (!equipment_name || !grpc_host || !grpc_port) {
+    showAlert('connAlert', 'error', 'Equipment name, gRPC host and port are required.');
+    return;
+  }
+
+  const btn = document.getElementById('btnConnect');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>Connecting...';
+  document.getElementById('connBadge').textContent = 'CONNECTING';
+  document.getElementById('connBadge').className = 'conn-badge connecting';
+  hideAlert('connAlert');
+
+  try {
+    const resp = await apiFetch('/api/connections', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ equipment_name, grpc_host, grpc_port, principal_id, password, consumer_host, consumer_port }),
+    });
+
+    if (resp.status === 'ok') {
+      state.connected = true;
+      state.connectedEquipment = equipment_name;
+      document.getElementById('connBadge').textContent = 'CONNECTED';
+      document.getElementById('connBadge').className = 'conn-badge connected';
+      document.getElementById('btnDisconnect').disabled = false;
+      btn.textContent = 'Reconnect';
+      showAlert('connAlert', 'success', `Connected to ${equipment_name} via ${grpc_host}:${grpc_port}`);
+      renderConnectionList(resp.data.connections || []);
+      showSessionInfo(resp.data.connections || []);
+    } else {
+      document.getElementById('connBadge').textContent = 'ERROR';
+      document.getElementById('connBadge').className = 'conn-badge error';
+      showAlert('connAlert', 'error', resp.error?.message || 'Connection failed');
+    }
+  } catch (e) {
+    document.getElementById('connBadge').textContent = 'ERROR';
+    document.getElementById('connBadge').className = 'conn-badge error';
+    showAlert('connAlert', 'error', 'Network error: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    if (!btn.textContent.includes('Reconnect')) btn.textContent = 'Connect';
+  }
+}
+
+function showSessionInfo(connections) {
+  const card = document.getElementById('sessionInfoCard');
+  const grid = document.getElementById('sessionInfoGrid');
+  if (!connections || connections.length === 0) { card.style.display = 'none'; return; }
+  card.style.display = 'block';
+  const c = connections[0];
+  grid.innerHTML = `
+    <div class="info-item"><div class="info-label">Equipment</div><div class="info-value">${c.equipment_name}</div></div>
+    <div class="info-item"><div class="info-label">Session ID</div><div class="info-value">${c.session_id || 'N/A'}</div></div>
+    <div class="info-item"><div class="info-label">Principal</div><div class="info-value">${c.principal_id}</div></div>
+    <div class="info-item"><div class="info-label">Transport</div><div class="info-value">${c.transport || 'gRPC'}</div></div>
+    <div class="info-item"><div class="info-label">Status</div><div class="info-value">${c.connected ? '<span class="badge badge-active">CONNECTED</span>' : '<span class="badge badge-inactive">DISCONNECTED</span>'}</div></div>
+  `;
+}
+
+function renderConnectionList(connections) {
+  const div = document.getElementById('connList');
+  if (!connections || connections.length === 0) {
+    div.innerHTML = '<div class="empty-state"><div class="empty-icon">&#9636;</div><span>No connections established</span></div>';
+    return;
+  }
+  div.innerHTML = `
+    <div class="table-wrapper">
+      <table class="data-table">
+        <thead><tr><th>Equipment</th><th>Session ID</th><th>Principal</th><th>Status</th></tr></thead>
+        <tbody>
+          ${connections.map(c => `
+            <tr>
+              <td>${c.equipment_name}</td>
+              <td class="time-cell">${c.session_id || '-'}</td>
+              <td>${c.principal_id || '-'}</td>
+              <td>${c.connected ? '<span class="badge badge-active">ACTIVE</span>' : '<span class="badge badge-inactive">INACTIVE</span>'}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+async function doDisconnect() {
+  const equipment_name = state.connectedEquipment || document.getElementById('fEquipmentName').value.trim();
+  const btn = document.getElementById('btnDisconnect');
+  btn.disabled = true;
+  try {
+    const resp = await apiFetch(`/api/connections/${encodeURIComponent(equipment_name)}`, { method: 'DELETE' });
+    if (resp.status === 'ok') {
+      state.connected = false;
+      document.getElementById('connBadge').textContent = 'DISCONNECTED';
+      document.getElementById('connBadge').className = 'conn-badge disconnected';
+      document.getElementById('btnConnect').textContent = 'Connect';
+      document.getElementById('sessionInfoCard').style.display = 'none';
+      document.getElementById('connList').innerHTML = '<div class="empty-state"><div class="empty-icon">&#9636;</div><span>No connections established</span></div>';
+      showAlert('connAlert', 'info', 'Disconnected from ' + equipment_name);
+    } else {
+      showAlert('connAlert', 'error', resp.error?.message || 'Disconnect failed');
+      btn.disabled = false;
+    }
+  } catch (e) {
+    showAlert('connAlert', 'error', 'Network error: ' + e.message);
+    btn.disabled = false;
+  }
+}
+
+function fillPreset() {
+  document.getElementById('fEquipmentName').value = 'HB-C2W-9000-A';
+  document.getElementById('fGrpcHost').value = '127.0.0.1';
+  document.getElementById('fGrpcPort').value = '50051';
+  document.getElementById('fPrincipalId').value = "phase1-sdk";
+  document.getElementById('fPassword').value = "phase1-secret";
+  document.getElementById('fConsumerHost').value = '127.0.0.1';
+  document.getElementById('fConsumerPort').value = '50100';
+}
+
+// ============================================================
+// DCPs
+// ============================================================
+async function refreshDcps() {
+  const equipment_name = state.connectedEquipment || document.getElementById('fEquipmentName').value.trim() || 'HB-C2W-9000-A';
+  try {
+    const resp = await apiFetch(`/api/connections/${encodeURIComponent(equipment_name)}/dcps`);
+    if (resp.status === 'ok') {
+      renderDcpList(resp.data.defined || [], resp.data.active || [], equipment_name);
+    }
+  } catch (e) {}
+}
+
+function renderDcpList(defined, active, equipment_name) {
+  const div = document.getElementById('dcpList');
+  if (!defined || defined.length === 0) {
+    div.innerHTML = '<div class="empty-state"><div class="empty-icon">&#9636;</div><span>No plans defined</span></div>';
+    return;
+  }
+  div.innerHTML = defined.map(planId => {
+    const isActive = active.includes(planId);
+    return `
+      <div class="dcp-item">
+        <div class="dcp-info">
+          <div class="dcp-name">${planId}</div>
+          <div class="dcp-id">Equipment: ${equipment_name}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          ${isActive ? '<span class="badge badge-active">ACTIVE</span>' : '<span class="badge badge-inactive">INACTIVE</span>'}
+          <div class="dcp-actions">
+            ${!isActive ? `<button class="btn btn-success btn-sm" onclick="doActivateDcp('${equipment_name}','${planId}')">Activate</button>` : `<button class="btn btn-warning btn-sm" onclick="doDeactivateDcp('${equipment_name}','${planId}')">Deactivate</button>`}
+            <button class="btn btn-danger btn-sm" onclick="doDeleteDcp('${equipment_name}','${planId}')">Delete</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function doDefineDcp() {
+  const equipment_name = state.connectedEquipment || document.getElementById('fEquipmentName').value.trim() || 'HB-C2W-9000-A';
+  const plan_name = document.getElementById('fPlanName').value.trim();
+  const sampling_interval_seconds = parseFloat(document.getElementById('fSamplingInterval').value) || 1.0;
+  const auto_activate = document.getElementById('fAutoActivate').checked;
+
+  const checked = [...document.querySelectorAll('#paramCheckboxes input[type=checkbox]:checked')].map(c => c.value);
+  if (!plan_name) { showAlert('dcpAlert', 'error', 'Plan name is required.'); return; }
+  if (checked.length === 0) { showAlert('dcpAlert', 'error', 'Select at least one parameter.'); return; }
+
+  hideAlert('dcpAlert');
+  try {
+    const resp = await apiFetch(`/api/connections/${encodeURIComponent(equipment_name)}/dcps`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ plan_name, parameters: checked, sampling_interval_seconds, auto_activate }),
+    });
+    if (resp.status === 'ok') {
+      showAlert('dcpAlert', 'success', `Plan "${plan_name}" defined${auto_activate ? ' and activated' : ''}.`);
+      await refreshDcps();
+    } else {
+      showAlert('dcpAlert', 'error', resp.error?.message || 'Define DCP failed');
+    }
+  } catch (e) {
+    showAlert('dcpAlert', 'error', 'Network error: ' + e.message);
+  }
+}
+
+async function doActivateDcp(equipment_name, plan_id) {
+  const resp = await apiFetch(`/api/connections/${encodeURIComponent(equipment_name)}/dcps/${encodeURIComponent(plan_id)}/activate`, { method: 'POST' });
+  if (resp.status === 'ok') await refreshDcps();
+  else alert('Activate failed: ' + (resp.error?.message || 'unknown error'));
+}
+
+async function doDeactivateDcp(equipment_name, plan_id) {
+  const resp = await apiFetch(`/api/connections/${encodeURIComponent(equipment_name)}/dcps/${encodeURIComponent(plan_id)}/deactivate`, { method: 'POST' });
+  if (resp.status === 'ok') await refreshDcps();
+  else alert('Deactivate failed: ' + (resp.error?.message || 'unknown error'));
+}
+
+async function doDeleteDcp(equipment_name, plan_id) {
+  if (!confirm(`Delete plan "${plan_id}"?`)) return;
+  const resp = await apiFetch(`/api/connections/${encodeURIComponent(equipment_name)}/dcps/${encodeURIComponent(plan_id)}`, { method: 'DELETE' });
+  if (resp.status === 'ok') await refreshDcps();
+  else alert('Delete failed: ' + (resp.error?.message || 'unknown error'));
+}
+
+// ============================================================
+// Live Stream - poll history periodically
+// ============================================================
+let liveDataPollTimer = null;
+
+function startLivePoll() {
+  if (liveDataPollTimer) return;
+  liveDataPollTimer = setInterval(pollLiveData, 2000);
+}
+
+function stopLivePoll() {
+  if (liveDataPollTimer) { clearInterval(liveDataPollTimer); liveDataPollTimer = null; }
+}
+
+async function pollLiveData() {
+  if (!state.connected) return;
+  const equipment_name = state.connectedEquipment || '';
+  try {
+    const [dataResp, evtResp, excResp] = await Promise.all([
+      apiFetch(`/api/history/data?equipment_name=${encodeURIComponent(equipment_name)}&limit=50`),
+      apiFetch(`/api/history/events?equipment_name=${encodeURIComponent(equipment_name)}&limit=25`),
+      apiFetch(`/api/history/exceptions?equipment_name=${encodeURIComponent(equipment_name)}&limit=25`),
+    ]);
+
+    if (dataResp.status === 'ok') {
+      state.liveDataRows = (dataResp.data.records || []).slice(-state.LIVE_MAX).reverse();
+      renderLiveDataTable();
+    }
+
+    const evtRows = [];
+    if (evtResp.status === 'ok') evtRows.push(...(evtResp.data.records || []).map(r => ({ ...r, _type: 'event' })));
+    if (excResp.status === 'ok') evtRows.push(...(excResp.data.records || []).map(r => ({ ...r, _type: 'exception' })));
+    evtRows.sort((a, b) => (b.sequence || 0) - (a.sequence || 0));
+    state.liveEvtRows = evtRows.slice(0, state.LIVE_MAX);
+    renderLiveEvtTable();
+  } catch (e) {}
+}
+
+function renderLiveDataTable() {
+  const tbody = document.getElementById('liveDataBody');
+  const empty = document.getElementById('liveDataEmpty');
+  const count = document.getElementById('liveDataTableCount');
+  const rows = state.liveDataRows;
+  count.textContent = rows.length + ' records';
+
+  if (rows.length === 0) {
+    tbody.innerHTML = '';
+    empty.style.display = 'flex';
+    return;
+  }
+  empty.style.display = 'none';
+  tbody.innerHTML = rows.map(r => `
+    <tr>
+      <td class="time-cell">${fmtTime(r.equipment_time)}</td>
+      <td>${r.equipment_name}</td>
+      <td class="param-cell">${r.parameter_name}</td>
+      <td class="value-cell">${fmtNum(r.value)}</td>
+      <td class="time-cell">${r.sequence}</td>
+    </tr>
+  `).join('');
+}
+
+function renderLiveEvtTable() {
+  const tbody = document.getElementById('liveEvtBody');
+  const empty = document.getElementById('liveEvtEmpty');
+  const count = document.getElementById('liveEvtTableCount');
+  const rows = state.liveEvtRows;
+  count.textContent = rows.length + ' records';
+
+  if (rows.length === 0) {
+    tbody.innerHTML = '';
+    empty.style.display = 'flex';
+    return;
+  }
+  empty.style.display = 'none';
+  tbody.innerHTML = rows.map(r => {
+    const typeBadge = r._type === 'exception'
+      ? `<span class="badge badge-error">${r.severity || 'EXC'}</span>`
+      : `<span class="badge badge-active">EVT</span>`;
+    const name = r.event_name || r.exception_name || '-';
+    const detail = r.description || r.state || '-';
+    return `
+      <tr>
+        <td class="time-cell">${fmtTime(r.equipment_time)}</td>
+        <td>${typeBadge}</td>
+        <td class="param-cell">${name}</td>
+        <td>${detail}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+// ============================================================
+// History queries
+// ============================================================
+async function queryData() {
+  const params = getHistParams();
+  hideAlert('histAlert');
+  try {
+    const qs = buildQs({ equipment_name: params.equipment_name, plan_id: params.plan_id, parameter_names: params.param_names, limit: params.limit });
+    const resp = await apiFetch('/api/history/data?' + qs);
+    renderHistResult(resp, 'Data Records', ['Time', 'Equipment', 'Plan', 'Parameter', 'Value', 'Seq'],
+      r => [fmtTime(r.equipment_time), r.equipment_name, r.plan_id, r.parameter_name, fmtNum(r.value), r.sequence]);
+  } catch (e) { showAlert('histAlert', 'error', e.message); }
+}
+
+async function queryEvents() {
+  const params = getHistParams();
+  hideAlert('histAlert');
+  try {
+    const qs = buildQs({ equipment_name: params.equipment_name, event_name: params.event_name, limit: params.limit });
+    const resp = await apiFetch('/api/history/events?' + qs);
+    renderHistResult(resp, 'Events', ['Time', 'Equipment', 'Plan', 'Event', 'Description', 'Seq'],
+      r => [fmtTime(r.equipment_time), r.equipment_name, r.plan_id || '-', r.event_name, r.description, r.sequence]);
+  } catch (e) { showAlert('histAlert', 'error', e.message); }
+}
+
+async function queryExceptions() {
+  const params = getHistParams();
+  hideAlert('histAlert');
+  try {
+    const qs = buildQs({ equipment_name: params.equipment_name, severity: params.severity, limit: params.limit });
+    const resp = await apiFetch('/api/history/exceptions?' + qs);
+    renderHistResult(resp, 'Exceptions', ['Time', 'Equipment', 'Exception', 'Severity', 'State', 'Seq'],
+      r => [fmtTime(r.equipment_time), r.equipment_name, r.exception_name, r.severity, r.state, r.sequence]);
+  } catch (e) { showAlert('histAlert', 'error', e.message); }
+}
+
+async function queryNotifications() {
+  const params = getHistParams();
+  hideAlert('histAlert');
+  try {
+    const qs = buildQs({ equipment_name: params.equipment_name, limit: params.limit });
+    const resp = await apiFetch('/api/history/notifications?' + qs);
+    renderHistResult(resp, 'Notifications', ['Time', 'Equipment', 'Type', 'Message', 'Seq'],
+      r => [fmtTime(r.equipment_time), r.equipment_name, r.notification_type, r.message, r.sequence]);
+  } catch (e) { showAlert('histAlert', 'error', e.message); }
+}
+
+function getHistParams() {
+  return {
+    equipment_name: document.getElementById('hEquipmentName').value.trim() || null,
+    plan_id: document.getElementById('hPlanId').value.trim() || null,
+    param_names: document.getElementById('hParamNames').value.trim() || null,
+    event_name: document.getElementById('hEventName').value.trim() || null,
+    severity: document.getElementById('hSeverity').value || null,
+    limit: parseInt(document.getElementById('hLimit').value) || 100,
+  };
+}
+
+function renderHistResult(resp, title, headers, rowFn) {
+  document.getElementById('histTableTitle').textContent = title;
+  if (resp.status !== 'ok') {
+    document.getElementById('histSummary').innerHTML = `<span style="color:var(--accent-red)">${resp.error?.message || 'Query failed'}</span>`;
+    document.getElementById('histTableWrap').innerHTML = '<div class="empty-state" style="height:200px"><span>Query failed</span></div>';
+    return;
+  }
+  const records = resp.data.records || [];
+  document.getElementById('histSummary').innerHTML = `
+    <div style="display:flex;gap:20px;flex-wrap:wrap">
+      <div class="info-item"><div class="info-label">Count</div><div class="info-value" style="color:var(--accent-cyan)">${records.length}</div></div>
+      ${records.length > 0 ? `<div class="info-item"><div class="info-label">Latest</div><div class="info-value" style="font-size:11px">${fmtTime(records[records.length-1]?.equipment_time)}</div></div>` : ''}
+    </div>
+  `;
+  if (records.length === 0) {
+    document.getElementById('histTableWrap').innerHTML = '<div class="empty-state" style="height:200px"><div class="empty-icon">&#128202;</div><span>No records found</span></div>';
+    return;
+  }
+  const tableHtml = `
+    <div class="table-wrapper">
+      <table class="data-table">
+        <thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+        <tbody>
+          ${records.map(r => {
+            const cells = rowFn(r);
+            return `<tr>${cells.map((c, i) => {
+              let cls = '';
+              if (headers[i] === 'Value') cls = ' class="value-cell"';
+              else if (headers[i] === 'Time') cls = ' class="time-cell"';
+              else if (headers[i] === 'Parameter' || headers[i] === 'Event' || headers[i] === 'Exception') cls = ' class="param-cell"';
+              return `<td${cls}>${c}</td>`;
+            }).join('')}</tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+  document.getElementById('histTableWrap').innerHTML = tableHtml;
+}
+
+// ============================================================
+// Status refresh
+// ============================================================
+async function refreshStatus() {
+  const equipment_name = state.connectedEquipment || '';
+  if (!equipment_name) return;
+  try {
+    const resp = await apiFetch(`/api/connections/${encodeURIComponent(equipment_name)}/consumer/status`);
+    if (resp.status === 'ok') renderConsumerStatus(resp.data);
+  } catch (e) {}
+}
+
+// ============================================================
+// Helpers
+// ============================================================
+async function apiFetch(url, options = {}) {
+  const resp = await fetch(url, options);
+  const data = await resp.json();
+  return data;
+}
+
+function buildQs(params) {
+  const parts = [];
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== null && v !== undefined && v !== '') {
+      parts.push(`${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
+    }
+  }
+  return parts.join('&');
+}
+
+function fmtTime(iso) {
+  if (!iso) return '-';
+  try {
+    const d = new Date(iso);
+    return d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }) +
+      '.' + String(d.getMilliseconds()).padStart(3, '0');
+  } catch { return iso; }
+}
+
+function fmtNum(v) {
+  if (v === null || v === undefined) return '-';
+  return typeof v === 'number' ? v.toFixed(4) : v;
+}
+
+function showAlert(id, type, msg) {
+  const el = document.getElementById(id);
+  el.className = `alert alert-${type} show`;
+  el.textContent = msg;
+}
+
+function hideAlert(id) {
+  const el = document.getElementById(id);
+  el.className = 'alert';
+}
+
+// ============================================================
+// Init
+// ============================================================
+document.addEventListener('DOMContentLoaded', () => {
+  initWebSocket();
+  startLivePoll();
+
+  // Try to restore connections on load
+  apiFetch('/api/connections').then(resp => {
+    if (resp.status === 'ok' && resp.data && resp.data.length > 0) {
+      const active = resp.data.filter(c => c.connected);
+      if (active.length > 0) {
+        state.connected = true;
+        state.connectedEquipment = active[0].equipment_name;
+        document.getElementById('connBadge').textContent = 'CONNECTED';
+        document.getElementById('connBadge').className = 'conn-badge connected';
+        document.getElementById('btnDisconnect').disabled = false;
+        document.getElementById('btnConnect').textContent = 'Reconnect';
+        renderConnectionList(resp.data);
+        showSessionInfo(active);
+      }
+    }
+  }).catch(() => {});
+});
+</script>
+</body>
+</html>

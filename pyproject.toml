@@ -6,6 +6,8 @@ requires-python = ">=3.11"
 dependencies = [
   "grpcio>=1.64",
   "grpcio-tools>=1.64",
+  "fastapi>=0.111",
+  "uvicorn[standard]>=0.29",
 ]
 
 [dependency-groups]

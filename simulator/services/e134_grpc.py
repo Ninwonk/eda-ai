@@ -260,7 +260,7 @@ def _report(record: GeneratedRecord, timestamp: Timestamp):
                 description=str(record.attributes.get("description", record.name)),
                 exception_time=timestamp,
                 severity=3,
-                state=e134_pb2.SET_STATE if record.value else e134_pb2.CLEARED_STATE,
+                state=e134_pb2.SET_STATE if record.value else e134_pb2.CLEAR_STATE,
                 parameter_values=[_parameter_value(record.value)],
             )
         )
