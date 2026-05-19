@@ -14,6 +14,8 @@ package "AI / User Layer" {
 
 package "Adapter Layer" {
   component "MCP Adapter\nmcp-server" as MCP
+  component "SDK Demo Web App\nconnect / DCP / DCR / history query" as SDKWeb
+  component "Simulator Demo Web App\nruntime diagnostics" as SimWeb
   component "GovernedEdaService\nshared policy / approval / audit" as Governance
   component "Policy Engine\nread / write / admin governance" as Policy
   component "Governance Audit Sink" as McpAudit
@@ -73,6 +75,9 @@ User --> Agent
 
 AIClient --> MCP : MCP tools/resources
 MCP --> Governance
+User --> SDKWeb
+User --> SimWeb
+SDKWeb --> Governance : SDK facade API
 FutureAdapters --> Governance
 Agent --> Governance : direct Python import
 Governance --> Policy
@@ -111,6 +116,10 @@ E134 --> E134Consumer : ConsumerDataCollectionUsageStream\nConsumerDataCollectio
 E125 --> E125Consumer : metadata revision notifications over mTLS
 
 SimServer --> E132
+SimWeb --> ModelStore : diagnostics snapshot API
+SimWeb --> SimEngine : current values / run records
+SimWeb --> E132 : session debug
+SimWeb --> E134 : DCP debug
 E132 --> Auth
 Auth --> AclStore
 Auth --> SimAudit

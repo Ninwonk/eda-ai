@@ -17,6 +17,8 @@ flowchart TD
     %% Adapter layer
     subgraph L3[Adapter Layer]
         MCP[MCP Adapter<br/>mcp-server]
+        SDKWeb[SDK Demo Web App<br/>connect / DCP / DCR / history query]
+        SimWeb[Simulator Demo Web App<br/>runtime diagnostics]
         Governance[GovernedEdaService<br/>shared policy / approval / audit]
         Policy[Policy Engine<br/>read / write / admin governance]
         McpAudit[Governance Audit Sink]
@@ -80,6 +82,9 @@ flowchart TD
 
     AIClient -->|MCP tools/resources| MCP
     MCP --> Governance
+    User --> SDKWeb
+    User --> SimWeb
+    SDKWeb -->|SDK facade API| Governance
     FutureAdapters --> Governance
     Agent -->|direct Python import| Governance
     Governance --> Policy
@@ -119,6 +124,10 @@ flowchart TD
 
     %% Simulator internals
     SimServer --> E132
+    SimWeb -->|diagnostics snapshot API| ModelStore
+    SimWeb -->|current values / run records| SimEngine
+    SimWeb -->|session debug| E132
+    SimWeb -->|DCP debug| E134
     E132 --> Auth
     Auth --> AclStore
     Auth --> SimAudit

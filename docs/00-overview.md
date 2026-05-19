@@ -12,6 +12,7 @@
 > - [08-compatibility-profile.md](08-compatibility-profile.md) — Part 8: Compatibility Profile
 > - [09-semi-conformance-matrix.md](09-semi-conformance-matrix.md) — Part 9: SEMI Conformance Matrix
 > - [10-sdk-contract.md](10-sdk-contract.md) — Part 10: Language-Neutral SDK Contract
+> - [11-web-demo-apps.md](11-web-demo-apps.md) — Part 11: Demo Web Applications
 
 ## 1. Background
 
@@ -42,7 +43,7 @@ The first production baseline covers three pieces:
 | Observability | Structured logs, audit logs, metrics, health/readiness endpoints, stream lag, queue depth, auth failure, and DCP performance telemetry |
 | Compliance | Proto compatibility tests, E164 conformance tests, security/authorization tests, and interoperability-oriented integration tests |
 
-The project is divided into ten parts:
+The project is divided into eleven parts:
 
 - **Part 1 — EDA Server Simulator**: A Python-based simulator that implements the EDA gRPC services, enabling development and testing without physical equipment. → See [01-eda-server-simulator.md](01-eda-server-simulator.md)
 - **Part 2 — Python SDK Reference Implementation**: A protocol-agnostic Python SDK that implements the language-neutral SDK contract. → See [02-eda-sdk.md](02-eda-sdk.md)
@@ -54,6 +55,7 @@ The project is divided into ten parts:
 - **Part 8 — Compatibility Profile**: The profile model that separates strict SEMI behavior, simulator extensions, vendor compatibility, and local development. → See [08-compatibility-profile.md](08-compatibility-profile.md)
 - **Part 9 — SEMI Conformance Matrix**: The standard-by-standard checklist used to verify simulator, SDK, adapter, and profile behavior against the selected SEMI freeze/version set. → See [09-semi-conformance-matrix.md](09-semi-conformance-matrix.md)
 - **Part 10 — Language-Neutral SDK Contract**: The required service surface, behavior, lifecycle, data, governance, and conformance contract for Python, C#, C++, and future SDKs. → See [10-sdk-contract.md](10-sdk-contract.md)
+- **Part 11 — Demo Web Applications**: Simulator-side diagnostics UI and SDK-side EDA demo UI for connecting to simulator gRPC endpoints, managing DCPs, displaying DCRs, and querying in-memory history. → See [11-web-demo-apps.md](11-web-demo-apps.md)
 
 The implementation roadmap is intentionally staged. The first deliverable is an interoperability baseline, followed by secure, reliable, and AI-governed baselines. This prevents the production-grade target from forcing every security, storage, governance, and failure-recovery concern into the first implementation increment.
 
@@ -69,6 +71,8 @@ The first MVP is a smallest useful end-to-end loop, not the final production bas
 Module-local MVP and delivery plans live under each module's `docs/` folder.
 
 The cross-module E2E validation path is defined in [phase1-e2e-validation.md](phase1-e2e-validation.md).
+
+The simulator and SDK demo web applications are defined in [11-web-demo-apps.md](11-web-demo-apps.md).
 
 ## 2. SEMI EDA Standards Overview
 
@@ -238,7 +242,8 @@ eda-ai-project/
 │   ├── 07-governance-contract.md    # Shared AI-facing policy, approval, rate-limit, audit contract
 │   ├── 08-compatibility-profile.md  # Strict, simulator, vendor, and local-dev profiles
 │   ├── 09-semi-conformance-matrix.md # Standard-by-standard conformance checklist
-│   └── 10-sdk-contract.md           # Language-neutral SDK contract
+│   ├── 10-sdk-contract.md           # Language-neutral SDK contract
+│   └── 11-web-demo-apps.md          # Simulator and SDK demo web app design
 ├── pdfs/                            # SEMI standard reference PDFs
 ├── simulator/                       # Part 1 — EDA Server Simulator
 │   ├── docs/                        # Module-local MVP and delivery plans
@@ -265,6 +270,9 @@ eda-ai-project/
 │   │   ├── parameter_simulator.py
 │   │   ├── event_generator.py
 │   │   └── scenario_runner.py
+│   ├── web/                         # Simulator diagnostics demo web app
+│   │   ├── backend/
+│   │   └── frontend/
 │   ├── config/                      # Equipment configuration files
 │   │   └── default_equipment.yaml
 │   ├── server.py                    # Main server entry point
@@ -284,6 +292,9 @@ eda-ai-project/
 │   │   │   ├── governance/          # Shared policy engine implementation
 │   │   │   ├── models/              # Python domain model classes
 │   │   │   └── transforms/          # Protobuf ↔ domain model converters
+│   │   ├── web/                     # SDK demo web app
+│   │   │   ├── backend/
+│   │   │   └── frontend/
 │   │   ├── config/
 │   │   │   └── default_config.yaml
 │   │   ├── pyproject.toml

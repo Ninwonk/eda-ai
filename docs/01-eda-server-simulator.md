@@ -12,6 +12,7 @@
 > - [08-compatibility-profile.md](08-compatibility-profile.md) — Compatibility Profile
 > - [09-semi-conformance-matrix.md](09-semi-conformance-matrix.md) — SEMI Conformance Matrix
 > - [10-sdk-contract.md](10-sdk-contract.md) — Language-Neutral SDK Contract
+> - [11-web-demo-apps.md](11-web-demo-apps.md) — Demo Web Applications
 
 ## 3.1 Objective
 
@@ -22,6 +23,8 @@ The simulator is the authoritative equipment-side state owner for sessions and D
 The simulator models a **Hybrid Bonding (Chip-to-Wafer)** equipment — a next-generation advanced packaging tool that performs direct Cu-Cu and dielectric-dielectric bonding. The simulated model focuses on two core modules: the Equipment Front-End Module (EFEM) for wafer handling and the Bonding Module for die-level chip-to-wafer bonding, providing a representative set of subsystems and parameters for validating the full EDA interface stack.
 
 Phase 1 is intentionally smaller than the full simulator target. It implements full MVP access control, user authentication, ACL checks, and in-memory session/DCP authority, then pushes representative DCR/event/exception data to the SDK. Durable simulator persistence is represented by a reserved persistence port in Phase 1 and implemented in later phases. The detailed Phase 1 plan is maintained in [../simulator/docs/phase1-smallest-mvp.md](../simulator/docs/phase1-smallest-mvp.md), and the staged delivery plan is maintained in [../simulator/docs/delivery-roadmap.md](../simulator/docs/delivery-roadmap.md).
+
+The simulator-side demo web application is a diagnostics surface over this runtime state and is designed in [11-web-demo-apps.md](11-web-demo-apps.md).
 
 ## 3.2 Technology Stack
 

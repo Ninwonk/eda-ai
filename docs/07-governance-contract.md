@@ -12,6 +12,7 @@
 > - [08-compatibility-profile.md](08-compatibility-profile.md) - Compatibility Profile
 > - [09-semi-conformance-matrix.md](09-semi-conformance-matrix.md) - SEMI Conformance Matrix
 > - [10-sdk-contract.md](10-sdk-contract.md) - Language-Neutral SDK Contract
+> - [11-web-demo-apps.md](11-web-demo-apps.md) - Demo Web Applications
 
 ## 9.1 Objective
 
