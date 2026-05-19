@@ -581,7 +581,7 @@
     <div class="logo">E</div>
     <div>
       <h1>EDA SDK Demo</h1>
-      <span>SEMI E125/E132/E134 Operator Console - Phase 1</span>
+      <span>SEMI E125/E132/E134 Operator Console - Phase 2</span>
     </div>
   </div>
   <div class="header-status">
@@ -596,6 +596,7 @@
 <div class="tabs">
   <div class="tab active" onclick="switchTab('connection')">Connection</div>
   <div class="tab" onclick="switchTab('dcps')">DCPs</div>
+  <div class="tab" onclick="switchTab('metadata')">Metadata ✦</div>
   <div class="tab" onclick="switchTab('live')">Live Stream</div>
   <div class="tab" onclick="switchTab('history')">History</div>
   <div class="tab" onclick="switchTab('status')">Status</div>
@@ -605,8 +606,8 @@
 
   <!-- Connection Tab -->
   <div class="panel active" id="panel-connection">
-    <div style="background:rgba(255,152,0,0.1);border:1px solid rgba(255,152,0,0.4);color:#ffcc02;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:12px;">
-      <strong>&#9888; Phase 1 &mdash; In-memory mode:</strong> SDK history and session state are held in process memory only. Restarting the SDK or simulator clears all state.
+    <div style="background:rgba(0,180,216,0.08);border:1px solid rgba(0,180,216,0.3);color:#80d8ff;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:12px;">
+      <strong>&#10003; Phase 2 &mdash; Extended metadata &amp; governance:</strong> SDK exposes full E125 metadata (structure, parameters, units, type definitions). Governance layer enforces query bounds and approval flows for DCP writes.
     </div>
     <div class="card">
       <div class="card-title">Equipment Connection</div>
@@ -712,6 +713,39 @@
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Metadata Tab (Phase 2) -->
+  <div class="panel" id="panel-metadata">
+    <div class="card">
+      <div class="card-title">Metadata Revision</div>
+      <div id="metaRevision" style="color:var(--text-muted);font-size:12px">Connect to equipment first.</div>
+    </div>
+    <div class="two-col">
+      <div class="card">
+        <div class="card-title">Equipment Structure</div>
+        <div id="metaStructure" style="color:var(--text-muted);font-size:12px">–</div>
+      </div>
+      <div class="card">
+        <div class="card-title">Units</div>
+        <div id="metaUnits" style="color:var(--text-muted);font-size:12px">–</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">Parameters</div>
+      <div id="metaParams">
+        <div class="empty-state" style="height:120px"><div class="empty-icon">&#128204;</div><span>Not loaded</span></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">Type Definitions</div>
+      <div id="metaTypes">
+        <div class="empty-state" style="height:80px"><span>Not loaded</span></div>
+      </div>
+    </div>
+    <div style="text-align:right;margin-top:8px">
+      <button class="btn btn-primary btn-sm" onclick="loadMetadataTab()">Load / Refresh Metadata</button>
     </div>
   </div>
 
@@ -837,8 +871,8 @@
 
   <!-- Status Tab -->
   <div class="panel" id="panel-status">
-    <div style="background:rgba(255,152,0,0.1);border:1px solid rgba(255,152,0,0.4);color:#ffcc02;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:16px;">
-      <strong>&#9888; In-memory mode (Phase 1):</strong> SDK history is stored in process memory only. Restarting the SDK clears all received records. No data is persisted to disk.
+    <div style="background:rgba(0,180,216,0.08);border:1px solid rgba(0,180,216,0.3);color:#80d8ff;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:16px;">
+      <strong>&#10003; Phase 2 &mdash; Governance active:</strong> GovernedEdaService enforces query bounds (max 24 h time range, max 5000 records). DCP writes require approval when policy is set. All operations emit audit events.
     </div>
     <div class="stats-row" id="statusStats">
       <div class="stat-card"><div class="stat-value" id="statData">-</div><div class="stat-label">Data Records</div></div>
@@ -887,13 +921,14 @@ const state = {
 // ============================================================
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach((t, i) => {
-    const names = ['connection','dcps','live','history','status'];
+    const names = ['connection','dcps','metadata','live','history','status'];
     t.classList.toggle('active', names[i] === name);
   });
   document.querySelectorAll('.panel').forEach(p => {
     p.classList.toggle('active', p.id === 'panel-' + name);
   });
   if (name === 'dcps' && state.connected) refreshDcps();
+  if (name === 'metadata' && state.connected) loadMetadataTab();
   if (name === 'status' && state.connected) refreshStatus();
 }
 
@@ -1403,6 +1438,108 @@ function renderHistResult(resp, title, headers, rowFn) {
     </div>
   `;
   document.getElementById('histTableWrap').innerHTML = tableHtml;
+}
+
+// ============================================================
+// Metadata Tab (Phase 2)
+// ============================================================
+async function loadMetadataTab() {
+  const eq = state.connectedEquipment || document.getElementById('fEquipmentName').value.trim() || 'HB-C2W-9000-A';
+  const enc = encodeURIComponent(eq);
+
+  // Revision
+  try {
+    const rev = await apiFetch(`/api/connections/${enc}/metadata/revision`);
+    const d = rev.status === 'ok' ? rev.data : null;
+    document.getElementById('metaRevision').innerHTML = d
+      ? `<div class="conn-info-grid">
+          <div class="info-item"><div class="info-label">Revision</div><div class="info-value" style="color:var(--accent-cyan)">${d.revision || '–'}</div></div>
+          <div class="info-item"><div class="info-label">Confidence</div><div class="info-value">${d.confidence || '–'}</div></div>
+          <div class="info-item"><div class="info-label">Source</div><div class="info-value">${d.source || '–'}</div></div>
+          <div class="info-item"><div class="info-label">Equipment</div><div class="info-value">${d.equipment_name || eq}</div></div>
+         </div>`
+      : `<span style="color:var(--accent-red)">${rev.error?.message || 'Failed'}</span>`;
+  } catch (e) {
+    document.getElementById('metaRevision').textContent = 'Error: ' + e.message;
+  }
+
+  // Structure
+  try {
+    const s = await apiFetch(`/api/connections/${enc}/metadata/structure`);
+    const d = s.status === 'ok' ? s.data : null;
+    document.getElementById('metaStructure').innerHTML = d
+      ? `<div class="conn-info-grid">
+          <div class="info-item"><div class="info-label">Node ID</div><div class="info-value" style="color:var(--accent-cyan)">${d.node_id}</div></div>
+          <div class="info-item"><div class="info-label">Name</div><div class="info-value">${d.name}</div></div>
+          <div class="info-item"><div class="info-label">Type</div><div class="info-value">${d.node_type || '–'}</div></div>
+          <div class="info-item"><div class="info-label">Description</div><div class="info-value" style="font-size:11px">${d.description || '–'}</div></div>
+         </div>`
+      : `<span style="color:var(--accent-red)">${s.error?.message || 'Failed'}</span>`;
+  } catch (e) {
+    document.getElementById('metaStructure').textContent = 'Error: ' + e.message;
+  }
+
+  // Units
+  try {
+    const u = await apiFetch(`/api/connections/${enc}/metadata/units`);
+    const units = u.status === 'ok' ? u.data : [];
+    document.getElementById('metaUnits').innerHTML = units.length === 0
+      ? '<span style="color:var(--text-muted)">No units</span>'
+      : units.map(u => `<div style="display:flex;gap:8px;padding:4px 0;border-bottom:1px solid var(--border)">
+          <span style="color:var(--accent-blue);font-family:monospace;min-width:40px">${u.unit_id}</span>
+          <span style="color:var(--text-secondary);font-size:11px">${u.description || ''}</span>
+         </div>`).join('');
+  } catch (e) {
+    document.getElementById('metaUnits').textContent = 'Error: ' + e.message;
+  }
+
+  // Parameters
+  try {
+    const p = await apiFetch(`/api/connections/${enc}/metadata/parameters`);
+    const params = p.status === 'ok' ? p.data : [];
+    if (params.length === 0) {
+      document.getElementById('metaParams').innerHTML = '<div class="empty-state" style="height:80px"><span>No parameters</span></div>';
+    } else {
+      document.getElementById('metaParams').innerHTML = `
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead><tr><th>Parameter ID</th><th>Name</th><th>Unit</th><th>Type</th><th>Description</th></tr></thead>
+            <tbody>${params.map(p => `<tr>
+              <td class="param-cell">${p.parameter_id}</td>
+              <td>${p.name || p.parameter_id}</td>
+              <td style="color:var(--accent-cyan)">${p.unit_id || '–'}</td>
+              <td style="color:var(--text-muted)">${p.type_id || '–'}</td>
+              <td style="color:var(--text-muted);font-size:10px">${p.description || '–'}</td>
+            </tr>`).join('')}</tbody>
+          </table>
+        </div>`;
+    }
+  } catch (e) {
+    document.getElementById('metaParams').innerHTML = '<div style="color:var(--accent-red)">Error: ' + e.message + '</div>';
+  }
+
+  // Type Definitions
+  try {
+    const t = await apiFetch(`/api/connections/${enc}/metadata/types`);
+    const types = t.status === 'ok' ? t.data : [];
+    if (types.length === 0) {
+      document.getElementById('metaTypes').innerHTML = '<div class="empty-state" style="height:60px"><span>No type definitions</span></div>';
+    } else {
+      document.getElementById('metaTypes').innerHTML = `
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead><tr><th>Type ID</th><th>Category</th><th>Description</th></tr></thead>
+            <tbody>${types.map(t => `<tr>
+              <td class="param-cell">${t.type_id}</td>
+              <td style="color:var(--accent-cyan)">${t.category || '–'}</td>
+              <td style="color:var(--text-muted);font-size:10px">${t.description || '–'}</td>
+            </tr>`).join('')}</tbody>
+          </table>
+        </div>`;
+    }
+  } catch (e) {
+    document.getElementById('metaTypes').innerHTML = '<div style="color:var(--accent-red)">Error: ' + e.message + '</div>';
+  }
 }
 
 // ============================================================

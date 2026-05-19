@@ -93,10 +93,10 @@ class DefineDcpRequest(BaseModel):
 
 
 def create_app() -> FastAPI:
-    from web.controllers import ConnectionController, DcpController, HistoryController
+    from web.controllers import ConnectionController, DcpController, HistoryController, MetadataController
     from web.live_bridge import LiveUpdateBridge
 
-    app = FastAPI(title="EDA SDK Web API", version="1.0.0")
+    app = FastAPI(title="EDA SDK Web API", version="2.0.0")
 
     def _get_sdk() -> EdaService | None:
         return _sdk_registry.get()
@@ -104,6 +104,7 @@ def create_app() -> FastAPI:
     conn_ctrl = ConnectionController(_get_sdk)
     dcp_ctrl = DcpController(_get_sdk)
     hist_ctrl = HistoryController(_get_sdk)
+    meta_ctrl = MetadataController(_get_sdk)
     bridge = LiveUpdateBridge(_get_sdk, interval_seconds=2.0)
 
     # ------------------------------------------------------------------
@@ -166,6 +167,35 @@ def create_app() -> FastAPI:
     @app.get("/api/connections/{equipment_name}/consumer/status")
     async def get_consumer_status(equipment_name: str, request_id: str = "") -> JSONResponse:
         result = await conn_ctrl.get_consumer_status(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    # ------------------------------------------------------------------
+    # Metadata endpoints (Phase 2)
+    # ------------------------------------------------------------------
+
+    @app.get("/api/connections/{equipment_name}/metadata/structure")
+    async def get_metadata_structure(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await meta_ctrl.get_structure(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    @app.get("/api/connections/{equipment_name}/metadata/parameters")
+    async def get_metadata_parameters(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await meta_ctrl.get_parameters(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    @app.get("/api/connections/{equipment_name}/metadata/units")
+    async def get_metadata_units(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await meta_ctrl.get_units(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    @app.get("/api/connections/{equipment_name}/metadata/types")
+    async def get_metadata_types(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await meta_ctrl.get_type_definitions(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    @app.get("/api/connections/{equipment_name}/metadata/revision")
+    async def get_metadata_revision(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await meta_ctrl.get_revision(equipment_name, request_id or None)
         return JSONResponse(result)
 
     # ------------------------------------------------------------------

@@ -27,6 +27,19 @@ from eda_sdk.models.records import (
     NotificationRecord,
     PlanDefinition,
 )
+from eda_sdk.models.metadata import (
+    EquipmentMetadata,
+    EquipmentNode,
+    EventDef,
+    ExceptionDef,
+    MetadataRevisionStatus,
+    NodeDescription,
+    ParameterDef,
+    SemiObjectTypeDef,
+    StateMachineDef,
+    TypeDef,
+    UnitDef,
+)
 from eda_sdk.store.persistence import InMemorySdkPersistence, SdkPersistencePort
 
 logger = logging.getLogger(__name__)
@@ -221,6 +234,98 @@ class EdaService:
 
     async def query_notifications(self, query: NotificationQuery) -> list[NotificationRecord]:
         return await self._store.query_notifications(query)
+
+    # ------------------------------------------------------------------
+    # Phase 2: E125 metadata methods (typed domain objects)
+    # ------------------------------------------------------------------
+
+    async def get_equipment_structure(
+        self, equipment_name: str | None = None
+    ) -> EquipmentNode:
+        return self._e125_client.get_equipment_structure(
+            equipment_name or DEFAULT_EQUIPMENT_NAME,
+            session_id=self._session_id,
+        )
+
+    async def get_node_descriptions(
+        self,
+        equipment_name: str | None = None,
+        node_ids: list[str] | None = None,
+    ) -> list[NodeDescription]:
+        return self._e125_client.get_node_descriptions(
+            equipment_name or DEFAULT_EQUIPMENT_NAME,
+            session_id=self._session_id,
+            node_ids=node_ids,
+        )
+
+    async def get_parameters_metadata(
+        self, equipment_name: str | None = None
+    ) -> list[ParameterDef]:
+        return self._e125_client.get_parameters(
+            equipment_name or DEFAULT_EQUIPMENT_NAME,
+            session_id=self._session_id,
+        )
+
+    async def get_events_metadata(
+        self, equipment_name: str | None = None
+    ) -> list[EventDef]:
+        return self._e125_client.get_events(
+            equipment_name or DEFAULT_EQUIPMENT_NAME,
+            session_id=self._session_id,
+        )
+
+    async def get_exceptions_metadata(
+        self, equipment_name: str | None = None
+    ) -> list[ExceptionDef]:
+        return self._e125_client.get_exceptions(
+            equipment_name or DEFAULT_EQUIPMENT_NAME,
+            session_id=self._session_id,
+        )
+
+    async def get_type_definitions(
+        self, equipment_name: str | None = None
+    ) -> list[TypeDef]:
+        return self._e125_client.get_type_definitions(
+            equipment_name or DEFAULT_EQUIPMENT_NAME,
+            session_id=self._session_id,
+        )
+
+    async def get_units(
+        self, equipment_name: str | None = None
+    ) -> list[UnitDef]:
+        return self._e125_client.get_units(
+            equipment_name or DEFAULT_EQUIPMENT_NAME,
+            session_id=self._session_id,
+        )
+
+    async def get_semi_object_types(
+        self, equipment_name: str | None = None
+    ) -> list[SemiObjectTypeDef]:
+        return self._e125_client.get_semi_object_types(
+            equipment_name or DEFAULT_EQUIPMENT_NAME,
+            session_id=self._session_id,
+        )
+
+    async def get_latest_metadata_revision(
+        self, equipment_name: str | None = None
+    ) -> MetadataRevisionStatus:
+        return self._e125_client.get_latest_metadata_revision(
+            equipment_name or DEFAULT_EQUIPMENT_NAME,
+            session_id=self._session_id,
+        )
+
+    async def get_metadata_status(
+        self, equipment_name: str | None = None
+    ) -> MetadataRevisionStatus:
+        return await self.get_latest_metadata_revision(equipment_name)
+
+    async def get_full_metadata(
+        self, equipment_name: str | None = None
+    ) -> EquipmentMetadata:
+        return self._e125_client.get_full_metadata(
+            equipment_name or DEFAULT_EQUIPMENT_NAME,
+            session_id=self._session_id,
+        )
 
     def _require_e134_client(self) -> E134GrpcClient:
         if self._e134_client is None:

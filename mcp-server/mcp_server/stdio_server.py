@@ -2,20 +2,32 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from eda_sdk.service import EdaService
 from mcp_server.adapter import EdaMcpAdapter, McpAdapterError
+from mcp_server.config import DEFAULT_CONFIG, OPERATOR_CONFIG
 from simulator import Phase1Simulator
 from simulator.services.grpc_runtime import Phase1GrpcServer
+
+try:
+    from eda_sdk.governance.governed_service import GovernancePolicy, GovernedEdaService
+    _GOVERNANCE_AVAILABLE = True
+except ImportError:
+    _GOVERNANCE_AVAILABLE = False
 
 
 JsonRpcTool = Callable[..., Awaitable[dict[str, Any]]]
 
+# ---------------------------------------------------------------------------
+# Tool descriptions
+# ---------------------------------------------------------------------------
 
 TOOL_DESCRIPTIONS: dict[str, str] = {
+    # Phase 1 read_queries
     "eda_list_connections": "List all equipment connections managed by the EDA SDK.",
     "eda_get_consumer_status": "Inspect the EDA Consumer receive health: record counts, last received timestamps.",
     "eda_query_collected_data": (
@@ -26,55 +38,231 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "eda_query_events": "Retrieve historical equipment events (state changes, process events) within a time range.",
     "eda_query_exceptions": "Retrieve historical equipment exceptions and alarms within a time range.",
     "eda_query_notifications": "Retrieve historical DCP or session notifications within a time range.",
+    # Phase 2 connection
+    "eda_connect": "Connect to equipment by establishing an E132 session with the given credentials.",
+    "eda_disconnect": "Disconnect from equipment and close the current E132 session.",
+    "eda_health_check": "Check whether the SDK is connected and the equipment is reachable.",
+    "eda_get_equipment_info": "Return combined connection and health information for the equipment.",
+    "eda_discover_interfaces": "Discover the E125/E132/E134 gRPC interface endpoints for the equipment.",
+    # Phase 2 metadata
+    "eda_get_equipment_structure": "Return the SEMI E125 equipment hierarchy (equipment/module/subsystem nodes).",
+    "eda_get_parameters": "Return all parameter definitions (ID, type, unit, description) for the equipment.",
+    "eda_get_events": "Return all simple event definitions for the equipment.",
+    "eda_get_exceptions_metadata": "Return all exception (alarm) definitions with severity for the equipment.",
+    "eda_get_type_definitions": "Return SEMI scalar/complex type definitions used by this equipment.",
+    "eda_get_units": "Return all unit definitions (ID, symbol, description) used by this equipment.",
+    "eda_get_metadata_revision": "Return the latest E125 metadata revision and confidence status.",
+    # Phase 2 dcp_read
+    "eda_list_defined_plans": "List all defined Data Collection Plan IDs.",
+    "eda_list_active_plans": "List currently active Data Collection Plan IDs.",
+    "eda_get_plan_definition": "Return full definition for a given plan ID.",
+    "eda_get_current_performance_status": "Return consumer status combined with list of active plans.",
+    # Phase 2 dcp_write (operator profile)
+    "eda_define_collection_plan": "Define a new Data Collection Plan. Requires operator profile.",
+    "eda_activate_plan": "Activate an existing plan by ID. Requires operator profile.",
+    "eda_deactivate_plan": "Deactivate an active plan by ID. Requires operator profile.",
+    "eda_delete_plan": "Delete a plan by ID (deactivates first if active). Requires operator profile.",
 }
 
+# ---------------------------------------------------------------------------
+# Tool input schemas
+# ---------------------------------------------------------------------------
+
+_EQ_PARAM = {"type": "string", "description": "Equipment identifier (e.g. 'HB-C2W-9000-A'). Optional."}
+_START_PARAM = {"type": "string", "format": "date-time", "description": "ISO 8601 start timestamp."}
+_END_PARAM = {"type": "string", "format": "date-time", "description": "ISO 8601 end timestamp."}
+_LIMIT_PARAM = {"type": "integer", "description": "Maximum number of records to return."}
+_TIME_BASIS_PARAM = {"type": "string", "enum": ["equipment_time", "received_at"], "description": "Time basis for ordering results."}
 
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
+    # read_queries
     "eda_list_connections": {"type": "object", "properties": {}, "additionalProperties": False},
     "eda_get_consumer_status": {
         "type": "object",
-        "properties": {"equipment_name": {"type": "string", "description": "Equipment identifier (e.g. 'HB-C2W-9000-A'). Optional; omit to query all connected equipment."}},
+        "properties": {"equipment_name": _EQ_PARAM},
         "additionalProperties": False,
     },
     "eda_query_collected_data": {
         "type": "object",
         "properties": {
-            "equipment_name": {"type": "string", "description": "Equipment identifier (e.g. 'HB-C2W-9000-A'). Optional; omit to query all connected equipment."},
+            "equipment_name": _EQ_PARAM,
             "plan_id": {"type": "string"},
             "parameter_names": {"type": "array", "items": {"type": "string"}},
-            "start_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-01T00:00:00Z)"},
-            "end_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-02T00:00:00Z)"},
+            "start_time": _START_PARAM,
+            "end_time": _END_PARAM,
+            "time_basis": _TIME_BASIS_PARAM,
+            "limit": _LIMIT_PARAM,
         },
         "additionalProperties": False,
     },
     "eda_query_events": {
         "type": "object",
         "properties": {
-            "equipment_name": {"type": "string", "description": "Equipment identifier (e.g. 'HB-C2W-9000-A'). Optional; omit to query all connected equipment."},
+            "equipment_name": _EQ_PARAM,
             "event_name": {"type": "string"},
-            "start_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-01T00:00:00Z)"},
-            "end_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-02T00:00:00Z)"},
+            "start_time": _START_PARAM,
+            "end_time": _END_PARAM,
+            "time_basis": _TIME_BASIS_PARAM,
+            "limit": _LIMIT_PARAM,
         },
         "additionalProperties": False,
     },
     "eda_query_exceptions": {
         "type": "object",
         "properties": {
-            "equipment_name": {"type": "string", "description": "Equipment identifier (e.g. 'HB-C2W-9000-A'). Optional; omit to query all connected equipment."},
+            "equipment_name": _EQ_PARAM,
             "severity": {"type": "string"},
-            "start_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-01T00:00:00Z)"},
-            "end_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-02T00:00:00Z)"},
+            "state": {"type": "string", "enum": ["set", "cleared"], "description": "Filter by alarm state."},
+            "start_time": _START_PARAM,
+            "end_time": _END_PARAM,
+            "time_basis": _TIME_BASIS_PARAM,
+            "limit": _LIMIT_PARAM,
         },
         "additionalProperties": False,
     },
     "eda_query_notifications": {
         "type": "object",
         "properties": {
-            "equipment_name": {"type": "string", "description": "Equipment identifier (e.g. 'HB-C2W-9000-A'). Optional; omit to query all connected equipment."},
+            "equipment_name": _EQ_PARAM,
             "notification_type": {"type": "string"},
-            "start_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-01T00:00:00Z)"},
-            "end_time": {"type": "string", "format": "date-time", "description": "ISO 8601 timestamp (e.g. 2024-01-02T00:00:00Z)"},
+            "plan_id": {"type": "string"},
+            "start_time": _START_PARAM,
+            "end_time": _END_PARAM,
+            "time_basis": _TIME_BASIS_PARAM,
+            "limit": _LIMIT_PARAM,
         },
+        "additionalProperties": False,
+    },
+    # connection
+    "eda_connect": {
+        "type": "object",
+        "properties": {
+            "equipment_name": {"type": "string"},
+            "principal_id": {"type": "string"},
+            "password": {"type": "string"},
+        },
+        "required": ["equipment_name", "principal_id", "password"],
+        "additionalProperties": False,
+    },
+    "eda_disconnect": {
+        "type": "object",
+        "properties": {"equipment_name": {"type": "string"}},
+        "required": ["equipment_name"],
+        "additionalProperties": False,
+    },
+    "eda_health_check": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM},
+        "additionalProperties": False,
+    },
+    "eda_get_equipment_info": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM},
+        "additionalProperties": False,
+    },
+    "eda_discover_interfaces": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM},
+        "additionalProperties": False,
+    },
+    # metadata
+    "eda_get_equipment_structure": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM},
+        "additionalProperties": False,
+    },
+    "eda_get_parameters": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM},
+        "additionalProperties": False,
+    },
+    "eda_get_events": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM},
+        "additionalProperties": False,
+    },
+    "eda_get_exceptions_metadata": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM},
+        "additionalProperties": False,
+    },
+    "eda_get_type_definitions": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM},
+        "additionalProperties": False,
+    },
+    "eda_get_units": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM},
+        "additionalProperties": False,
+    },
+    "eda_get_metadata_revision": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM},
+        "additionalProperties": False,
+    },
+    # dcp_read
+    "eda_list_defined_plans": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM},
+        "additionalProperties": False,
+    },
+    "eda_list_active_plans": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM},
+        "additionalProperties": False,
+    },
+    "eda_get_plan_definition": {
+        "type": "object",
+        "properties": {
+            "plan_id": {"type": "string"},
+            "equipment_name": _EQ_PARAM,
+        },
+        "required": ["plan_id"],
+        "additionalProperties": False,
+    },
+    "eda_get_current_performance_status": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM},
+        "additionalProperties": False,
+    },
+    # dcp_write
+    "eda_define_collection_plan": {
+        "type": "object",
+        "properties": {
+            "plan_name": {"type": "string"},
+            "parameters": {"type": "array", "items": {"type": "string"}},
+            "sampling_interval_seconds": {"type": "number"},
+            "equipment_name": _EQ_PARAM,
+        },
+        "required": ["plan_name", "parameters", "sampling_interval_seconds"],
+        "additionalProperties": False,
+    },
+    "eda_activate_plan": {
+        "type": "object",
+        "properties": {
+            "plan_id": {"type": "string"},
+            "equipment_name": _EQ_PARAM,
+        },
+        "required": ["plan_id"],
+        "additionalProperties": False,
+    },
+    "eda_deactivate_plan": {
+        "type": "object",
+        "properties": {
+            "plan_id": {"type": "string"},
+            "equipment_name": _EQ_PARAM,
+        },
+        "required": ["plan_id"],
+        "additionalProperties": False,
+    },
+    "eda_delete_plan": {
+        "type": "object",
+        "properties": {
+            "plan_id": {"type": "string"},
+            "equipment_name": _EQ_PARAM,
+        },
+        "required": ["plan_id"],
         "additionalProperties": False,
     },
 }
@@ -96,21 +284,23 @@ class MinimalMcpStdioServer:
                     request_id,
                     {
                         "protocolVersion": "2024-11-05",
-                        "serverInfo": {"name": "eda-phase1-mcp-server", "version": "0.1.0"},
+                        "serverInfo": {"name": "eda-phase2-mcp-server", "version": "0.2.0"},
                         "capabilities": {"tools": {}},
                     },
                 )
             if method == "tools/list":
+                active_tools = self._tools.keys()
                 return self._response(
                     request_id,
                     {
                         "tools": [
                             {
                                 "name": name,
-                                "description": TOOL_DESCRIPTIONS.get(name, f"EDA read-only tool: {name}"),
-                                "inputSchema": schema,
+                                "description": TOOL_DESCRIPTIONS.get(name, f"EDA tool: {name}"),
+                                "inputSchema": TOOL_SCHEMAS.get(name, {"type": "object", "properties": {}}),
                             }
-                            for name, schema in TOOL_SCHEMAS.items()
+                            for name in active_tools
+                            if name in TOOL_SCHEMAS
                         ]
                     },
                 )
@@ -130,7 +320,7 @@ class MinimalMcpStdioServer:
                 )
             return self._error(request_id, -32601, f"method not found: {method}")
         except McpAdapterError as exc:
-            code = -32602 if exc.kind == "invalid_request" else -32000
+            code = -32602 if exc.kind in ("invalid_request", "bound_exceeded") else -32000
             return self._error(request_id, code, str(exc))
         except Exception as exc:
             return self._error(request_id, -32000, f"internal error: {type(exc).__name__}")
@@ -145,12 +335,28 @@ class MinimalMcpStdioServer:
 
 
 async def run_stdio() -> None:
+    operator_profile = os.environ.get("EDA_MCP_OPERATOR_PROFILE", "").lower() in ("1", "true", "yes")
+    config = OPERATOR_CONFIG if operator_profile else DEFAULT_CONFIG
+
     simulator = Phase1Simulator()
     grpc_server = Phase1GrpcServer(simulator)
     grpc_server.start()
     sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
     await sdk.start_phase1_default_collection(sampling_interval_seconds=1.0)
-    adapter = EdaMcpAdapter(sdk)
+
+    if _GOVERNANCE_AVAILABLE:
+        policy = GovernancePolicy(
+            max_time_range_hours=config.query_defaults.max_time_range_hours,
+            max_query_limit=config.query_defaults.max_limit,
+            default_query_limit=config.query_defaults.default_limit,
+            max_parameters_per_query=config.query_defaults.max_parameters_per_call,
+            require_approval_for_dcp_write=config.require_approval_for_dcp_write,
+        )
+        governed_sdk = GovernedEdaService(sdk, policy=policy)
+        adapter = EdaMcpAdapter(governed_sdk, config=config)
+    else:
+        adapter = EdaMcpAdapter(sdk, config=config)
+
     server = MinimalMcpStdioServer(adapter)
     try:
         while line := await asyncio.to_thread(sys.stdin.readline):

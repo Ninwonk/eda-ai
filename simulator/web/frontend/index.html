@@ -476,7 +476,7 @@
     </svg>
     <span class="header-title">EDA Simulator</span>
   </div>
-  <span class="header-subtitle">SEMI E125/E132/E134 · Phase 1 Diagnostics</span>
+  <span class="header-subtitle">SEMI E125/E132/E134 · Phase 2 Diagnostics</span>
   <div class="header-spacer"></div>
   <div class="ws-status">
     <div class="ws-dot" id="ws-dot"></div>
@@ -488,9 +488,11 @@
 <nav class="tabs-bar">
   <button class="tab-btn active" data-tab="overview">Overview</button>
   <button class="tab-btn" data-tab="model">Equipment Model</button>
+  <button class="tab-btn" data-tab="metadata">Metadata (Phase 2)</button>
   <button class="tab-btn" data-tab="parameters">Parameters</button>
   <button class="tab-btn" data-tab="events">Events &amp; Exceptions</button>
   <button class="tab-btn" data-tab="dcp">DCP / Sessions</button>
+  <button class="tab-btn" data-tab="audit">Audit Log</button>
 </nav>
 
 <!-- ================================================================ MAIN -->
@@ -498,8 +500,8 @@
 
   <!-- ============================================== OVERVIEW TAB -->
   <section class="tab-panel active" id="tab-overview">
-    <div style="background:rgba(255,152,0,0.1);border:1px solid rgba(255,152,0,0.4);color:#ffcc02;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:16px;">
-      <strong>&#9888; In-memory mode (Phase 1):</strong> All sessions, DCP state, and generated records are held in process memory only. Restarting the simulator clears all state &mdash; no data is persisted to disk.
+    <div style="background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.3);color:#79c0ff;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:16px;">
+      <strong>&#10003; SQLite durable mode (Phase 2):</strong> Sessions, DCP state, and audit records are persisted to SQLite. Generated records use an in-memory store with bounded retention; simulator state is recoverable on restart.
     </div>
     <div class="section-header">
       <h2><span class="live-dot"></span>Runtime Overview</h2>
@@ -664,6 +666,36 @@
     </div>
   </section>
 
+  <!-- ============================================= METADATA TAB (Phase 2) -->
+  <section class="tab-panel" id="tab-metadata">
+    <div class="section-header">
+      <h2>Extended Metadata <span class="badge badge-blue" style="font-size:11px;vertical-align:middle">Phase 2</span></h2>
+      <p>Units, type definitions, and equipment modules from the simulator model.</p>
+    </div>
+    <div class="toolbar">
+      <div class="toolbar-spacer"></div>
+      <button class="btn" onclick="loadMetadata()">Refresh</button>
+    </div>
+    <div class="grid-2">
+      <div>
+        <div class="card">
+          <div class="card-title">Units</div>
+          <div id="units-container"><div class="loading">Loading…</div></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Modules</div>
+          <div id="modules-container"><div class="loading">Loading…</div></div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <div class="card-title">Type Definitions</div>
+          <div id="typedefs-container"><div class="loading">Loading…</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ============================================= DCP/SESSIONS TAB -->
   <section class="tab-panel" id="tab-dcp">
     <div class="section-header">
@@ -706,6 +738,35 @@
           </table>
         </div>
       </div>
+    </div>
+  </section>
+
+  <!-- ============================================== AUDIT LOG TAB -->
+  <section class="tab-panel" id="tab-audit">
+    <div class="section-header">
+      <h2>Audit Log <span class="badge badge-blue" style="font-size:11px;vertical-align:middle">Phase 2</span></h2>
+      <p>Auth, DCP, and session audit records from SQLite persistence.</p>
+    </div>
+    <div class="toolbar">
+      <span class="toolbar-label">Category:</span>
+      <select id="audit-category" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:4px 8px;font-size:12px">
+        <option value="">All</option>
+        <option value="auth">auth</option>
+        <option value="dcp">dcp</option>
+        <option value="session">session</option>
+      </select>
+      <div class="toolbar-spacer"></div>
+      <button class="btn" onclick="loadAudit()">Refresh</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Timestamp</th><th>Category</th><th>Action</th><th>Principal</th><th>Details</th></tr>
+        </thead>
+        <tbody id="audit-tbody">
+          <tr class="empty-row"><td colspan="5">Loading…</td></tr>
+        </tbody>
+      </table>
     </div>
   </section>
 
@@ -760,9 +821,11 @@ tabBtns.forEach(btn => {
     tabPanels.forEach(p => p.classList.toggle('active', p.id === `tab-${target}`));
     // Lazy-load tab data on first switch
     if (target === 'model') loadModel();
+    if (target === 'metadata') loadMetadata();
     if (target === 'parameters') loadParameters();
     if (target === 'events') { loadEvents(); loadExceptions(); }
     if (target === 'dcp') loadDcpSessions();
+    if (target === 'audit') loadAudit();
   });
 });
 
@@ -1004,6 +1067,87 @@ async function loadDcps() {
     }).join('');
   } catch (e) {
     tbody.innerHTML = `<tr class="empty-row"><td colspan="4" style="color:var(--red)">${e.message}</td></tr>`;
+  }
+}
+
+// ====================================================================
+// Extended Metadata (Phase 2)
+// ====================================================================
+async function loadMetadata() {
+  try {
+    const data = await apiFetch('/api/model/extended');
+
+    // Units
+    const unitsCont = document.getElementById('units-container');
+    const units = data.units || [];
+    if (units.length === 0) {
+      unitsCont.innerHTML = '<span style="color:var(--text-dim)">No units defined</span>';
+    } else {
+      unitsCont.innerHTML = `<div class="tag-list">${units.map(u =>
+        `<div class="tag"><span>${u.unit_id || u.id || JSON.stringify(u)}</span>${u.description ? `<span class="tag-unit">${u.description}</span>` : ''}</div>`
+      ).join('')}</div>`;
+    }
+
+    // Type Definitions
+    const typesCont = document.getElementById('typedefs-container');
+    const types = data.type_definitions || [];
+    if (types.length === 0) {
+      typesCont.innerHTML = '<span style="color:var(--text-dim)">No type definitions</span>';
+    } else {
+      typesCont.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Type ID</th><th>Category</th><th>Description</th></tr></thead><tbody>${
+        types.map(t => `<tr>
+          <td style="color:var(--accent2)">${t.type_id || t.id || '-'}</td>
+          <td>${t.category || t.simple_type || '-'}</td>
+          <td style="color:var(--text-muted)">${t.description || '-'}</td>
+        </tr>`).join('')
+      }</tbody></table></div>`;
+    }
+
+    // Modules
+    const modCont = document.getElementById('modules-container');
+    const modules = data.modules || [];
+    if (modules.length === 0) {
+      modCont.innerHTML = '<span style="color:var(--text-dim)">No sub-modules defined</span>';
+    } else {
+      modCont.innerHTML = `<div class="tag-list">${modules.map(m =>
+        `<div class="tag"><span>${m.name || JSON.stringify(m)}</span>${m.type ? `<span class="tag-unit">${m.type}</span>` : ''}</div>`
+      ).join('')}</div>`;
+    }
+  } catch (e) {
+    ['units-container','typedefs-container','modules-container'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = `<div class="error-msg">${e.message}</div>`;
+    });
+  }
+}
+
+// ====================================================================
+// Audit Log (Phase 2)
+// ====================================================================
+async function loadAudit() {
+  const tbody = document.getElementById('audit-tbody');
+  const category = document.getElementById('audit-category').value;
+  const qs = category ? `?category=${encodeURIComponent(category)}` : '';
+  try {
+    const data = await apiFetch(`/api/debug/audit${qs}`);
+    if (!data || data.length === 0) {
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="5">No audit records yet</td></tr>';
+      return;
+    }
+    const catColors = { auth: 'badge-blue', dcp: 'badge-yellow', session: 'badge-green' };
+    tbody.innerHTML = data.map(r => {
+      const badgeClass = catColors[r.category] || 'badge-gray';
+      const details = r.details ? Object.entries(r.details).map(([k,v]) => `${k}=${v}`).join(' ') : '–';
+      return `<tr>
+        <td style="color:var(--text-muted);font-size:11px">${fmtTime(r.timestamp)}</td>
+        <td><span class="badge ${badgeClass}">${r.category}</span></td>
+        <td style="color:var(--text)">${r.action}</td>
+        <td style="color:var(--accent2)">${r.principal_id || '–'}</td>
+        <td style="color:var(--text-muted);font-size:11px">${details}</td>
+      </tr>`;
+    }).join('');
+  } catch (e) {
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="5" style="color:var(--red)">${e.message}</td></tr>`;
   }
 }
 

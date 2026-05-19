@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import grpc
@@ -14,6 +15,31 @@ if str(GENERATED_DIR) not in sys.path:
 import semi_e125_02_1225_pb2 as e125_pb2  # noqa: E402
 import semi_e125_02_1225_pb2_grpc as e125_grpc  # noqa: E402
 
+from eda_sdk.models.metadata import (  # noqa: E402
+    EquipmentMetadata,
+    EquipmentNode,
+    EventDef,
+    ExceptionDef,
+    MetadataRevisionStatus,
+    NodeDescription,
+    ParameterDef,
+    SemiObjectTypeDef,
+    StateMachineDef,
+    TypeDef,
+    UnitDef,
+)
+from eda_sdk.transforms.metadata import (  # noqa: E402
+    transform_equipment_structure,
+    transform_events,
+    transform_exceptions,
+    transform_node_descriptions,
+    transform_parameters,
+    transform_semi_object_types,
+    transform_state_machines,
+    transform_type_definitions,
+    transform_units,
+)
+
 
 @dataclass
 class E125GrpcClient:
@@ -22,6 +48,10 @@ class E125GrpcClient:
     def __post_init__(self) -> None:
         self._channel = grpc.insecure_channel(self.endpoint)
         self._stub = e125_grpc.E125EquipmentMetadataManagementStub(self._channel)
+
+    # ------------------------------------------------------------------
+    # Phase 1 backward-compatible method (returns raw dict)
+    # ------------------------------------------------------------------
 
     def get_metadata(self, equipment_name: str, session_id: str | None = None) -> dict[str, object]:
         metadata = [("session-id", session_id)] if session_id else []
@@ -46,6 +76,155 @@ class E125GrpcClient:
             "exceptions": [exception.exception_id for exception in exceptions.exceptions],
             "transport": "grpc-e125",
         }
+
+    # ------------------------------------------------------------------
+    # Phase 2 typed methods
+    # ------------------------------------------------------------------
+
+    def get_equipment_structure(
+        self,
+        equipment_name: str,
+        session_id: str | None = None,
+    ) -> EquipmentNode:
+        meta = [("session-id", session_id)] if session_id else []
+        response = self._stub.GetEquipmentStructure(
+            e125_pb2.GetEquipmentStructureRequestType(), metadata=meta
+        )
+        return transform_equipment_structure(response.equipment_structure)
+
+    def get_node_descriptions(
+        self,
+        equipment_name: str,
+        session_id: str | None = None,
+        node_ids: list[str] | None = None,
+    ) -> list[NodeDescription]:
+        meta = [("session-id", session_id)] if session_id else []
+        request = e125_pb2.GetEquipmentNodeDescriptionsRequestType(
+            equipment_node_ids=node_ids or []
+        )
+        response = self._stub.GetEquipmentNodeDescriptions(request, metadata=meta)
+        return transform_node_descriptions(response.equipment_node_description)
+
+    def get_parameters(
+        self,
+        equipment_name: str,
+        session_id: str | None = None,
+    ) -> list[ParameterDef]:
+        meta = [("session-id", session_id)] if session_id else []
+        response = self._stub.GetParameters(e125_pb2.GetParametersRequestType(), metadata=meta)
+        return transform_parameters(response.parameters)
+
+    def get_state_machines(
+        self,
+        equipment_name: str,
+        session_id: str | None = None,
+    ) -> list[StateMachineDef]:
+        meta = [("session-id", session_id)] if session_id else []
+        response = self._stub.GetStateMachines(e125_pb2.GetStateMachinesRequestType(), metadata=meta)
+        return transform_state_machines(response.state_machines)
+
+    def get_events(
+        self,
+        equipment_name: str,
+        session_id: str | None = None,
+    ) -> list[EventDef]:
+        meta = [("session-id", session_id)] if session_id else []
+        response = self._stub.GetSimpleEvents(e125_pb2.GetSimpleEventsRequestType(), metadata=meta)
+        return transform_events(response.simple_events)
+
+    def get_exceptions(
+        self,
+        equipment_name: str,
+        session_id: str | None = None,
+    ) -> list[ExceptionDef]:
+        meta = [("session-id", session_id)] if session_id else []
+        response = self._stub.GetExceptions(e125_pb2.GetExceptionsRequestType(), metadata=meta)
+        return transform_exceptions(response.exceptions)
+
+    def get_type_definitions(
+        self,
+        equipment_name: str,
+        session_id: str | None = None,
+    ) -> list[TypeDef]:
+        meta = [("session-id", session_id)] if session_id else []
+        response = self._stub.GetTypeDefinitions(
+            e125_pb2.GetTypeDefinitionsRequestType(), metadata=meta
+        )
+        return transform_type_definitions(response.type_definitions)
+
+    def get_units(
+        self,
+        equipment_name: str,
+        session_id: str | None = None,
+    ) -> list[UnitDef]:
+        meta = [("session-id", session_id)] if session_id else []
+        response = self._stub.GetUnits(e125_pb2.GetUnitsRequestType(), metadata=meta)
+        return transform_units(response.units)
+
+    def get_semi_object_types(
+        self,
+        equipment_name: str,
+        session_id: str | None = None,
+    ) -> list[SemiObjectTypeDef]:
+        meta = [("session-id", session_id)] if session_id else []
+        response = self._stub.GetSEMIObjTypes(e125_pb2.GetSEMIObjTypesRequestType(), metadata=meta)
+        return transform_semi_object_types(response.obj_types)
+
+    def get_latest_metadata_revision(
+        self,
+        equipment_name: str,
+        session_id: str | None = None,
+    ) -> MetadataRevisionStatus:
+        meta = [("session-id", session_id)] if session_id else []
+        response = self._stub.GetLatestRevision(
+            e125_pb2.GetLatestRevisionRequestType(), metadata=meta
+        )
+        fingerprint = getattr(response, "metadata_fingerprint", "") or ""
+        ts = getattr(response, "revision_date_time", None)
+        if ts is not None:
+            # google.protobuf.Timestamp → datetime
+            try:
+                observed_at = datetime.fromtimestamp(
+                    ts.seconds + ts.nanos / 1e9, tz=UTC
+                )
+            except Exception:
+                observed_at = datetime.now(UTC)
+        else:
+            observed_at = datetime.now(UTC)
+        return MetadataRevisionStatus(
+            equipment_name=equipment_name,
+            revision=fingerprint,
+            observed_at=observed_at,
+            source="get_latest_revision",
+            confidence="authoritative",
+        )
+
+    def get_full_metadata(
+        self,
+        equipment_name: str,
+        session_id: str | None = None,
+    ) -> EquipmentMetadata:
+        structure = self.get_equipment_structure(equipment_name, session_id)
+        parameters = self.get_parameters(equipment_name, session_id)
+        events = self.get_events(equipment_name, session_id)
+        exceptions = self.get_exceptions(equipment_name, session_id)
+        state_machines = self.get_state_machines(equipment_name, session_id)
+        type_definitions = self.get_type_definitions(equipment_name, session_id)
+        units = self.get_units(equipment_name, session_id)
+        semi_object_types = self.get_semi_object_types(equipment_name, session_id)
+        revision = self.get_latest_metadata_revision(equipment_name, session_id)
+        return EquipmentMetadata(
+            equipment_name=equipment_name,
+            structure=structure,
+            parameters=parameters,
+            events=events,
+            exceptions=exceptions,
+            state_machines=state_machines,
+            type_definitions=type_definitions,
+            units=units,
+            semi_object_types=semi_object_types,
+            revision=revision,
+        )
 
     def close(self) -> None:
         self._channel.close()

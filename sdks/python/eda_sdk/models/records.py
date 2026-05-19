@@ -78,6 +78,10 @@ class DataQuery:
     plan_id: str | None = None
     parameter_names: tuple[str, ...] = ()
     time_range: TimeRange = TimeRange()
+    time_basis: str = "equipment_time"   # Phase 2 addition
+    limit: int | None = None              # Phase 2 addition
+    quality: str | None = None            # Phase 2 addition
+    locator: str | None = None            # Phase 2 addition
 
 
 @dataclass(frozen=True)
@@ -85,20 +89,29 @@ class EventQuery:
     equipment_name: str | None = None
     event_name: str | None = None
     time_range: TimeRange = TimeRange()
+    time_basis: str = "equipment_time"   # Phase 2 addition
+    limit: int | None = None              # Phase 2 addition
+    quality: str | None = None            # Phase 2 addition
 
 
 @dataclass(frozen=True)
 class ExceptionQuery:
     equipment_name: str | None = None
     severity: str | None = None
+    state: str | None = None              # Phase 2 addition (set/cleared)
     time_range: TimeRange = TimeRange()
+    time_basis: str = "equipment_time"   # Phase 2 addition
+    limit: int | None = None              # Phase 2 addition
 
 
 @dataclass(frozen=True)
 class NotificationQuery:
     equipment_name: str | None = None
     notification_type: str | None = None
+    plan_id: str | None = None            # Phase 2 addition
     time_range: TimeRange = TimeRange()
+    time_basis: str = "equipment_time"   # Phase 2 addition
+    limit: int | None = None              # Phase 2 addition
 
 
 @dataclass(frozen=True)
@@ -113,8 +126,19 @@ class ConsumerStatus:
     in_memory_only: bool = True
 
 
+@dataclass(frozen=True)
+class QueryResultMetadata:
+    """Metadata attached to query results."""
+
+    total_count: int
+    returned_count: int
+    time_basis: str
+    retention_limited: bool = False
+    truncated: bool = False
+
+
 def record_to_dict(record: object) -> dict[str, Any]:
-    data = asdict(record)
+    data = asdict(record)  # type: ignore[call-overload]
     for key, value in list(data.items()):
         if isinstance(value, datetime):
             data[key] = value.isoformat()

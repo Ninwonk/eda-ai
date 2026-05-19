@@ -46,7 +46,7 @@ class InMemorySdkPersistence:
         self._notifications.append(record)
 
     async def query_data(self, query: DataQuery) -> list[DataRecord]:
-        return sorted(
+        records = sorted(
             [
                 record
                 for record in self._data
@@ -57,9 +57,12 @@ class InMemorySdkPersistence:
             ],
             key=lambda record: record.equipment_time,
         )
+        if query.limit is not None:
+            records = records[-query.limit:]
+        return records
 
     async def query_events(self, query: EventQuery) -> list[EventRecord]:
-        return sorted(
+        records = sorted(
             [
                 record
                 for record in self._events
@@ -69,30 +72,41 @@ class InMemorySdkPersistence:
             ],
             key=lambda record: record.equipment_time,
         )
+        if query.limit is not None:
+            records = records[-query.limit:]
+        return records
 
     async def query_exceptions(self, query: ExceptionQuery) -> list[ExceptionRecord]:
-        return sorted(
+        records = sorted(
             [
                 record
                 for record in self._exceptions
                 if (query.equipment_name is None or record.equipment_name == query.equipment_name)
                 and (query.severity is None or record.severity == query.severity)
+                and (query.state is None or record.state == query.state)
                 and query.time_range.contains(record.equipment_time)
             ],
             key=lambda record: record.equipment_time,
         )
+        if query.limit is not None:
+            records = records[-query.limit:]
+        return records
 
     async def query_notifications(self, query: NotificationQuery) -> list[NotificationRecord]:
-        return sorted(
+        records = sorted(
             [
                 record
                 for record in self._notifications
                 if (query.equipment_name is None or record.equipment_name == query.equipment_name)
                 and (query.notification_type is None or record.notification_type == query.notification_type)
+                and (query.plan_id is None or record.plan_id == query.plan_id)
                 and query.time_range.contains(record.equipment_time)
             ],
             key=lambda record: record.equipment_time,
         )
+        if query.limit is not None:
+            records = records[-query.limit:]
+        return records
 
     def counts(self) -> dict[str, int]:
         return {

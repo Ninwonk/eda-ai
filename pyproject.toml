@@ -8,6 +8,7 @@ dependencies = [
   "grpcio-tools>=1.64",
   "fastapi>=0.111",
   "uvicorn[standard]>=0.29",
+  "aiosqlite>=0.19",
 ]
 
 [dependency-groups]

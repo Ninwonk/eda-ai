@@ -29,6 +29,20 @@ from simulator.security.auth import AuthService, PrincipalRecord
 RecordConsumer = Callable[[GeneratedRecord], Awaitable[None]]
 
 
+async def _write_audit(
+    persistence: SimulatorPersistencePort,
+    category: str,
+    action: str,
+    principal_id: str | None,
+    details: dict[str, object],
+) -> None:
+    """Best-effort audit write; silently swallows errors to avoid blocking normal flow."""
+    try:
+        await persistence.save_audit_record(category, action, principal_id, details)
+    except Exception:
+        pass
+
+
 @dataclass(frozen=True)
 class SessionRecord:
     session_id: str
@@ -346,44 +360,46 @@ class Phase1Simulator:
                 tick += 1
                 for parameter_name in plan.parameters:
                     await self._publish(self._make_data_record(plan, parameter_name, tick))
-                await self._publish(
-                    GeneratedRecord(
-                        kind="event",
-                        equipment_name=plan.equipment_name,
-                        plan_id=plan.plan_id,
-                        name="CycleCompleted",
-                        value=f"cycle-{tick}",
-                        equipment_time=self._now(),
-                        sequence=self._next_sequence(),
-                        attributes={"description": "Phase 1 simulated cycle completed"},
-                    )
-                )
-                if tick == 1 or tick % 5 == 0:
+                if "CycleCompleted" in plan.events:
                     await self._publish(
                         GeneratedRecord(
-                            kind="exception",
+                            kind="event",
                             equipment_name=plan.equipment_name,
                             plan_id=plan.plan_id,
-                            name="HeadTemperatureHigh",
-                            value=True,
+                            name="CycleCompleted",
+                            value=f"cycle-{tick}",
                             equipment_time=self._now(),
                             sequence=self._next_sequence(),
-                            attributes={"severity": "warning", "state": "set"},
+                            attributes={"description": "Phase 1 simulated cycle completed"},
                         )
                     )
-                elif tick % 5 == 2:
-                    await self._publish(
-                        GeneratedRecord(
-                            kind="exception",
-                            equipment_name=plan.equipment_name,
-                            plan_id=plan.plan_id,
-                            name="HeadTemperatureHigh",
-                            value=False,
-                            equipment_time=self._now(),
-                            sequence=self._next_sequence(),
-                            attributes={"severity": "warning", "state": "cleared"},
+                if "HeadTemperatureHigh" in plan.exceptions:
+                    if tick == 1 or tick % 5 == 0:
+                        await self._publish(
+                            GeneratedRecord(
+                                kind="exception",
+                                equipment_name=plan.equipment_name,
+                                plan_id=plan.plan_id,
+                                name="HeadTemperatureHigh",
+                                value=True,
+                                equipment_time=self._now(),
+                                sequence=self._next_sequence(),
+                                attributes={"severity": "warning", "state": "set"},
+                            )
                         )
-                    )
+                    elif tick % 5 == 2:
+                        await self._publish(
+                            GeneratedRecord(
+                                kind="exception",
+                                equipment_name=plan.equipment_name,
+                                plan_id=plan.plan_id,
+                                name="HeadTemperatureHigh",
+                                value=False,
+                                equipment_time=self._now(),
+                                sequence=self._next_sequence(),
+                                attributes={"severity": "warning", "state": "cleared"},
+                            )
+                        )
         except asyncio.CancelledError:
             raise
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 
@@ -22,6 +22,8 @@ class SessionSnapshot:
     session_id: str
     principal_id: str
     equipment_name: str
+    status: str = "active"
+    created_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -30,6 +32,18 @@ class PlanSnapshot:
     plan_name: str
     equipment_name: str
     active: bool
+    parameters: str = ""
+    sampling_interval: float = 1.0
+    owner_session_id: str = ""
+
+
+@dataclass(frozen=True)
+class AuditRecord:
+    category: str
+    action: str
+    principal_id: str | None
+    details: dict[str, object]
+    created_at: str = ""
 
 
 class SimulatorRecordQuery:
@@ -52,6 +66,18 @@ class SimulatorPersistencePort(Protocol):
     async def save_plan_snapshot(self, snapshot: PlanSnapshot) -> None: ...
     async def query_generated_records(self, query: SimulatorRecordQuery | None = None) -> list[GeneratedRecord]: ...
 
+    async def save_audit_record(
+        self,
+        category: str,
+        action: str,
+        principal_id: str | None,
+        details: dict[str, object],
+    ) -> None:
+        return None  # default no-op; implementations may override
+
+    async def query_audit_records(self, category: str | None = None) -> list[AuditRecord]:
+        return []  # default no-op
+
 
 _DEFAULT_MAX_RECORDS = 10_000
 
@@ -61,6 +87,7 @@ class InMemorySimulatorPersistence:
         self._records: deque[GeneratedRecord] = deque(maxlen=max_records)
         self._sessions: dict[str, SessionSnapshot] = {}
         self._plans: dict[str, PlanSnapshot] = {}
+        self._audit: list[AuditRecord] = []
 
     async def save_generated_record(self, record: GeneratedRecord) -> None:
         self._records.append(record)
@@ -85,6 +112,33 @@ class InMemorySimulatorPersistence:
             records = records[-query.limit:]
         return records
 
+    async def save_audit_record(
+        self,
+        category: str,
+        action: str,
+        principal_id: str | None,
+        details: dict[str, object],
+    ) -> None:
+        from datetime import UTC, datetime
+        self._audit.append(
+            AuditRecord(
+                category=category,
+                action=action,
+                principal_id=principal_id,
+                details=details,
+                created_at=datetime.now(UTC).isoformat(),
+            )
+        )
+
+    def audit_records(self) -> list[AuditRecord]:
+        return list(self._audit)
+
+    async def query_audit_records(self, category: str | None = None) -> list[AuditRecord]:
+        records = list(self._audit)
+        if category is not None:
+            records = [r for r in records if r.category == category]
+        return records
+
 
 class NoopSimulatorPersistence:
     async def save_generated_record(self, record: GeneratedRecord) -> None:
@@ -98,3 +152,12 @@ class NoopSimulatorPersistence:
 
     async def query_generated_records(self, query: SimulatorRecordQuery | None = None) -> list[GeneratedRecord]:
         return []
+
+    async def save_audit_record(
+        self,
+        category: str,
+        action: str,
+        principal_id: str | None,
+        details: dict[str, object],
+    ) -> None:
+        return None

@@ -83,6 +83,11 @@ class ConnectionController:
         endpoint = f"{grpc_host}:{grpc_port}"
         try:
             sdk = _sdk_registry.get_or_create(endpoint)
+            # Close existing session before establishing a new one to avoid session leaks
+            try:
+                await sdk.disconnect(equipment_name)
+            except Exception:
+                pass
             await sdk.connect(equipment_name, principal_id, password)
             connections = await sdk.list_connections()
             return make_ok({"connected": True, "connections": connections}, request_id)
@@ -256,6 +261,79 @@ class DcpController:
         except Exception as exc:
             logger.exception("delete_dcp failed for plan_id=%s", plan_id)
             return make_error("DELETE_DCP_FAILED", _friendly_error(exc), request_id)
+
+
+class MetadataController:
+    def __init__(self, get_sdk: Any) -> None:
+        self._get_sdk = get_sdk
+
+    def _require_sdk(self, request_id: str | None = None) -> tuple[Any | None, dict[str, Any] | None]:
+        sdk = self._get_sdk()
+        if sdk is None:
+            return None, make_error("NOT_CONNECTED", "No active SDK instance", request_id)
+        return sdk, None
+
+    async def get_structure(self, equipment_name: str, request_id: str | None = None) -> dict[str, Any]:
+        sdk, err = self._require_sdk(request_id)
+        if err:
+            return err
+        try:
+            node = await sdk.get_equipment_structure(equipment_name)
+            return make_ok({"node_id": node.node_id, "name": node.name, "description": node.description, "node_type": node.node_type}, request_id)
+        except Exception as exc:
+            return make_error("METADATA_FAILED", _friendly_error(exc), request_id)
+
+    async def get_parameters(self, equipment_name: str, request_id: str | None = None) -> dict[str, Any]:
+        sdk, err = self._require_sdk(request_id)
+        if err:
+            return err
+        try:
+            params = await sdk.get_parameters_metadata(equipment_name)
+            return make_ok(
+                [{"parameter_id": p.parameter_id, "name": p.name, "unit_id": p.unit_id, "type_id": p.type_id, "description": p.description} for p in params],
+                request_id,
+            )
+        except Exception as exc:
+            return make_error("METADATA_FAILED", _friendly_error(exc), request_id)
+
+    async def get_units(self, equipment_name: str, request_id: str | None = None) -> dict[str, Any]:
+        sdk, err = self._require_sdk(request_id)
+        if err:
+            return err
+        try:
+            units = await sdk.get_units(equipment_name)
+            return make_ok(
+                [{"unit_id": u.unit_id, "description": u.description} for u in units],
+                request_id,
+            )
+        except Exception as exc:
+            return make_error("METADATA_FAILED", _friendly_error(exc), request_id)
+
+    async def get_type_definitions(self, equipment_name: str, request_id: str | None = None) -> dict[str, Any]:
+        sdk, err = self._require_sdk(request_id)
+        if err:
+            return err
+        try:
+            types = await sdk.get_type_definitions(equipment_name)
+            return make_ok(
+                [{"type_id": t.type_id, "category": t.category, "description": t.description} for t in types],
+                request_id,
+            )
+        except Exception as exc:
+            return make_error("METADATA_FAILED", _friendly_error(exc), request_id)
+
+    async def get_revision(self, equipment_name: str, request_id: str | None = None) -> dict[str, Any]:
+        sdk, err = self._require_sdk(request_id)
+        if err:
+            return err
+        try:
+            rev = await sdk.get_latest_metadata_revision(equipment_name)
+            return make_ok(
+                {"revision": rev.revision, "confidence": rev.confidence, "source": rev.source, "equipment_name": rev.equipment_name},
+                request_id,
+            )
+        except Exception as exc:
+            return make_error("METADATA_FAILED", _friendly_error(exc), request_id)
 
 
 class HistoryController:

@@ -66,6 +66,14 @@ class RuntimeSnapshotService:
             "exceptions": list(model.exceptions),
         }
 
+    def get_model_extended(self) -> dict[str, Any]:
+        model = self._sim.model
+        return {
+            "units": list(getattr(model, "units", ())),
+            "type_definitions": list(getattr(model, "type_definitions", ())),
+            "modules": list(getattr(model, "modules", ())),
+        }
+
     # ------------------------------------------------------------------
     # Current parameter values (nominal + small simulated drift)
     # ------------------------------------------------------------------
@@ -111,6 +119,20 @@ class RuntimeSnapshotService:
     # ------------------------------------------------------------------
     # Debug
     # ------------------------------------------------------------------
+
+    async def get_audit_records(self, limit: int = 100, category: str | None = None) -> list[dict[str, Any]]:
+        records = await self._sim.persistence.query_audit_records(category=category)
+        records = list(reversed(records))[:limit]
+        return [
+            {
+                "category": r.category,
+                "action": r.action,
+                "principal_id": r.principal_id,
+                "timestamp": r.created_at,
+                "details": r.details,
+            }
+            for r in records
+        ]
 
     def get_sessions(self) -> list[dict[str, Any]]:
         sessions = self._sim.list_active_sessions()
