@@ -1,1437 +1,1700 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>EDA Simulator - Diagnostics</title>
-<style>
-  :root {
-    --bg: #0d1117;
-    --surface: #161b22;
-    --surface2: #21262d;
-    --border: #30363d;
-    --accent: #1f6feb;
-    --accent2: #388bfd;
-    --text: #c9d1d9;
-    --text-muted: #8b949e;
-    --text-dim: #484f58;
-    --green: #3fb950;
-    --yellow: #d29922;
-    --red: #f85149;
-    --orange: #db6d28;
-    --cyan: #56d364;
-    --purple: #bc8cff;
-    --radius: 6px;
-    --mono: 'Consolas', 'Menlo', monospace;
-  }
-
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-
-  body {
-    background: var(--bg);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    font-size: 14px;
-    line-height: 1.5;
-    min-height: 100vh;
-  }
-
-  /* ── Header ── */
-  .header {
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-    padding: 0 24px;
-    display: flex;
-    align-items: center;
-    height: 56px;
-    gap: 16px;
-    position: sticky;
-    top: 0;
-    z-index: 100;
-  }
-
-  .header-logo {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .header-logo svg { color: var(--accent2); }
-
-  .header-title {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--text);
-    letter-spacing: 0.02em;
-  }
-
-  .header-subtitle {
-    font-size: 12px;
-    color: var(--text-muted);
-    font-family: var(--mono);
-  }
-
-  .header-spacer { flex: 1; }
-
-  .ws-status {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--text-muted);
-  }
-
-  .ws-dot {
-    width: 8px; height: 8px;
-    border-radius: 50%;
-    background: var(--text-dim);
-    transition: background 0.3s;
-  }
-  .ws-dot.connected { background: var(--green); box-shadow: 0 0 6px var(--green); }
-  .ws-dot.error { background: var(--red); }
-
-  /* ── Tabs ── */
-  .tabs-bar {
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-    padding: 0 24px;
-    display: flex;
-    gap: 0;
-    overflow-x: auto;
-  }
-
-  .tab-btn {
-    background: none;
-    border: none;
-    border-bottom: 2px solid transparent;
-    color: var(--text-muted);
-    cursor: pointer;
-    font-size: 14px;
-    padding: 12px 16px;
-    transition: color 0.2s, border-color 0.2s;
-    white-space: nowrap;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .tab-btn:hover { color: var(--text); }
-  .tab-btn.active { color: var(--accent2); border-bottom-color: var(--accent2); }
-
-  .tab-badge {
-    background: rgba(31,111,235,0.2);
-    color: var(--accent2);
-    font-size: 10px;
-    font-weight: 600;
-    padding: 1px 5px;
-    border-radius: 8px;
-  }
-
-  .tab-badge-green {
-    background: rgba(63,185,80,0.2);
-    color: var(--green);
-    font-size: 10px;
-    font-weight: 600;
-    padding: 1px 5px;
-    border-radius: 8px;
-    animation: pulseBadge 1.5s ease-in-out infinite;
-  }
-
-  @keyframes pulseBadge {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.5; }
-  }
-
-  /* ── Main layout ── */
-  .main { padding: 24px; max-width: 1400px; margin: 0 auto; }
-
-  .tab-panel { display: none; }
-  .tab-panel.active { display: block; }
-
-  /* ── Cards ── */
-  .card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 20px;
-    margin-bottom: 16px;
-  }
-
-  .card-title {
-    font-size: 13px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--text-muted);
-    margin-bottom: 16px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
-
-  @media (max-width: 1100px) {
-    .grid-4 { grid-template-columns: repeat(2, 1fr); }
-  }
-  @media (max-width: 900px) {
-    .grid-4 { grid-template-columns: repeat(2, 1fr); }
-    .grid-3 { grid-template-columns: repeat(2, 1fr); }
-    .grid-2 { grid-template-columns: 1fr; }
-  }
-  @media (max-width: 600px) {
-    .grid-4 { grid-template-columns: 1fr; }
-    .grid-3 { grid-template-columns: 1fr; }
-  }
-
-  /* ── Stat cards ── */
-  .stat-card {
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 16px;
-  }
-
-  .stat-label {
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--text-muted);
-    margin-bottom: 6px;
-  }
-
-  .stat-value {
-    font-size: 28px;
-    font-weight: 700;
-    color: var(--accent2);
-    font-family: var(--mono);
-    line-height: 1;
-    margin-bottom: 4px;
-  }
-
-  .stat-sub {
-    font-size: 11px;
-    color: var(--text-muted);
-    font-family: var(--mono);
-  }
-
-  /* ── KV list ── */
-  .kv-list { display: flex; flex-direction: column; gap: 0; }
-
-  .kv-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    padding: 7px 0;
-    border-bottom: 1px solid var(--border);
-  }
-  .kv-row:last-child { border-bottom: none; }
-
-  .kv-key {
-    font-size: 12px;
-    color: var(--text-muted);
-    font-weight: 500;
-    flex-shrink: 0;
-  }
-
-  .kv-val {
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--text);
-    text-align: right;
-    max-width: 65%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  /* ── Tables ── */
-  .table-wrap {
-    overflow-x: auto;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-  }
-
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 13px;
-  }
-
-  thead tr { background: var(--surface2); }
-
-  th {
-    padding: 10px 14px;
-    text-align: left;
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-    color: var(--text-muted);
-    border-bottom: 1px solid var(--border);
-    white-space: nowrap;
-  }
-
-  td {
-    padding: 9px 14px;
-    border-bottom: 1px solid var(--border);
-    color: var(--text);
-    font-family: var(--mono);
-    font-size: 12px;
-  }
-
-  tbody tr:hover { background: rgba(255,255,255,0.02); }
-  tbody tr:last-child td { border-bottom: none; }
-
-  .empty-row td {
-    text-align: center;
-    color: var(--text-dim);
-    padding: 24px;
-    font-family: sans-serif;
-    font-size: 13px;
-  }
-
-  /* ── Badges ── */
-  .badge {
-    display: inline-block;
-    padding: 2px 8px;
-    border-radius: 20px;
-    font-size: 11px;
-    font-weight: 600;
-    font-family: sans-serif;
-  }
-
-  .badge-green { background: rgba(63,185,80,0.15); color: var(--green); }
-  .badge-yellow { background: rgba(210,153,34,0.15); color: var(--yellow); }
-  .badge-red { background: rgba(248,81,73,0.15); color: var(--red); }
-  .badge-blue { background: rgba(31,111,235,0.15); color: var(--accent2); }
-  .badge-gray { background: rgba(139,148,158,0.15); color: var(--text-muted); }
-  .badge-purple { background: rgba(188,140,255,0.15); color: var(--purple); }
-  .badge-orange { background: rgba(219,109,40,0.15); color: var(--orange); }
-
-  /* ── Equipment tree ── */
-  .tree-node {
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    overflow: hidden;
-    margin-bottom: 12px;
-  }
-
-  .tree-root {
-    background: var(--surface2);
-    padding: 12px 16px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-weight: 600;
-    font-size: 15px;
-  }
-
-  .tree-root-icon { color: var(--accent2); font-size: 18px; }
-
-  .tree-section {
-    border-top: 1px solid var(--border);
-    padding: 12px 16px;
-  }
-
-  .tree-section-title {
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--text-muted);
-    margin-bottom: 8px;
-  }
-
-  .tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
-
-  .tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 4px 10px;
-    font-size: 12px;
-    font-family: var(--mono);
-    color: var(--text);
-  }
-
-  .tag-unit {
-    color: var(--text-muted);
-    font-size: 10px;
-    margin-left: 2px;
-  }
-
-  /* ── Toolbar ── */
-  .toolbar {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 14px;
-    flex-wrap: wrap;
-  }
-
-  .btn {
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    color: var(--text);
-    cursor: pointer;
-    font-size: 12px;
-    padding: 6px 14px;
-    transition: border-color 0.2s, background 0.2s;
-    white-space: nowrap;
-  }
-
-  .btn:hover {
-    border-color: var(--accent);
-    background: rgba(31,111,235,0.08);
-    color: var(--accent2);
-  }
-
-  .btn:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
-
-  .btn-primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #fff;
-  }
-  .btn-primary:hover { background: var(--accent2); border-color: var(--accent2); color: #fff; }
-
-  .btn-green {
-    background: rgba(63,185,80,0.15);
-    border-color: rgba(63,185,80,0.4);
-    color: var(--green);
-  }
-  .btn-green:hover { background: rgba(63,185,80,0.25); border-color: var(--green); }
-
-  .btn-red {
-    background: rgba(248,81,73,0.1);
-    border-color: rgba(248,81,73,0.4);
-    color: var(--red);
-  }
-  .btn-red:hover { background: rgba(248,81,73,0.2); border-color: var(--red); }
-
-  .toolbar-spacer { flex: 1; }
-
-  .toolbar-label {
-    font-size: 12px;
-    color: var(--text-muted);
-  }
-
-  /* ── Record counts mini bar ── */
-  .counts-row {
-    display: flex;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-
-  .count-chip {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 6px 12px;
-  }
-
-  .count-chip-label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; }
-  .count-chip-val { font-size: 16px; font-weight: 700; font-family: var(--mono); }
-
-  .count-data { color: var(--accent2); }
-  .count-event { color: var(--green); }
-  .count-exception { color: var(--red); }
-  .count-notification { color: var(--yellow); }
-
-  /* ── Loading / error states ── */
-  .loading {
-    text-align: center;
-    padding: 40px;
-    color: var(--text-dim);
-    font-size: 13px;
-  }
-
-  .error-msg {
-    background: rgba(248,81,73,0.08);
-    border: 1px solid rgba(248,81,73,0.3);
-    border-radius: var(--radius);
-    padding: 12px 16px;
-    color: var(--red);
-    font-size: 13px;
-    margin-bottom: 12px;
-  }
-
-  .success-msg {
-    background: rgba(63,185,80,0.08);
-    border: 1px solid rgba(63,185,80,0.3);
-    border-radius: var(--radius);
-    padding: 12px 16px;
-    color: var(--green);
-    font-size: 13px;
-    margin-bottom: 12px;
-  }
-
-  /* ── Section header ── */
-  .section-header {
-    display: flex;
-    align-items: center;
-    margin-bottom: 16px;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-
-  .section-header h2 {
-    font-size: 18px;
-    font-weight: 600;
-    color: var(--text);
-  }
-
-  .section-header p {
-    font-size: 13px;
-    color: var(--text-muted);
-    flex: 1;
-  }
-
-  /* ── Pulse animation for live ── */
-  @keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.4; }
-  }
-
-  .live-dot {
-    display: inline-block;
-    width: 6px; height: 6px;
-    border-radius: 50%;
-    background: var(--green);
-    animation: pulse 1.5s ease-in-out infinite;
-    margin-right: 4px;
-  }
-
-  /* ── Uptime display ── */
-  #uptime-display {
-    font-family: var(--mono);
-    font-size: 22px;
-    font-weight: 700;
-    color: var(--green);
-  }
-
-  /* ── Run ID ── */
-  .run-id-display {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--text-muted);
-    word-break: break-all;
-  }
-
-  /* ── Phase 4 Scenario Panel ── */
-  .scenario-active-banner {
-    background: rgba(63,185,80,0.08);
-    border: 1px solid rgba(63,185,80,0.3);
-    border-radius: var(--radius);
-    padding: 12px 16px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 16px;
-  }
-
-  .scenario-inactive-banner {
-    background: rgba(139,148,158,0.06);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 12px 16px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 16px;
-    color: var(--text-muted);
-  }
-
-  .scenario-name-large {
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--green);
-  }
-
-  .scenario-id-small {
-    font-size: 11px;
-    font-family: var(--mono);
-    color: var(--text-muted);
-  }
-
-  /* ── State machine chips ── */
-  .sm-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .sm-chip {
-    display: flex;
-    flex-direction: column;
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 8px 14px;
-    gap: 2px;
-  }
-
-  .sm-chip-label {
-    font-size: 10px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-    color: var(--text-muted);
-  }
-
-  .sm-chip-state {
-    font-size: 13px;
-    font-weight: 600;
-    font-family: var(--mono);
-    color: var(--accent2);
-  }
-
-  .sm-chip-state.processing { color: var(--green); }
-  .sm-chip-state.standby { color: var(--yellow); }
-  .sm-chip-state.error, .sm-chip-state.fault { color: var(--red); }
-  .sm-chip-state.idle { color: var(--text-muted); }
-
-  /* ── Exception runtime badges ── */
-  .exc-runtime-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .exc-runtime-item {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 10px;
-    border-radius: var(--radius);
-    font-size: 12px;
-    font-family: var(--mono);
-    border: 1px solid;
-  }
-
-  .exc-runtime-item.warning {
-    background: rgba(210,153,34,0.12);
-    border-color: rgba(210,153,34,0.4);
-    color: var(--yellow);
-  }
-
-  .exc-runtime-item.alarm {
-    background: rgba(248,81,73,0.12);
-    border-color: rgba(248,81,73,0.4);
-    color: var(--red);
-  }
-
-  .exc-runtime-dot {
-    width: 6px; height: 6px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-
-  .exc-runtime-item.warning .exc-runtime-dot { background: var(--yellow); animation: pulse 1.5s ease-in-out infinite; }
-  .exc-runtime-item.alarm .exc-runtime-dot { background: var(--red); animation: pulse 0.8s ease-in-out infinite; }
-
-  /* ── Manufacturing context tags ── */
-  .mfg-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .mfg-tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    background: rgba(188,140,255,0.08);
-    border: 1px solid rgba(188,140,255,0.25);
-    border-radius: 4px;
-    padding: 3px 10px;
-    font-family: var(--mono);
-    font-size: 11px;
-  }
-
-  .mfg-tag-key {
-    color: var(--text-muted);
-    font-size: 10px;
-    margin-right: 2px;
-  }
-
-  .mfg-tag-val {
-    color: var(--purple);
-    font-weight: 600;
-  }
-
-  /* ── Scenario progress bar ── */
-  .progress-bar-wrap {
-    background: var(--surface2);
-    border-radius: 4px;
-    height: 6px;
-    width: 100%;
-    overflow: hidden;
-    margin-top: 6px;
-  }
-
-  .progress-bar-fill {
-    height: 100%;
-    background: var(--green);
-    border-radius: 4px;
-    transition: width 0.5s ease;
-  }
-
-  /* ── Scenario card in list ── */
-  .scenario-card {
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 14px 16px;
-    cursor: pointer;
-    transition: border-color 0.2s, background 0.2s;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .scenario-card:hover {
-    border-color: var(--accent);
-    background: rgba(31,111,235,0.05);
-  }
-
-  .scenario-card.selected {
-    border-color: var(--accent2);
-    background: rgba(56,139,253,0.08);
-  }
-
-  .scenario-card.running {
-    border-color: var(--green);
-    background: rgba(63,185,80,0.08);
-  }
-
-  .scenario-card-name {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--text);
-  }
-
-  .scenario-card-id {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--text-muted);
-  }
-
-  .scenario-card-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    align-items: center;
-  }
-
-  .scenario-meta-item {
-    font-size: 11px;
-    color: var(--text-muted);
-  }
-
-  /* ── Select dropdown ── */
-  .select-input {
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    color: var(--text);
-    border-radius: var(--radius);
-    padding: 6px 10px;
-    font-size: 13px;
-    min-width: 200px;
-  }
-
-  .select-input:focus {
-    outline: none;
-    border-color: var(--accent);
-  }
-
-  /* ── Notice banners ── */
-  .notice-banner {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 14px;
-    border-radius: 5px;
-    font-size: 12px;
-    margin-bottom: 16px;
-  }
-
-  .notice-phase4 {
-    background: rgba(188,140,255,0.08);
-    border: 1px solid rgba(188,140,255,0.3);
-    color: var(--purple);
-  }
-
-  .notice-phase3 {
-    background: rgba(56,139,253,0.08);
-    border: 1px solid rgba(56,139,253,0.3);
-    color: #79c0ff;
-  }
-
-  /* ── Scenario control panel layout ── */
-  .scenario-control-layout {
-    display: grid;
-    grid-template-columns: 340px 1fr;
-    gap: 16px;
-  }
-
-  @media (max-width: 900px) {
-    .scenario-control-layout { grid-template-columns: 1fr; }
-  }
-
-  .scenario-list-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    max-height: 70vh;
-    overflow-y: auto;
-  }
-
-  .scenario-detail-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-
-  /* ── Action feedback ── */
-  #scenario-feedback {
-    transition: opacity 0.3s;
-  }
-
-  /* Scrollbar */
-  ::-webkit-scrollbar { width: 6px; height: 6px; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
-  ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EDA Simulator - Diagnostics</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface2: #21262d;
+      --border: #30363d;
+      --accent: #1f6feb;
+      --accent2: #388bfd;
+      --text: #c9d1d9;
+      --text-muted: #8b949e;
+      --text-dim: #484f58;
+      --green: #3fb950;
+      --yellow: #d29922;
+      --red: #f85149;
+      --orange: #db6d28;
+      --cyan: #56d364;
+      --purple: #bc8cff;
+      --radius: 6px;
+      --mono: 'Consolas', 'Menlo', monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    /* ── Header ── */
+    .header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      height: 56px;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .header-logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .header-logo svg {
+      color: var(--accent2);
+    }
+
+    .header-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: 0.02em;
+    }
+
+    .header-subtitle {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-family: var(--mono);
+    }
+
+    .header-spacer {
+      flex: 1;
+    }
+
+    .ws-status {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .ws-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--text-dim);
+      transition: background 0.3s;
+    }
+
+    .ws-dot.connected {
+      background: var(--green);
+      box-shadow: 0 0 6px var(--green);
+    }
+
+    .ws-dot.error {
+      background: var(--red);
+    }
+
+    /* ── Tabs ── */
+    .tabs-bar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 24px;
+      display: flex;
+      gap: 0;
+      overflow-x: auto;
+    }
+
+    .tab-btn {
+      background: none;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-size: 14px;
+      padding: 12px 16px;
+      transition: color 0.2s, border-color 0.2s;
+      white-space: nowrap;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tab-btn:hover {
+      color: var(--text);
+    }
+
+    .tab-btn.active {
+      color: var(--accent2);
+      border-bottom-color: var(--accent2);
+    }
+
+    .tab-badge {
+      background: rgba(31, 111, 235, 0.2);
+      color: var(--accent2);
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 5px;
+      border-radius: 8px;
+    }
+
+    .tab-badge-green {
+      background: rgba(63, 185, 80, 0.2);
+      color: var(--green);
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 5px;
+      border-radius: 8px;
+      animation: pulseBadge 1.5s ease-in-out infinite;
+    }
+
+    @keyframes pulseBadge {
+
+      0%,
+      100% {
+        opacity: 1;
+      }
+
+      50% {
+        opacity: 0.5;
+      }
+    }
+
+    /* ── Main layout ── */
+    .main {
+      padding: 24px;
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+
+    .tab-panel {
+      display: none;
+    }
+
+    .tab-panel.active {
+      display: block;
+    }
+
+    /* ── Cards ── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+
+    .card-title {
+      font-size: 13px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+    }
+
+    @media (max-width: 1100px) {
+      .grid-4 {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    @media (max-width: 900px) {
+      .grid-4 {
+        grid-template-columns: repeat(2, 1fr);
+      }
+
+      .grid-3 {
+        grid-template-columns: repeat(2, 1fr);
+      }
+
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 600px) {
+      .grid-4 {
+        grid-template-columns: 1fr;
+      }
+
+      .grid-3 {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* ── Stat cards ── */
+    .stat-card {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+
+    .stat-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .stat-value {
+      font-size: 28px;
+      font-weight: 700;
+      color: var(--accent2);
+      font-family: var(--mono);
+      line-height: 1;
+      margin-bottom: 4px;
+    }
+
+    .stat-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--mono);
+    }
+
+    /* ── KV list ── */
+    .kv-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+    }
+
+    .kv-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .kv-row:last-child {
+      border-bottom: none;
+    }
+
+    .kv-key {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 500;
+      flex-shrink: 0;
+    }
+
+    .kv-val {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text);
+      text-align: right;
+      max-width: 65%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* ── Tables ── */
+    .table-wrap {
+      overflow-x: auto;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    thead tr {
+      background: var(--surface2);
+    }
+
+    th {
+      padding: 10px 14px;
+      text-align: left;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--border);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    tbody tr:hover {
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    .empty-row td {
+      text-align: center;
+      color: var(--text-dim);
+      padding: 24px;
+      font-family: sans-serif;
+      font-size: 13px;
+    }
+
+    /* ── Badges ── */
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: sans-serif;
+    }
+
+    .badge-green {
+      background: rgba(63, 185, 80, 0.15);
+      color: var(--green);
+    }
+
+    .badge-yellow {
+      background: rgba(210, 153, 34, 0.15);
+      color: var(--yellow);
+    }
+
+    .badge-red {
+      background: rgba(248, 81, 73, 0.15);
+      color: var(--red);
+    }
+
+    .badge-blue {
+      background: rgba(31, 111, 235, 0.15);
+      color: var(--accent2);
+    }
+
+    .badge-gray {
+      background: rgba(139, 148, 158, 0.15);
+      color: var(--text-muted);
+    }
+
+    .badge-purple {
+      background: rgba(188, 140, 255, 0.15);
+      color: var(--purple);
+    }
+
+    .badge-orange {
+      background: rgba(219, 109, 40, 0.15);
+      color: var(--orange);
+    }
+
+    /* ── Equipment tree ── */
+    .tree-node {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      margin-bottom: 12px;
+    }
+
+    .tree-root {
+      background: var(--surface2);
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 15px;
+    }
+
+    .tree-root-icon {
+      color: var(--accent2);
+      font-size: 18px;
+    }
+
+    .tree-section {
+      border-top: 1px solid var(--border);
+      padding: 12px 16px;
+    }
+
+    .tree-section-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+
+    .tag-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-family: var(--mono);
+      color: var(--text);
+    }
+
+    .tag-unit {
+      color: var(--text-muted);
+      font-size: 10px;
+      margin-left: 2px;
+    }
+
+    /* ── Toolbar ── */
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      color: var(--text);
+      cursor: pointer;
+      font-size: 12px;
+      padding: 6px 14px;
+      transition: border-color 0.2s, background 0.2s;
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      border-color: var(--accent);
+      background: rgba(31, 111, 235, 0.08);
+      color: var(--accent2);
+    }
+
+    .btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent2);
+      border-color: var(--accent2);
+      color: #fff;
+    }
+
+    .btn-green {
+      background: rgba(63, 185, 80, 0.15);
+      border-color: rgba(63, 185, 80, 0.4);
+      color: var(--green);
+    }
+
+    .btn-green:hover {
+      background: rgba(63, 185, 80, 0.25);
+      border-color: var(--green);
+    }
+
+    .btn-red {
+      background: rgba(248, 81, 73, 0.1);
+      border-color: rgba(248, 81, 73, 0.4);
+      color: var(--red);
+    }
+
+    .btn-red:hover {
+      background: rgba(248, 81, 73, 0.2);
+      border-color: var(--red);
+    }
+
+    .toolbar-spacer {
+      flex: 1;
+    }
+
+    .toolbar-label {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    /* ── Record counts mini bar ── */
+    .counts-row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .count-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 6px 12px;
+    }
+
+    .count-chip-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .count-chip-val {
+      font-size: 16px;
+      font-weight: 700;
+      font-family: var(--mono);
+    }
+
+    .count-data {
+      color: var(--accent2);
+    }
+
+    .count-event {
+      color: var(--green);
+    }
+
+    .count-exception {
+      color: var(--red);
+    }
+
+    .count-notification {
+      color: var(--yellow);
+    }
+
+    /* ── Loading / error states ── */
+    .loading {
+      text-align: center;
+      padding: 40px;
+      color: var(--text-dim);
+      font-size: 13px;
+    }
+
+    .error-msg {
+      background: rgba(248, 81, 73, 0.08);
+      border: 1px solid rgba(248, 81, 73, 0.3);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      color: var(--red);
+      font-size: 13px;
+      margin-bottom: 12px;
+    }
+
+    .success-msg {
+      background: rgba(63, 185, 80, 0.08);
+      border: 1px solid rgba(63, 185, 80, 0.3);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      color: var(--green);
+      font-size: 13px;
+      margin-bottom: 12px;
+    }
+
+    /* ── Section header ── */
+    .section-header {
+      display: flex;
+      align-items: center;
+      margin-bottom: 16px;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .section-header h2 {
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .section-header p {
+      font-size: 13px;
+      color: var(--text-muted);
+      flex: 1;
+    }
+
+    /* ── Pulse animation for live ── */
+    @keyframes pulse {
+
+      0%,
+      100% {
+        opacity: 1;
+      }
+
+      50% {
+        opacity: 0.4;
+      }
+    }
+
+    .live-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--green);
+      animation: pulse 1.5s ease-in-out infinite;
+      margin-right: 4px;
+    }
+
+    /* ── Uptime display ── */
+    #uptime-display {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--green);
+    }
+
+    /* ── Run ID ── */
+    .run-id-display {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      word-break: break-all;
+    }
+
+    /* ── Phase 4 Scenario Panel ── */
+    .scenario-active-banner {
+      background: rgba(63, 185, 80, 0.08);
+      border: 1px solid rgba(63, 185, 80, 0.3);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .scenario-inactive-banner {
+      background: rgba(139, 148, 158, 0.06);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+      color: var(--text-muted);
+    }
+
+    .scenario-name-large {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--green);
+    }
+
+    .scenario-id-small {
+      font-size: 11px;
+      font-family: var(--mono);
+      color: var(--text-muted);
+    }
+
+    /* ── State machine chips ── */
+    .sm-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .sm-chip {
+      display: flex;
+      flex-direction: column;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 8px 14px;
+      gap: 2px;
+    }
+
+    .sm-chip-label {
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--text-muted);
+    }
+
+    .sm-chip-state {
+      font-size: 13px;
+      font-weight: 600;
+      font-family: var(--mono);
+      color: var(--accent2);
+    }
+
+    .sm-chip-state.processing {
+      color: var(--green);
+    }
+
+    .sm-chip-state.standby {
+      color: var(--yellow);
+    }
+
+    .sm-chip-state.error,
+    .sm-chip-state.fault {
+      color: var(--red);
+    }
+
+    .sm-chip-state.idle {
+      color: var(--text-muted);
+    }
+
+    /* ── Exception runtime badges ── */
+    .exc-runtime-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .exc-runtime-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: var(--radius);
+      font-size: 12px;
+      font-family: var(--mono);
+      border: 1px solid;
+    }
+
+    .exc-runtime-item.warning {
+      background: rgba(210, 153, 34, 0.12);
+      border-color: rgba(210, 153, 34, 0.4);
+      color: var(--yellow);
+    }
+
+    .exc-runtime-item.alarm {
+      background: rgba(248, 81, 73, 0.12);
+      border-color: rgba(248, 81, 73, 0.4);
+      color: var(--red);
+    }
+
+    .exc-runtime-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .exc-runtime-item.warning .exc-runtime-dot {
+      background: var(--yellow);
+      animation: pulse 1.5s ease-in-out infinite;
+    }
+
+    .exc-runtime-item.alarm .exc-runtime-dot {
+      background: var(--red);
+      animation: pulse 0.8s ease-in-out infinite;
+    }
+
+    /* ── Manufacturing context tags ── */
+    .mfg-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .mfg-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: rgba(188, 140, 255, 0.08);
+      border: 1px solid rgba(188, 140, 255, 0.25);
+      border-radius: 4px;
+      padding: 3px 10px;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+
+    .mfg-tag-key {
+      color: var(--text-muted);
+      font-size: 10px;
+      margin-right: 2px;
+    }
+
+    .mfg-tag-val {
+      color: var(--purple);
+      font-weight: 600;
+    }
+
+    /* ── Scenario progress bar ── */
+    .progress-bar-wrap {
+      background: var(--surface2);
+      border-radius: 4px;
+      height: 6px;
+      width: 100%;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+
+    .progress-bar-fill {
+      height: 100%;
+      background: var(--green);
+      border-radius: 4px;
+      transition: width 0.5s ease;
+    }
+
+    /* ── Scenario card in list ── */
+    .scenario-card {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .scenario-card:hover {
+      border-color: var(--accent);
+      background: rgba(31, 111, 235, 0.05);
+    }
+
+    .scenario-card.selected {
+      border-color: var(--accent2);
+      background: rgba(56, 139, 253, 0.08);
+    }
+
+    .scenario-card.running {
+      border-color: var(--green);
+      background: rgba(63, 185, 80, 0.08);
+    }
+
+    .scenario-card-name {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .scenario-card-id {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .scenario-card-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .scenario-meta-item {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* ── Select dropdown ── */
+    .select-input {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: var(--radius);
+      padding: 6px 10px;
+      font-size: 13px;
+      min-width: 200px;
+    }
+
+    .select-input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    /* ── Notice banners ── */
+    .notice-banner {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      border-radius: 5px;
+      font-size: 12px;
+      margin-bottom: 16px;
+    }
+
+    .notice-phase4 {
+      background: rgba(188, 140, 255, 0.08);
+      border: 1px solid rgba(188, 140, 255, 0.3);
+      color: var(--purple);
+    }
+
+    .notice-phase3 {
+      background: rgba(56, 139, 253, 0.08);
+      border: 1px solid rgba(56, 139, 253, 0.3);
+      color: #79c0ff;
+    }
+
+    /* ── Scenario control panel layout ── */
+    .scenario-control-layout {
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 16px;
+    }
+
+    @media (max-width: 900px) {
+      .scenario-control-layout {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .scenario-list-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 70vh;
+      overflow-y: auto;
+    }
+
+    .scenario-detail-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* ── Action feedback ── */
+    #scenario-feedback {
+      transition: opacity 0.3s;
+    }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: var(--border);
+      border-radius: 3px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: var(--text-dim);
+    }
+  </style>
 </head>
+
 <body>
 
-<!-- ================================================================ HEADER -->
-<header class="header">
-  <div class="header-logo">
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-      <rect x="2" y="2" width="8" height="8" rx="1.5"/>
-      <rect x="14" y="2" width="8" height="8" rx="1.5"/>
-      <rect x="2" y="14" width="8" height="8" rx="1.5"/>
-      <rect x="14" y="14" width="8" height="8" rx="1.5"/>
-    </svg>
-    <span class="header-title">EDA Simulator</span>
-  </div>
-  <span class="header-subtitle">SEMI E125/E132/E134 · Phase 4 Diagnostics</span>
-  <div class="header-spacer"></div>
-  <div class="ws-status">
-    <div class="ws-dot" id="ws-dot"></div>
-    <span id="ws-label">Connecting…</span>
-  </div>
-</header>
-
-<!-- ================================================================ TABS -->
-<nav class="tabs-bar">
-  <button class="tab-btn active" data-tab="overview">Overview</button>
-  <button class="tab-btn" data-tab="scenario">
-    Scenario Control
-    <span class="tab-badge-green" id="scenario-tab-badge" style="display:none">LIVE</span>
-    <span class="tab-badge" id="scenario-tab-badge-p4" style="display:inline">Phase 4</span>
-  </button>
-  <button class="tab-btn" data-tab="model">Equipment Model</button>
-  <button class="tab-btn" data-tab="metadata">Metadata</button>
-  <button class="tab-btn" data-tab="parameters">Parameters</button>
-  <button class="tab-btn" data-tab="events">Events &amp; Exceptions</button>
-  <button class="tab-btn" data-tab="dcp">DCP / Sessions</button>
-  <button class="tab-btn" data-tab="audit">Audit Log</button>
-</nav>
-
-<!-- ================================================================ MAIN -->
-<main class="main">
-
-  <!-- ============================================== OVERVIEW TAB -->
-  <section class="tab-panel active" id="tab-overview">
-    <div class="notice-phase4">
-      <strong>Phase 4:</strong> Scenario engine active — scenario control, state machines, manufacturing context, and exception runtime available under Scenario Control tab.
+  <!-- ================================================================ HEADER -->
+  <header class="header">
+    <div class="header-logo">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <rect x="2" y="2" width="8" height="8" rx="1.5" />
+        <rect x="14" y="2" width="8" height="8" rx="1.5" />
+        <rect x="2" y="14" width="8" height="8" rx="1.5" />
+        <rect x="14" y="14" width="8" height="8" rx="1.5" />
+      </svg>
+      <span class="header-title">EDA Simulator</span>
     </div>
-
-    <div class="section-header">
-      <h2><span class="live-dot"></span>Runtime Overview</h2>
-      <p id="overview-equipment-sub">Loading…</p>
+    <span class="header-subtitle">SEMI E125/E132/E134 · Phase 4 Diagnostics</span>
+    <div class="header-spacer"></div>
+    <div class="ws-status">
+      <div class="ws-dot" id="ws-dot"></div>
+      <span id="ws-label">Connecting…</span>
     </div>
+  </header>
 
-    <!-- Top stat cards -->
-    <div class="grid-4" style="margin-bottom:16px">
-      <div class="stat-card">
-        <div class="stat-label">Active Sessions</div>
-        <div class="stat-value" id="stat-sessions">–</div>
-        <div class="stat-sub">established</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Active Plans (DCP)</div>
-        <div class="stat-value" id="stat-plans">–</div>
-        <div class="stat-sub">collecting</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Uptime</div>
-        <div id="uptime-display">–</div>
-        <div class="stat-sub" id="stat-started-at">–</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Total Records</div>
-        <div class="stat-value" id="stat-total-records">–</div>
-        <div class="stat-sub">generated (in-memory)</div>
-      </div>
-    </div>
+  <!-- ================================================================ TABS -->
+  <nav class="tabs-bar">
+    <button class="tab-btn active" data-tab="overview">Overview</button>
+    <button class="tab-btn" data-tab="scenario">
+      Scenario Control
+      <span class="tab-badge-green" id="scenario-tab-badge" style="display:none">LIVE</span>
+      <span class="tab-badge" id="scenario-tab-badge-p4" style="display:inline">Phase 4</span>
+    </button>
+    <button class="tab-btn" data-tab="model">Equipment Model</button>
+    <button class="tab-btn" data-tab="metadata">Metadata</button>
+    <button class="tab-btn" data-tab="parameters">Parameters</button>
+    <button class="tab-btn" data-tab="events">Events &amp; Exceptions</button>
+    <button class="tab-btn" data-tab="dcp">DCP / Sessions</button>
+    <button class="tab-btn" data-tab="audit">Audit Log</button>
+  </nav>
 
-    <!-- Record counts -->
-    <div class="card">
-      <div class="card-title">Generated Record Counts</div>
-      <div class="counts-row">
-        <div class="count-chip">
-          <span class="count-chip-label">Data</span>
-          <span class="count-chip-val count-data" id="cnt-data">–</span>
-        </div>
-        <div class="count-chip">
-          <span class="count-chip-label">Events</span>
-          <span class="count-chip-val count-event" id="cnt-event">–</span>
-        </div>
-        <div class="count-chip">
-          <span class="count-chip-label">Exceptions</span>
-          <span class="count-chip-val count-exception" id="cnt-exception">–</span>
-        </div>
-        <div class="count-chip">
-          <span class="count-chip-label">Notifications</span>
-          <span class="count-chip-val count-notification" id="cnt-notification">–</span>
-        </div>
-      </div>
-    </div>
+  <!-- ================================================================ MAIN -->
+  <main class="main">
 
-    <!-- Phase 4: Scenario summary panel in overview -->
-    <div class="card" id="overview-scenario-card">
-      <div class="card-title">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--purple)"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-        Active Scenario (Phase 4)
+    <!-- ============================================== OVERVIEW TAB -->
+    <section class="tab-panel active" id="tab-overview">
+      <div class="notice-phase4">
+        <strong>Phase 4:</strong> Scenario engine active — scenario control, state machines, manufacturing context, and
+        exception runtime available under Scenario Control tab.
       </div>
-      <div id="overview-scenario-content">
-        <div class="scenario-inactive-banner">
-          <span style="color:var(--text-dim)">○</span>
-          <span>No scenario running — start one from the <strong>Scenario Control</strong> tab.</span>
-        </div>
-      </div>
-    </div>
 
-    <!-- Delivery Status -->
-    <div class="card" id="deliveryCard">
-      <div class="card-title">Delivery Status (Phase 3)</div>
-      <div class="kv-list">
-        <div class="kv-row">
-          <span class="kv-key">Active Consumers</span>
-          <span class="kv-val" id="activeConsumers">–</span>
-        </div>
-        <div class="kv-row">
-          <span class="kv-key">Buffering Consumers</span>
-          <span class="kv-val" id="bufferingConsumers">–</span>
-        </div>
+      <div class="section-header">
+        <h2><span class="live-dot"></span>Runtime Overview</h2>
+        <p id="overview-equipment-sub">Loading…</p>
       </div>
-    </div>
 
-    <!-- Run info -->
-    <div class="card">
-      <div class="card-title">Run Info</div>
-      <div class="kv-list">
-        <div class="kv-row">
-          <span class="kv-key">Run ID</span>
-          <span class="kv-val run-id-display" id="kv-run-id">–</span>
+      <!-- Top stat cards -->
+      <div class="grid-4" style="margin-bottom:16px">
+        <div class="stat-card">
+          <div class="stat-label">Active Sessions</div>
+          <div class="stat-value" id="stat-sessions">–</div>
+          <div class="stat-sub">established</div>
         </div>
-        <div class="kv-row">
-          <span class="kv-key">Equipment Name</span>
-          <span class="kv-val" id="kv-equipment-name">–</span>
+        <div class="stat-card">
+          <div class="stat-label">Active Plans (DCP)</div>
+          <div class="stat-value" id="stat-plans">–</div>
+          <div class="stat-sub">collecting</div>
         </div>
-        <div class="kv-row">
-          <span class="kv-key">Started At</span>
-          <span class="kv-val" id="kv-started-at">–</span>
+        <div class="stat-card">
+          <div class="stat-label">Uptime</div>
+          <div id="uptime-display">–</div>
+          <div class="stat-sub" id="stat-started-at">–</div>
         </div>
-        <div class="kv-row">
-          <span class="kv-key">WebSocket</span>
-          <span class="kv-val" id="kv-ws-seq">–</span>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============================================== SCENARIO CONTROL TAB (Phase 4) -->
-  <section class="tab-panel" id="tab-scenario">
-    <div class="notice-phase4">
-      <strong>Phase 4 — Scenario Control:</strong> Load, start, and stop test scenarios. Scenarios drive parameter values, state machine transitions, manufacturing context, and exception lifecycle.
-    </div>
-    <div class="section-header">
-      <h2>Scenario Control</h2>
-      <p>Manage simulation scenarios for the running equipment instance.</p>
-    </div>
-
-    <!-- Current scenario status -->
-    <div class="card" id="scenario-status-card">
-      <div class="card-title">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-        Active Scenario Status
-        <button class="btn" style="margin-left:auto;padding:3px 10px;font-size:11px" onclick="refreshScenarioStatus()">Refresh</button>
-      </div>
-      <div id="scenario-status-content">
-        <div class="loading">Loading scenario status…</div>
-      </div>
-    </div>
-
-    <div class="scenario-control-layout">
-      <!-- Left: scenario selector list -->
-      <div>
-        <div class="card-title" style="margin-bottom:10px">Available Scenarios</div>
-        <div class="scenario-list-panel" id="scenario-list-panel">
-          <div class="loading">Loading scenarios…</div>
+        <div class="stat-card">
+          <div class="stat-label">Total Records</div>
+          <div class="stat-value" id="stat-total-records">–</div>
+          <div class="stat-sub">generated (in-memory)</div>
         </div>
       </div>
 
-      <!-- Right: selected scenario details + controls -->
-      <div class="scenario-detail-panel">
-        <div class="card" id="scenario-detail-card">
-          <div class="card-title">Selected Scenario</div>
-          <div id="scenario-detail-content">
-            <div style="color:var(--text-muted);font-size:13px">Select a scenario from the list to view details.</div>
+      <!-- Record counts -->
+      <div class="card">
+        <div class="card-title">Generated Record Counts</div>
+        <div class="counts-row">
+          <div class="count-chip">
+            <span class="count-chip-label">Data</span>
+            <span class="count-chip-val count-data" id="cnt-data">–</span>
+          </div>
+          <div class="count-chip">
+            <span class="count-chip-label">Events</span>
+            <span class="count-chip-val count-event" id="cnt-event">–</span>
+          </div>
+          <div class="count-chip">
+            <span class="count-chip-label">Exceptions</span>
+            <span class="count-chip-val count-exception" id="cnt-exception">–</span>
+          </div>
+          <div class="count-chip">
+            <span class="count-chip-label">Notifications</span>
+            <span class="count-chip-val count-notification" id="cnt-notification">–</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Phase 4: Scenario summary panel in overview -->
+      <div class="card" id="overview-scenario-card">
+        <div class="card-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            style="color:var(--purple)">
+            <circle cx="12" cy="12" r="10" />
+            <polyline points="12 6 12 12 16 14" />
+          </svg>
+          Active Scenario (Phase 4)
+        </div>
+        <div id="overview-scenario-content">
+          <div class="scenario-inactive-banner">
+            <span style="color:var(--text-dim)">○</span>
+            <span>No scenario running — start one from the <strong>Scenario Control</strong> tab.</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Delivery Status -->
+      <div class="card" id="deliveryCard">
+        <div class="card-title">Delivery Status (Phase 3)</div>
+        <div class="kv-list">
+          <div class="kv-row">
+            <span class="kv-key">Active Consumers</span>
+            <span class="kv-val" id="activeConsumers">–</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Buffering Consumers</span>
+            <span class="kv-val" id="bufferingConsumers">–</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Run info -->
+      <div class="card">
+        <div class="card-title">Run Info</div>
+        <div class="kv-list">
+          <div class="kv-row">
+            <span class="kv-key">Run ID</span>
+            <span class="kv-val run-id-display" id="kv-run-id">–</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Equipment Name</span>
+            <span class="kv-val" id="kv-equipment-name">–</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Started At</span>
+            <span class="kv-val" id="kv-started-at">–</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">WebSocket</span>
+            <span class="kv-val" id="kv-ws-seq">–</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================== SCENARIO CONTROL TAB (Phase 4) -->
+    <section class="tab-panel" id="tab-scenario">
+      <div class="notice-phase4">
+        <strong>Phase 4 — Scenario Control:</strong> Load, start, and stop test scenarios. Scenarios drive parameter
+        values, state machine transitions, manufacturing context, and exception lifecycle.
+      </div>
+      <div class="section-header">
+        <h2>Scenario Control</h2>
+        <p>Manage simulation scenarios for the running equipment instance.</p>
+      </div>
+
+      <!-- Current scenario status -->
+      <div class="card" id="scenario-status-card">
+        <div class="card-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10" />
+            <polyline points="12 6 12 12 16 14" />
+          </svg>
+          Active Scenario Status
+          <button class="btn" style="margin-left:auto;padding:3px 10px;font-size:11px"
+            onclick="refreshScenarioStatus()">Refresh</button>
+        </div>
+        <div id="scenario-status-content">
+          <div class="loading">Loading scenario status…</div>
+        </div>
+      </div>
+
+      <div class="scenario-control-layout">
+        <!-- Left: scenario selector list -->
+        <div>
+          <div class="card-title" style="margin-bottom:10px">Available Scenarios</div>
+          <div class="scenario-list-panel" id="scenario-list-panel">
+            <div class="loading">Loading scenarios…</div>
           </div>
         </div>
 
-        <!-- Action area -->
-        <div class="card">
-          <div class="card-title">Actions</div>
-          <div id="scenario-feedback" style="display:none"></div>
-          <div class="toolbar" style="margin-bottom:0">
-            <div>
-              <label class="toolbar-label" for="scenario-seed-input">Seed (optional):</label>
-              <input id="scenario-seed-input" type="number" placeholder="auto" min="0"
-                style="background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:5px 8px;font-size:12px;width:100px;margin-left:6px">
+        <!-- Right: selected scenario details + controls -->
+        <div class="scenario-detail-panel">
+          <div class="card" id="scenario-detail-card">
+            <div class="card-title">Selected Scenario</div>
+            <div id="scenario-detail-content">
+              <div style="color:var(--text-muted);font-size:13px">Select a scenario from the list to view details.</div>
             </div>
-            <div class="toolbar-spacer"></div>
-            <button class="btn btn-green" id="btn-start-scenario" onclick="startScenario()" disabled>▶ Start Scenario</button>
-            <button class="btn btn-red" id="btn-stop-scenario" onclick="stopScenario()">■ Stop Active</button>
+          </div>
+
+          <!-- Action area -->
+          <div class="card">
+            <div class="card-title">Actions</div>
+            <div id="scenario-feedback" style="display:none"></div>
+            <div class="toolbar" style="margin-bottom:0">
+              <div>
+                <label class="toolbar-label" for="scenario-seed-input">Seed (optional):</label>
+                <input id="scenario-seed-input" type="number" placeholder="auto" min="0"
+                  style="background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:5px 8px;font-size:12px;width:100px;margin-left:6px">
+              </div>
+              <div class="toolbar-spacer"></div>
+              <button class="btn btn-green" id="btn-start-scenario" onclick="startScenario()" disabled>▶ Start
+                Scenario</button>
+              <button class="btn btn-red" id="btn-stop-scenario" onclick="stopScenario()">■ Stop Active</button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <!-- ============================================ EQUIPMENT MODEL TAB -->
-  <section class="tab-panel" id="tab-model">
-    <div class="section-header">
-      <h2>Equipment Model</h2>
-      <p>Static SEMI E125 metadata from the simulator.</p>
-    </div>
-    <div id="model-container"><div class="loading">Loading model…</div></div>
-  </section>
-
-  <!-- ============================================== PARAMETERS TAB -->
-  <section class="tab-panel" id="tab-parameters">
-    <div class="section-header">
-      <h2>Current Parameters</h2>
-      <p>Real-time parameter values — scenario-driven when active, sinusoidal drift otherwise.</p>
-    </div>
-    <div class="toolbar">
-      <span class="toolbar-label">Auto-refresh every 3 s</span>
-      <div class="toolbar-spacer"></div>
-      <button class="btn" onclick="loadParameters()">Refresh Now</button>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Parameter</th>
-            <th>Unit</th>
-            <th>Nominal</th>
-            <th>Current Value</th>
-            <th>Source</th>
-            <th>Sampled At</th>
-          </tr>
-        </thead>
-        <tbody id="params-tbody">
-          <tr class="empty-row"><td colspan="6">Loading…</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- ======================================= EVENTS & EXCEPTIONS TAB -->
-  <section class="tab-panel" id="tab-events">
-    <div class="section-header">
-      <h2>Events &amp; Exceptions</h2>
-      <p>Most recent records (newest first).</p>
-    </div>
-
-    <!-- Phase 4: current exception runtime state -->
-    <div class="card">
-      <div class="card-title">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--red)"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-        Current Exception Runtime (Phase 4)
-        <button class="btn" style="margin-left:auto;padding:3px 10px;font-size:11px" onclick="loadCurrentExceptions()">Refresh</button>
+    <!-- ============================================ EQUIPMENT MODEL TAB -->
+    <section class="tab-panel" id="tab-model">
+      <div class="section-header">
+        <h2>Equipment Model</h2>
+        <p>Static SEMI E125 metadata from the simulator.</p>
       </div>
-      <div id="current-exceptions-content">
-        <div class="loading">Loading…</div>
+      <div id="model-container">
+        <div class="loading">Loading model…</div>
       </div>
-    </div>
+    </section>
 
-    <div class="grid-2">
-      <!-- Events -->
-      <div>
-        <div class="toolbar">
-          <span class="card-title" style="margin:0">Events History</span>
-          <div class="toolbar-spacer"></div>
-          <button class="btn" onclick="loadEvents()">Refresh</button>
+    <!-- ============================================== PARAMETERS TAB -->
+    <section class="tab-panel" id="tab-parameters">
+      <div class="section-header">
+        <h2>Current Parameters</h2>
+        <p>Real-time parameter values — scenario-driven when active, sinusoidal drift otherwise.</p>
+      </div>
+      <div class="toolbar">
+        <span class="toolbar-label">Auto-refresh every 3 s</span>
+        <div class="toolbar-spacer"></div>
+        <button class="btn" onclick="loadParameters()">Refresh Now</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Parameter</th>
+              <th>Unit</th>
+              <th>Nominal</th>
+              <th>Current Value</th>
+              <th>Source</th>
+              <th>Sampled At</th>
+            </tr>
+          </thead>
+          <tbody id="params-tbody">
+            <tr class="empty-row">
+              <td colspan="6">Loading…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ======================================= EVENTS & EXCEPTIONS TAB -->
+    <section class="tab-panel" id="tab-events">
+      <div class="section-header">
+        <h2>Events &amp; Exceptions</h2>
+        <p>Most recent records (newest first).</p>
+      </div>
+
+      <!-- Phase 4: current exception runtime state -->
+      <div class="card">
+        <div class="card-title">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            style="color:var(--red)">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+          Current Exception Runtime (Phase 4)
+          <button class="btn" style="margin-left:auto;padding:3px 10px;font-size:11px"
+            onclick="loadCurrentExceptions()">Refresh</button>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>#</th><th>Name</th><th>Value</th><th>Equipment Time</th></tr>
-            </thead>
-            <tbody id="events-tbody">
-              <tr class="empty-row"><td colspan="4">Loading…</td></tr>
-            </tbody>
-          </table>
+        <div id="current-exceptions-content">
+          <div class="loading">Loading…</div>
         </div>
       </div>
 
-      <!-- Exceptions -->
-      <div>
-        <div class="toolbar">
-          <span class="card-title" style="margin:0">Exceptions History</span>
-          <div class="toolbar-spacer"></div>
-          <button class="btn" onclick="loadExceptions()">Refresh</button>
+      <div class="grid-2">
+        <!-- Events -->
+        <div>
+          <div class="toolbar">
+            <span class="card-title" style="margin:0">Events History</span>
+            <div class="toolbar-spacer"></div>
+            <button class="btn" onclick="loadEvents()">Refresh</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Name</th>
+                  <th>Value</th>
+                  <th>Equipment Time</th>
+                </tr>
+              </thead>
+              <tbody id="events-tbody">
+                <tr class="empty-row">
+                  <td colspan="4">Loading…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>#</th><th>Name</th><th>Severity</th><th>State</th><th>Time</th></tr>
-            </thead>
-            <tbody id="exceptions-tbody">
-              <tr class="empty-row"><td colspan="5">Loading…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  </section>
 
-  <!-- ============================================= METADATA TAB (Phase 2) -->
-  <section class="tab-panel" id="tab-metadata">
-    <div class="section-header">
-      <h2>Extended Metadata <span class="badge badge-blue" style="font-size:11px;vertical-align:middle">Phase 2</span></h2>
-      <p>Units, type definitions, and equipment modules from the simulator model.</p>
-    </div>
-    <div class="toolbar">
-      <div class="toolbar-spacer"></div>
-      <button class="btn" onclick="loadMetadata()">Refresh</button>
-    </div>
-    <div class="grid-2">
-      <div>
-        <div class="card">
-          <div class="card-title">Units</div>
-          <div id="units-container"><div class="loading">Loading…</div></div>
-        </div>
-        <div class="card">
-          <div class="card-title">Modules</div>
-          <div id="modules-container"><div class="loading">Loading…</div></div>
-        </div>
-      </div>
-      <div>
-        <div class="card">
-          <div class="card-title">Type Definitions</div>
-          <div id="typedefs-container"><div class="loading">Loading…</div></div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ============================================= DCP/SESSIONS TAB -->
-  <section class="tab-panel" id="tab-dcp">
-    <div class="section-header">
-      <h2>DCP / Sessions</h2>
-      <p>Active sessions and defined data collection plans.</p>
-    </div>
-
-    <div class="toolbar">
-      <div class="toolbar-spacer"></div>
-      <button class="btn" onclick="loadDcpSessions()">Refresh</button>
-    </div>
-
-    <div class="grid-2">
-      <!-- Sessions -->
-      <div>
-        <div class="card-title">Active Sessions</div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Session ID</th><th>Principal</th><th>Established At</th><th>Consumer</th></tr>
-            </thead>
-            <tbody id="sessions-tbody">
-              <tr class="empty-row"><td colspan="4">Loading…</td></tr>
-            </tbody>
-          </table>
+        <!-- Exceptions -->
+        <div>
+          <div class="toolbar">
+            <span class="card-title" style="margin:0">Exceptions History</span>
+            <div class="toolbar-spacer"></div>
+            <button class="btn" onclick="loadExceptions()">Refresh</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Name</th>
+                  <th>Severity</th>
+                  <th>State</th>
+                  <th>Time</th>
+                </tr>
+              </thead>
+              <tbody id="exceptions-tbody">
+                <tr class="empty-row">
+                  <td colspan="5">Loading…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
+    </section>
 
-      <!-- DCPs -->
-      <div>
-        <div class="card-title">Defined DCPs</div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Plan</th><th>Status</th><th>Parameters</th><th>Interval</th></tr>
-            </thead>
-            <tbody id="dcps-tbody">
-              <tr class="empty-row"><td colspan="4">Loading…</td></tr>
-            </tbody>
-          </table>
+    <!-- ============================================= METADATA TAB (Phase 2) -->
+    <section class="tab-panel" id="tab-metadata">
+      <div class="section-header">
+        <h2>Extended Metadata <span class="badge badge-blue" style="font-size:11px;vertical-align:middle">Phase 2</span>
+        </h2>
+        <p>Units, type definitions, and equipment modules from the simulator model.</p>
+      </div>
+      <div class="toolbar">
+        <div class="toolbar-spacer"></div>
+        <button class="btn" onclick="loadMetadata()">Refresh</button>
+      </div>
+      <div class="grid-2">
+        <div>
+          <div class="card">
+            <div class="card-title">Units</div>
+            <div id="units-container">
+              <div class="loading">Loading…</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">Modules</div>
+            <div id="modules-container">
+              <div class="loading">Loading…</div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="card">
+            <div class="card-title">Type Definitions</div>
+            <div id="typedefs-container">
+              <div class="loading">Loading…</div>
+            </div>
+          </div>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <!-- ============================================== AUDIT LOG TAB -->
-  <section class="tab-panel" id="tab-audit">
-    <div class="section-header">
-      <h2>Audit Log <span class="badge badge-blue" style="font-size:11px;vertical-align:middle">Phase 2</span></h2>
-      <p>Auth, DCP, and session audit records from SQLite persistence.</p>
-    </div>
-    <div class="toolbar">
-      <span class="toolbar-label">Category:</span>
-      <select id="audit-category" class="select-input" style="min-width:120px">
-        <option value="">All</option>
-        <option value="auth">auth</option>
-        <option value="dcp">dcp</option>
-        <option value="session">session</option>
-      </select>
-      <div class="toolbar-spacer"></div>
-      <button class="btn" onclick="loadAudit()">Refresh</button>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr><th>Timestamp</th><th>Category</th><th>Action</th><th>Principal</th><th>Details</th></tr>
-        </thead>
-        <tbody id="audit-tbody">
-          <tr class="empty-row"><td colspan="5">Loading…</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
+    <!-- ============================================= DCP/SESSIONS TAB -->
+    <section class="tab-panel" id="tab-dcp">
+      <div class="section-header">
+        <h2>DCP / Sessions</h2>
+        <p>Active sessions and defined data collection plans.</p>
+      </div>
 
-</main>
+      <div class="toolbar">
+        <div class="toolbar-spacer"></div>
+        <button class="btn" onclick="loadDcpSessions()">Refresh</button>
+      </div>
 
-<script>
-// ====================================================================
-// Utilities
-// ====================================================================
-const BASE = '';  // same origin
+      <div class="grid-2">
+        <!-- Sessions -->
+        <div>
+          <div class="card-title">Active Sessions</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Session ID</th>
+                  <th>Principal</th>
+                  <th>Established At</th>
+                  <th>Consumer</th>
+                </tr>
+              </thead>
+              <tbody id="sessions-tbody">
+                <tr class="empty-row">
+                  <td colspan="4">Loading…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
 
-async function apiFetch(path) {
-  const res = await fetch(BASE + path);
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-  const json = await res.json();
-  return json.data;
-}
+        <!-- DCPs -->
+        <div>
+          <div class="card-title">Defined DCPs</div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Plan</th>
+                  <th>Status</th>
+                  <th>Parameters</th>
+                  <th>Interval</th>
+                </tr>
+              </thead>
+              <tbody id="dcps-tbody">
+                <tr class="empty-row">
+                  <td colspan="4">Loading…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
 
-async function apiPost(path, body) {
-  const res = await fetch(BASE + path, {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(body),
-  });
-  const json = await res.json();
-  if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
-  return json.data;
-}
+    <!-- ============================================== AUDIT LOG TAB -->
+    <section class="tab-panel" id="tab-audit">
+      <div class="section-header">
+        <h2>Audit Log <span class="badge badge-blue" style="font-size:11px;vertical-align:middle">Phase 2</span></h2>
+        <p>Auth, DCP, and session audit records from SQLite persistence.</p>
+      </div>
+      <div class="toolbar">
+        <span class="toolbar-label">Category:</span>
+        <select id="audit-category" class="select-input" style="min-width:120px">
+          <option value="">All</option>
+          <option value="auth">auth</option>
+          <option value="dcp">dcp</option>
+          <option value="session">session</option>
+        </select>
+        <div class="toolbar-spacer"></div>
+        <button class="btn" onclick="loadAudit()">Refresh</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Timestamp</th>
+              <th>Category</th>
+              <th>Action</th>
+              <th>Principal</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody id="audit-tbody">
+            <tr class="empty-row">
+              <td colspan="5">Loading…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
-function fmtTime(iso) {
-  if (!iso) return '–';
-  try {
-    const d = new Date(iso);
-    return d.toISOString().replace('T', ' ').replace('Z', ' UTC');
-  } catch { return iso; }
-}
+  </main>
 
-function fmtUptime(secs) {
-  if (secs == null) return '–';
-  const h = Math.floor(secs / 3600);
-  const m = Math.floor((secs % 3600) / 60);
-  const s = Math.floor(secs % 60);
-  if (h > 0) return `${h}h ${m}m ${s}s`;
-  if (m > 0) return `${m}m ${s}s`;
-  return `${s}s`;
-}
+  <script>
+    // ====================================================================
+    // Utilities
+    // ====================================================================
+    const BASE = '';  // same origin
 
-function fmtSeconds(secs) {
-  if (secs == null) return '–';
-  const m = Math.floor(secs / 60);
-  const s = Math.floor(secs % 60);
-  if (m > 0) return `${m}m ${s}s`;
-  return `${s}s`;
-}
+    async function apiFetch(path) {
+      const res = await fetch(BASE + path);
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+      const json = await res.json();
+      return json.data;
+    }
 
-function setText(id, val) {
-  const el = document.getElementById(id);
-  if (el) el.textContent = val ?? '–';
-}
+    async function apiPost(path, body) {
+      const res = await fetch(BASE + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      return json.data;
+    }
 
-function esc(str) {
-  return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}
+    function fmtTime(iso) {
+      if (!iso) return '–';
+      try {
+        const d = new Date(iso);
+        return d.toISOString().replace('T', ' ').replace('Z', ' UTC');
+      } catch { return iso; }
+    }
 
-// ====================================================================
-// Tab switching
-// ====================================================================
-const tabBtns = document.querySelectorAll('.tab-btn');
-const tabPanels = document.querySelectorAll('.tab-panel');
+    function fmtUptime(secs) {
+      if (secs == null) return '–';
+      const h = Math.floor(secs / 3600);
+      const m = Math.floor((secs % 3600) / 60);
+      const s = Math.floor(secs % 60);
+      if (h > 0) return `${h}h ${m}m ${s}s`;
+      if (m > 0) return `${m}m ${s}s`;
+      return `${s}s`;
+    }
 
-tabBtns.forEach(btn => {
-  btn.addEventListener('click', () => {
-    const target = btn.dataset.tab;
-    tabBtns.forEach(b => b.classList.toggle('active', b === btn));
-    tabPanels.forEach(p => p.classList.toggle('active', p.id === `tab-${target}`));
-    // Lazy-load tab data on first switch
-    if (target === 'model') loadModel();
-    if (target === 'metadata') loadMetadata();
-    if (target === 'parameters') loadParameters();
-    if (target === 'events') { loadEvents(); loadExceptions(); loadCurrentExceptions(); }
-    if (target === 'dcp') loadDcpSessions();
-    if (target === 'audit') loadAudit();
-    if (target === 'scenario') { loadScenarioList(); refreshScenarioStatus(); }
-  });
-});
+    function fmtSeconds(secs) {
+      if (secs == null) return '–';
+      const m = Math.floor(secs / 60);
+      const s = Math.floor(secs % 60);
+      if (m > 0) return `${m}m ${s}s`;
+      return `${s}s`;
+    }
 
-// ====================================================================
-// WebSocket – real-time overview
-// ====================================================================
-let wsSeq = 0;
-let wsRetryMs = 2000;
+    function setText(id, val) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = val ?? '–';
+    }
 
-function connectWs() {
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${proto}://${location.host}/ws/runtime`);
-  const dot = document.getElementById('ws-dot');
-  const label = document.getElementById('ws-label');
+    function esc(str) {
+      return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
 
-  ws.onopen = () => {
-    dot.className = 'ws-dot connected';
-    label.textContent = 'Live';
-    wsRetryMs = 2000;
-  };
+    // ====================================================================
+    // Tab switching
+    // ====================================================================
+    const tabBtns = document.querySelectorAll('.tab-btn');
+    const tabPanels = document.querySelectorAll('.tab-panel');
 
-  ws.onmessage = (evt) => {
-    try {
-      const msg = JSON.parse(evt.data);
-      if (msg.type === 'snapshot') {
-        wsSeq = msg.sequence;
-        applyOverviewData(msg.payload);
-        setText('kv-ws-seq', `seq ${msg.sequence} · ${fmtTime(msg.sent_at)}`);
-        // Phase 4: update scenario panel from WS payload
-        if (msg.payload && msg.payload.scenario_status) {
-          applyScenarioStatusToOverview(msg.payload.scenario_status);
-          applyScenarioStatusPanel(msg.payload.scenario_status);
-        }
+    tabBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        tabBtns.forEach(b => b.classList.toggle('active', b === btn));
+        tabPanels.forEach(p => p.classList.toggle('active', p.id === `tab-${target}`));
+        // Lazy-load tab data on first switch
+        if (target === 'model') loadModel();
+        if (target === 'metadata') loadMetadata();
+        if (target === 'parameters') loadParameters();
+        if (target === 'events') { loadEvents(); loadExceptions(); loadCurrentExceptions(); }
+        if (target === 'dcp') loadDcpSessions();
+        if (target === 'audit') loadAudit();
+        if (target === 'scenario') { loadScenarioList(); refreshScenarioStatus(); }
+      });
+    });
+
+    // ====================================================================
+    // WebSocket – real-time overview
+    // ====================================================================
+    let wsSeq = 0;
+    let wsRetryMs = 2000;
+
+    function connectWs() {
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const ws = new WebSocket(`${proto}://${location.host}/ws/runtime`);
+      const dot = document.getElementById('ws-dot');
+      const label = document.getElementById('ws-label');
+
+      ws.onopen = () => {
+        dot.className = 'ws-dot connected';
+        label.textContent = 'Live';
+        wsRetryMs = 2000;
+      };
+
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg.type === 'snapshot') {
+            wsSeq = msg.sequence;
+            applyOverviewData(msg.payload);
+            setText('kv-ws-seq', `seq ${msg.sequence} · ${fmtTime(msg.sent_at)}`);
+            // Phase 4: update scenario panel from WS payload
+            if (msg.payload && msg.payload.scenario_status) {
+              applyScenarioStatusToOverview(msg.payload.scenario_status);
+              applyScenarioStatusPanel(msg.payload.scenario_status);
+            }
+          }
+        } catch (e) { /* ignore parse errors */ }
+      };
+
+      ws.onclose = () => {
+        dot.className = 'ws-dot error';
+        label.textContent = `Reconnecting in ${wsRetryMs / 1000}s…`;
+        setTimeout(connectWs, wsRetryMs);
+        wsRetryMs = Math.min(wsRetryMs * 2, 30000);
+      };
+
+      ws.onerror = () => {
+        dot.className = 'ws-dot error';
+        label.textContent = 'Error';
+      };
+    }
+
+    function applyOverviewData(d) {
+      if (!d) return;
+      setText('stat-sessions', d.active_sessions_count ?? 0);
+      setText('stat-plans', d.active_plans_count ?? 0);
+      document.getElementById('uptime-display').textContent = fmtUptime(d.uptime_seconds);
+      setText('stat-started-at', fmtTime(d.started_at));
+      const cnt = d.generated_record_counts || {};
+      setText('stat-total-records', cnt.total ?? 0);
+      setText('cnt-data', cnt.data ?? 0);
+      setText('cnt-event', cnt.event ?? 0);
+      setText('cnt-exception', cnt.exception ?? 0);
+      setText('cnt-notification', cnt.notification ?? 0);
+      setText('kv-run-id', d.run_id);
+      setText('kv-equipment-name', d.equipment_name);
+      setText('kv-started-at', fmtTime(d.started_at));
+      setText('overview-equipment-sub', d.equipment_name ?? '');
+    }
+
+    // ====================================================================
+    // Phase 4: Scenario status rendering
+    // ====================================================================
+
+    function renderStateMachines(stateMachines) {
+      if (!stateMachines || Object.keys(stateMachines).length === 0) {
+        return '<span style="color:var(--text-dim);font-size:12px">No state machines active</span>';
       }
-    } catch (e) { /* ignore parse errors */ }
-  };
-
-  ws.onclose = () => {
-    dot.className = 'ws-dot error';
-    label.textContent = `Reconnecting in ${wsRetryMs / 1000}s…`;
-    setTimeout(connectWs, wsRetryMs);
-    wsRetryMs = Math.min(wsRetryMs * 2, 30000);
-  };
-
-  ws.onerror = () => {
-    dot.className = 'ws-dot error';
-    label.textContent = 'Error';
-  };
-}
-
-function applyOverviewData(d) {
-  if (!d) return;
-  setText('stat-sessions', d.active_sessions_count ?? 0);
-  setText('stat-plans', d.active_plans_count ?? 0);
-  document.getElementById('uptime-display').textContent = fmtUptime(d.uptime_seconds);
-  setText('stat-started-at', fmtTime(d.started_at));
-  const cnt = d.generated_record_counts || {};
-  setText('stat-total-records', cnt.total ?? 0);
-  setText('cnt-data', cnt.data ?? 0);
-  setText('cnt-event', cnt.event ?? 0);
-  setText('cnt-exception', cnt.exception ?? 0);
-  setText('cnt-notification', cnt.notification ?? 0);
-  setText('kv-run-id', d.run_id);
-  setText('kv-equipment-name', d.equipment_name);
-  setText('kv-started-at', fmtTime(d.started_at));
-  setText('overview-equipment-sub', d.equipment_name ?? '');
-}
-
-// ====================================================================
-// Phase 4: Scenario status rendering
-// ====================================================================
-
-function renderStateMachines(stateMachines) {
-  if (!stateMachines || Object.keys(stateMachines).length === 0) {
-    return '<span style="color:var(--text-dim);font-size:12px">No state machines active</span>';
-  }
-  const chips = Object.entries(stateMachines).map(([name, state]) => {
-    const stateStr = String(state).toLowerCase();
-    let cls = '';
-    if (stateStr.includes('process')) cls = 'processing';
-    else if (stateStr.includes('stand')) cls = 'standby';
-    else if (stateStr.includes('error') || stateStr.includes('fault')) cls = 'error';
-    else if (stateStr.includes('idle')) cls = 'idle';
-    return `<div class="sm-chip">
+      const chips = Object.entries(stateMachines).map(([name, state]) => {
+        const stateStr = String(state).toLowerCase();
+        let cls = '';
+        if (stateStr.includes('process')) cls = 'processing';
+        else if (stateStr.includes('stand')) cls = 'standby';
+        else if (stateStr.includes('error') || stateStr.includes('fault')) cls = 'error';
+        else if (stateStr.includes('idle')) cls = 'idle';
+        return `<div class="sm-chip">
       <span class="sm-chip-label">${esc(name)}</span>
       <span class="sm-chip-state ${cls}">${esc(state)}</span>
     </div>`;
-  }).join('');
-  return `<div class="sm-chips">${chips}</div>`;
-}
+      }).join('');
+      return `<div class="sm-chips">${chips}</div>`;
+    }
 
-function renderMfgContext(mfgCtx) {
-  if (!mfgCtx || Object.keys(mfgCtx).length === 0) {
-    return '<span style="color:var(--text-dim);font-size:12px">No manufacturing context</span>';
-  }
-  const tags = Object.entries(mfgCtx)
-    .filter(([, v]) => v !== null && v !== undefined && v !== '')
-    .map(([k, v]) => `<span class="mfg-tag"><span class="mfg-tag-key">${esc(k)}</span><span class="mfg-tag-val">${esc(v)}</span></span>`)
-    .join('');
-  return `<div class="mfg-tags">${tags || '<span style="color:var(--text-dim);font-size:12px">Empty</span>'}</div>`;
-}
+    function renderMfgContext(mfgCtx) {
+      if (!mfgCtx || Object.keys(mfgCtx).length === 0) {
+        return '<span style="color:var(--text-dim);font-size:12px">No manufacturing context</span>';
+      }
+      const tags = Object.entries(mfgCtx)
+        .filter(([, v]) => v !== null && v !== undefined && v !== '')
+        .map(([k, v]) => `<span class="mfg-tag"><span class="mfg-tag-key">${esc(k)}</span><span class="mfg-tag-val">${esc(v)}</span></span>`)
+        .join('');
+      return `<div class="mfg-tags">${tags || '<span style="color:var(--text-dim);font-size:12px">Empty</span>'}</div>`;
+    }
 
-function renderCurrentExceptions(exceptions) {
-  if (!exceptions || exceptions.length === 0) {
-    return '<span style="color:var(--green);font-size:12px">✓ No exceptions currently set</span>';
-  }
-  const items = exceptions.map(exc => {
-    const sev = (exc.severity || 'warning').toLowerCase();
-    return `<div class="exc-runtime-item ${sev}">
+    function renderCurrentExceptions(exceptions) {
+      if (!exceptions || exceptions.length === 0) {
+        return '<span style="color:var(--green);font-size:12px">✓ No exceptions currently set</span>';
+      }
+      const items = exceptions.map(exc => {
+        const sev = (exc.severity || 'warning').toLowerCase();
+        return `<div class="exc-runtime-item ${sev}">
       <div class="exc-runtime-dot"></div>
       <span>${esc(exc.exception_name || exc.name || '?')}</span>
       <span class="badge badge-${sev === 'alarm' ? 'red' : 'yellow'}" style="font-size:10px">${esc(sev)}</span>
     </div>`;
-  }).join('');
-  return `<div class="exc-runtime-list">${items}</div>`;
-}
+      }).join('');
+      return `<div class="exc-runtime-list">${items}</div>`;
+    }
 
-function renderScenarioProgress(elapsed, duration) {
-  const pct = duration > 0 ? Math.min(100, (elapsed / duration) * 100) : 0;
-  return `<div class="progress-bar-wrap">
+    function renderScenarioProgress(elapsed, duration) {
+      const pct = duration > 0 ? Math.min(100, (elapsed / duration) * 100) : 0;
+      return `<div class="progress-bar-wrap">
     <div class="progress-bar-fill" style="width:${pct.toFixed(1)}%"></div>
   </div>
   <div style="display:flex;justify-content:space-between;margin-top:3px;font-size:10px;color:var(--text-muted);font-family:var(--mono)">
@@ -1439,30 +1702,30 @@ function renderScenarioProgress(elapsed, duration) {
     <span>${pct.toFixed(0)}%</span>
     <span>${fmtSeconds(duration)} total</span>
   </div>`;
-}
+    }
 
-function applyScenarioStatusToOverview(status) {
-  const container = document.getElementById('overview-scenario-content');
-  if (!container) return;
+    function applyScenarioStatusToOverview(status) {
+      const container = document.getElementById('overview-scenario-content');
+      if (!container) return;
 
-  // Update scenario tab badge
-  const activeBadge = document.getElementById('scenario-tab-badge');
-  const p4Badge = document.getElementById('scenario-tab-badge-p4');
+      // Update scenario tab badge
+      const activeBadge = document.getElementById('scenario-tab-badge');
+      const p4Badge = document.getElementById('scenario-tab-badge-p4');
 
-  if (!status || !status.active) {
-    if (activeBadge) activeBadge.style.display = 'none';
-    if (p4Badge) p4Badge.style.display = 'inline';
-    container.innerHTML = `<div class="scenario-inactive-banner">
+      if (!status || !status.active) {
+        if (activeBadge) activeBadge.style.display = 'none';
+        if (p4Badge) p4Badge.style.display = 'inline';
+        container.innerHTML = `<div class="scenario-inactive-banner">
       <span style="color:var(--text-dim)">○</span>
       <span>No scenario running — start one from the <strong>Scenario Control</strong> tab.</span>
     </div>`;
-    return;
-  }
+        return;
+      }
 
-  if (activeBadge) activeBadge.style.display = 'inline';
-  if (p4Badge) p4Badge.style.display = 'none';
+      if (activeBadge) activeBadge.style.display = 'inline';
+      if (p4Badge) p4Badge.style.display = 'none';
 
-  container.innerHTML = `
+      container.innerHTML = `
     <div class="scenario-active-banner">
       <span class="live-dot"></span>
       <div>
@@ -1485,39 +1748,39 @@ function applyScenarioStatusToOverview(status) {
         ${renderMfgContext(status.mfg_context)}
       </div>
     </div>`;
-}
+    }
 
-function _syncScenarioButtons(isActive) {
-  _scenarioActive = isActive;
-  const startBtn = document.getElementById('btn-start-scenario');
-  const stopBtn  = document.getElementById('btn-stop-scenario');
-  if (stopBtn)  stopBtn.disabled  = !isActive;
-  if (startBtn) startBtn.disabled = isActive || !_selectedScenarioId;
-}
+    function _syncScenarioButtons(isActive) {
+      _scenarioActive = isActive;
+      const startBtn = document.getElementById('btn-start-scenario');
+      const stopBtn = document.getElementById('btn-stop-scenario');
+      if (stopBtn) stopBtn.disabled = !isActive;
+      if (startBtn) startBtn.disabled = isActive || !_selectedScenarioId;
+    }
 
-function applyScenarioStatusPanel(status) {
-  const container = document.getElementById('scenario-status-content');
-  if (!container) return;
+    function applyScenarioStatusPanel(status) {
+      const container = document.getElementById('scenario-status-content');
+      if (!container) return;
 
-  const isActive = !!(status && status.active);
-  _syncScenarioButtons(isActive);
+      const isActive = !!(status && status.active);
+      _syncScenarioButtons(isActive);
 
-  // Highlight the running card (green border) and clear stale running marks
-  document.querySelectorAll('.scenario-card.running').forEach(c => c.classList.remove('running'));
-  if (isActive && status.scenario_id) {
-    const runningCard = document.getElementById(`sc-card-${status.scenario_id}`);
-    if (runningCard) runningCard.classList.add('running');
-  }
+      // Highlight the running card (green border) and clear stale running marks
+      document.querySelectorAll('.scenario-card.running').forEach(c => c.classList.remove('running'));
+      if (isActive && status.scenario_id) {
+        const runningCard = document.getElementById(`sc-card-${status.scenario_id}`);
+        if (runningCard) runningCard.classList.add('running');
+      }
 
-  if (!isActive) {
-    container.innerHTML = `<div class="scenario-inactive-banner">
+      if (!isActive) {
+        container.innerHTML = `<div class="scenario-inactive-banner">
       <span style="color:var(--text-dim)">○</span>
       <span>No scenario currently running.</span>
     </div>`;
-    return;
-  }
+        return;
+      }
 
-  container.innerHTML = `
+      container.innerHTML = `
     <div class="scenario-active-banner">
       <span class="live-dot"></span>
       <div style="flex:1">
@@ -1554,37 +1817,37 @@ function applyScenarioStatusPanel(status) {
         ${renderMfgContext(status.mfg_context)}
       </div>
     </div>`;
-}
-
-async function refreshScenarioStatus() {
-  try {
-    const status = await apiFetch('/api/scenario/status');
-    applyScenarioStatusPanel(status);
-  } catch (e) {
-    const c = document.getElementById('scenario-status-content');
-    if (c) c.innerHTML = `<div class="error-msg">Failed to load status: ${esc(e.message)}</div>`;
-  }
-}
-
-// ====================================================================
-// Phase 4: Scenario list + selection + start/stop
-// ====================================================================
-
-let _selectedScenarioId = null;
-let _scenarioActive = false;
-
-async function loadScenarioList() {
-  const panel = document.getElementById('scenario-list-panel');
-  try {
-    const scenarios = await apiFetch('/api/scenario/list');
-    if (!scenarios || scenarios.length === 0) {
-      panel.innerHTML = '<div style="color:var(--text-muted);font-size:13px;padding:12px">No scenarios loaded. Add YAML files to simulator/scenarios/ and restart.</div>';
-      return;
     }
-    panel.innerHTML = scenarios.map(s => {
-      const tagsHtml = (s.tags || []).map(t => `<span class="badge badge-gray" style="font-size:10px">${esc(t)}</span>`).join(' ');
-      const profileBadge = `<span class="badge badge-purple" style="font-size:10px">${esc(s.profile)}</span>`;
-      return `<div class="scenario-card" id="sc-card-${esc(s.scenario_id)}" data-scenario-id="${esc(s.scenario_id)}" onclick="selectScenario(this.dataset.scenarioId)">
+
+    async function refreshScenarioStatus() {
+      try {
+        const status = await apiFetch('/api/scenario/status');
+        applyScenarioStatusPanel(status);
+      } catch (e) {
+        const c = document.getElementById('scenario-status-content');
+        if (c) c.innerHTML = `<div class="error-msg">Failed to load status: ${esc(e.message)}</div>`;
+      }
+    }
+
+    // ====================================================================
+    // Phase 4: Scenario list + selection + start/stop
+    // ====================================================================
+
+    let _selectedScenarioId = null;
+    let _scenarioActive = false;
+
+    async function loadScenarioList() {
+      const panel = document.getElementById('scenario-list-panel');
+      try {
+        const scenarios = await apiFetch('/api/scenario/list');
+        if (!scenarios || scenarios.length === 0) {
+          panel.innerHTML = '<div style="color:var(--text-muted);font-size:13px;padding:12px">No scenarios loaded. Add YAML files to simulator/scenarios/ and restart.</div>';
+          return;
+        }
+        panel.innerHTML = scenarios.map(s => {
+          const tagsHtml = (s.tags || []).map(t => `<span class="badge badge-gray" style="font-size:10px">${esc(t)}</span>`).join(' ');
+          const profileBadge = `<span class="badge badge-purple" style="font-size:10px">${esc(s.profile)}</span>`;
+          return `<div class="scenario-card" id="sc-card-${esc(s.scenario_id)}" data-scenario-id="${esc(s.scenario_id)}" onclick="selectScenario(this.dataset.scenarioId)">
         <div class="scenario-card-name">${esc(s.name)}</div>
         <div class="scenario-card-id">${esc(s.scenario_id)}</div>
         <div class="scenario-card-meta">
@@ -1593,32 +1856,32 @@ async function loadScenarioList() {
         </div>
         <div class="scenario-meta-item">⏱ ${fmtSeconds(s.duration_seconds)} &nbsp; · &nbsp; ${s.parameter_count} param(s) &nbsp; · &nbsp; ${s.timeline_action_count} action(s)</div>
       </div>`;
-    }).join('');
-    window._scenarioData = scenarios;
-  } catch (e) {
-    panel.innerHTML = `<div class="error-msg">${esc(e.message)}</div>`;
-  }
-}
+        }).join('');
+        window._scenarioData = scenarios;
+      } catch (e) {
+        panel.innerHTML = `<div class="error-msg">${esc(e.message)}</div>`;
+      }
+    }
 
-function selectScenario(scenarioId) {
-  _selectedScenarioId = scenarioId;
-  // Highlight selected card
-  document.querySelectorAll('.scenario-card').forEach(c => c.classList.remove('selected'));
-  const card = document.getElementById(`sc-card-${scenarioId}`);
-  if (card) card.classList.add('selected');
+    function selectScenario(scenarioId) {
+      _selectedScenarioId = scenarioId;
+      // Highlight selected card
+      document.querySelectorAll('.scenario-card').forEach(c => c.classList.remove('selected'));
+      const card = document.getElementById(`sc-card-${scenarioId}`);
+      if (card) card.classList.add('selected');
 
-  // Enable start button only when no scenario is active
-  const startBtn = document.getElementById('btn-start-scenario');
-  if (startBtn) startBtn.disabled = _scenarioActive;
+      // Enable start button only when no scenario is active
+      const startBtn = document.getElementById('btn-start-scenario');
+      if (startBtn) startBtn.disabled = _scenarioActive;
 
-  // Show scenario detail
-  const scenarios = window._scenarioData || [];
-  const s = scenarios.find(x => x.scenario_id === scenarioId);
-  const detail = document.getElementById('scenario-detail-content');
-  if (!detail || !s) return;
+      // Show scenario detail
+      const scenarios = window._scenarioData || [];
+      const s = scenarios.find(x => x.scenario_id === scenarioId);
+      const detail = document.getElementById('scenario-detail-content');
+      if (!detail || !s) return;
 
-  const tagsHtml = (s.tags || []).map(t => `<span class="badge badge-gray">${esc(t)}</span>`).join(' ');
-  detail.innerHTML = `
+      const tagsHtml = (s.tags || []).map(t => `<span class="badge badge-gray">${esc(t)}</span>`).join(' ');
+      detail.innerHTML = `
     <div class="kv-list">
       <div class="kv-row">
         <span class="kv-key">Scenario ID</span>
@@ -1657,70 +1920,70 @@ function selectScenario(scenarioId) {
         <span class="kv-val" style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end">${tagsHtml || '–'}</span>
       </div>
     </div>`;
-}
+    }
 
-function showFeedback(msg, isError) {
-  const fb = document.getElementById('scenario-feedback');
-  if (!fb) return;
-  fb.className = isError ? 'error-msg' : 'success-msg';
-  fb.textContent = msg;
-  fb.style.display = 'block';
-  setTimeout(() => { fb.style.display = 'none'; }, 5000);
-}
+    function showFeedback(msg, isError) {
+      const fb = document.getElementById('scenario-feedback');
+      if (!fb) return;
+      fb.className = isError ? 'error-msg' : 'success-msg';
+      fb.textContent = msg;
+      fb.style.display = 'block';
+      setTimeout(() => { fb.style.display = 'none'; }, 5000);
+    }
 
-async function startScenario() {
-  if (!_selectedScenarioId) return;
-  const seedInput = document.getElementById('scenario-seed-input');
-  const seedVal = seedInput && seedInput.value.trim() ? parseInt(seedInput.value, 10) : null;
-  try {
-    const result = await apiPost('/api/scenario/start', {
-      scenario_id: _selectedScenarioId,
-      seed: seedVal,
-    });
-    showFeedback(`Scenario "${_selectedScenarioId}" started successfully.`, false);
-    applyScenarioStatusPanel(result);
-  } catch (e) {
-    showFeedback(`Failed to start scenario: ${e.message}`, true);
-  }
-}
+    async function startScenario() {
+      if (!_selectedScenarioId) return;
+      const seedInput = document.getElementById('scenario-seed-input');
+      const seedVal = seedInput && seedInput.value.trim() ? parseInt(seedInput.value, 10) : null;
+      try {
+        const result = await apiPost('/api/scenario/start', {
+          scenario_id: _selectedScenarioId,
+          seed: seedVal,
+        });
+        showFeedback(`Scenario "${_selectedScenarioId}" started successfully.`, false);
+        applyScenarioStatusPanel(result);
+      } catch (e) {
+        showFeedback(`Failed to start scenario: ${e.message}`, true);
+      }
+    }
 
-async function stopScenario() {
-  try {
-    await apiPost('/api/scenario/stop', {});
-    showFeedback('Active scenario stopped.', false);
-    applyScenarioStatusPanel({ active: false });
-  } catch (e) {
-    showFeedback(`Failed to stop scenario: ${e.message}`, true);
-  }
-}
+    async function stopScenario() {
+      try {
+        await apiPost('/api/scenario/stop', {});
+        showFeedback('Active scenario stopped.', false);
+        applyScenarioStatusPanel({ active: false });
+      } catch (e) {
+        showFeedback(`Failed to stop scenario: ${e.message}`, true);
+      }
+    }
 
-// ====================================================================
-// Equipment Model
-// ====================================================================
-async function loadModel() {
-  const container = document.getElementById('model-container');
-  try {
-    const data = await apiFetch('/api/model/tree');
-    container.innerHTML = renderModelTree(data);
-  } catch (e) {
-    container.innerHTML = `<div class="error-msg">Failed to load model: ${esc(e.message)}</div>`;
-  }
-}
+    // ====================================================================
+    // Equipment Model
+    // ====================================================================
+    async function loadModel() {
+      const container = document.getElementById('model-container');
+      try {
+        const data = await apiFetch('/api/model/tree');
+        container.innerHTML = renderModelTree(data);
+      } catch (e) {
+        container.innerHTML = `<div class="error-msg">Failed to load model: ${esc(e.message)}</div>`;
+      }
+    }
 
-function renderModelTree(d) {
-  const params = (d.parameters || []).map(p =>
-    `<div class="tag"><span>${esc(p.name)}</span><span class="tag-unit">${esc(p.unit)} · nom ${p.nominal}</span></div>`
-  ).join('');
+    function renderModelTree(d) {
+      const params = (d.parameters || []).map(p =>
+        `<div class="tag"><span>${esc(p.name)}</span><span class="tag-unit">${esc(p.unit)} · nom ${p.nominal}</span></div>`
+      ).join('');
 
-  const events = (d.events || []).map(e =>
-    `<div class="tag">${esc(e)}</div>`
-  ).join('') || '<span style="color:var(--text-dim)">none</span>';
+      const events = (d.events || []).map(e =>
+        `<div class="tag">${esc(e)}</div>`
+      ).join('') || '<span style="color:var(--text-dim)">none</span>';
 
-  const excs = (d.exceptions || []).map(e =>
-    `<div class="tag" style="border-color:rgba(248,81,73,0.3);color:var(--red)">${esc(e)}</div>`
-  ).join('') || '<span style="color:var(--text-dim)">none</span>';
+      const excs = (d.exceptions || []).map(e =>
+        `<div class="tag" style="border-color:rgba(248,81,73,0.3);color:var(--red)">${esc(e)}</div>`
+      ).join('') || '<span style="color:var(--text-dim)">none</span>';
 
-  return `
+      return `
     <div class="tree-node">
       <div class="tree-root">
         <span class="tree-root-icon">⬡</span>
@@ -1728,39 +1991,39 @@ function renderModelTree(d) {
         <span class="badge badge-blue" style="margin-left:auto;font-size:10px">${esc(d.revision || '')}</span>
       </div>
       <div class="tree-section">
-        <div class="tree-section-title">Parameters (${(d.parameters||[]).length})</div>
+        <div class="tree-section-title">Parameters (${(d.parameters || []).length})</div>
         <div class="tag-list">${params}</div>
       </div>
       <div class="tree-section">
-        <div class="tree-section-title">Simple Events (${(d.events||[]).length})</div>
+        <div class="tree-section-title">Simple Events (${(d.events || []).length})</div>
         <div class="tag-list">${events}</div>
       </div>
       <div class="tree-section">
-        <div class="tree-section-title">Exceptions (${(d.exceptions||[]).length})</div>
+        <div class="tree-section-title">Exceptions (${(d.exceptions || []).length})</div>
         <div class="tag-list">${excs}</div>
       </div>
     </div>`;
-}
-
-// ====================================================================
-// Parameters
-// ====================================================================
-async function loadParameters() {
-  const tbody = document.getElementById('params-tbody');
-  try {
-    const data = await apiFetch('/api/parameters/current');
-    if (!data || data.length === 0) {
-      tbody.innerHTML = '<tr class="empty-row"><td colspan="6">No parameters</td></tr>';
-      return;
     }
-    tbody.innerHTML = data.map(p => {
-      const delta = (p.current_value - p.nominal).toFixed(4);
-      const sign = delta >= 0 ? '+' : '';
-      const isScenario = p.quality === 'scenario';
-      const qualityBadge = isScenario
-        ? `<span class="badge badge-purple">scenario</span>`
-        : `<span class="badge badge-green">${esc(p.quality)}</span>`;
-      return `<tr>
+
+    // ====================================================================
+    // Parameters
+    // ====================================================================
+    async function loadParameters() {
+      const tbody = document.getElementById('params-tbody');
+      try {
+        const data = await apiFetch('/api/parameters/current');
+        if (!data || data.length === 0) {
+          tbody.innerHTML = '<tr class="empty-row"><td colspan="6">No parameters</td></tr>';
+          return;
+        }
+        tbody.innerHTML = data.map(p => {
+          const delta = (p.current_value - p.nominal).toFixed(4);
+          const sign = delta >= 0 ? '+' : '';
+          const isScenario = p.quality === 'scenario';
+          const qualityBadge = isScenario
+            ? `<span class="badge badge-purple">scenario</span>`
+            : `<span class="badge badge-green">${esc(p.quality)}</span>`;
+          return `<tr>
         <td>${esc(p.name)}</td>
         <td>${esc(p.unit)}</td>
         <td style="color:var(--text-muted)">${p.nominal}</td>
@@ -1769,120 +2032,120 @@ async function loadParameters() {
         <td>${qualityBadge}</td>
         <td style="color:var(--text-muted)">${fmtTime(p.sampled_at)}</td>
       </tr>`;
-    }).join('');
-  } catch (e) {
-    tbody.innerHTML = `<tr class="empty-row"><td colspan="6" style="color:var(--red)">${esc(e.message)}</td></tr>`;
-  }
-}
-
-// ====================================================================
-// Current exception runtime (Phase 4)
-// ====================================================================
-async function loadCurrentExceptions() {
-  const container = document.getElementById('current-exceptions-content');
-  if (!container) return;
-  try {
-    const data = await apiFetch('/api/runtime/exceptions/current');
-    container.innerHTML = renderCurrentExceptions(data);
-  } catch (e) {
-    container.innerHTML = `<div class="error-msg">${esc(e.message)}</div>`;
-  }
-}
-
-// ====================================================================
-// Events
-// ====================================================================
-async function loadEvents() {
-  const tbody = document.getElementById('events-tbody');
-  try {
-    const data = await apiFetch('/api/run/events?limit=50');
-    if (!data || data.length === 0) {
-      tbody.innerHTML = '<tr class="empty-row"><td colspan="4">No events recorded yet</td></tr>';
-      return;
+        }).join('');
+      } catch (e) {
+        tbody.innerHTML = `<tr class="empty-row"><td colspan="6" style="color:var(--red)">${esc(e.message)}</td></tr>`;
+      }
     }
-    tbody.innerHTML = data.map(r =>
-      `<tr>
+
+    // ====================================================================
+    // Current exception runtime (Phase 4)
+    // ====================================================================
+    async function loadCurrentExceptions() {
+      const container = document.getElementById('current-exceptions-content');
+      if (!container) return;
+      try {
+        const data = await apiFetch('/api/runtime/exceptions/current');
+        container.innerHTML = renderCurrentExceptions(data);
+      } catch (e) {
+        container.innerHTML = `<div class="error-msg">${esc(e.message)}</div>`;
+      }
+    }
+
+    // ====================================================================
+    // Events
+    // ====================================================================
+    async function loadEvents() {
+      const tbody = document.getElementById('events-tbody');
+      try {
+        const data = await apiFetch('/api/run/events?limit=50');
+        if (!data || data.length === 0) {
+          tbody.innerHTML = '<tr class="empty-row"><td colspan="4">No events recorded yet</td></tr>';
+          return;
+        }
+        tbody.innerHTML = data.map(r =>
+          `<tr>
         <td style="color:var(--text-muted)">${r.sequence}</td>
         <td style="color:var(--green)">${esc(r.name)}</td>
         <td>${esc(r.value ?? '–')}</td>
         <td style="color:var(--text-muted)">${fmtTime(r.equipment_time)}</td>
       </tr>`
-    ).join('');
-  } catch (e) {
-    tbody.innerHTML = `<tr class="empty-row"><td colspan="4" style="color:var(--red)">${esc(e.message)}</td></tr>`;
-  }
-}
-
-// ====================================================================
-// Exceptions
-// ====================================================================
-async function loadExceptions() {
-  const tbody = document.getElementById('exceptions-tbody');
-  try {
-    const data = await apiFetch('/api/run/exceptions?limit=50');
-    if (!data || data.length === 0) {
-      tbody.innerHTML = '<tr class="empty-row"><td colspan="5">No exceptions recorded yet</td></tr>';
-      return;
+        ).join('');
+      } catch (e) {
+        tbody.innerHTML = `<tr class="empty-row"><td colspan="4" style="color:var(--red)">${esc(e.message)}</td></tr>`;
+      }
     }
-    tbody.innerHTML = data.map(r => {
-      const attrs = r.attributes || {};
-      const state = attrs.state || String(r.value);
-      const severity = attrs.severity || 'warning';
-      const badgeClass = state === 'set' ? 'badge-red' : 'badge-green';
-      const sevClass = severity === 'alarm' ? 'badge-red' : 'badge-yellow';
-      return `<tr>
+
+    // ====================================================================
+    // Exceptions
+    // ====================================================================
+    async function loadExceptions() {
+      const tbody = document.getElementById('exceptions-tbody');
+      try {
+        const data = await apiFetch('/api/run/exceptions?limit=50');
+        if (!data || data.length === 0) {
+          tbody.innerHTML = '<tr class="empty-row"><td colspan="5">No exceptions recorded yet</td></tr>';
+          return;
+        }
+        tbody.innerHTML = data.map(r => {
+          const attrs = r.attributes || {};
+          const state = attrs.state || String(r.value);
+          const severity = attrs.severity || 'warning';
+          const badgeClass = state === 'set' ? 'badge-red' : 'badge-green';
+          const sevClass = severity === 'alarm' ? 'badge-red' : 'badge-yellow';
+          return `<tr>
         <td style="color:var(--text-muted)">${r.sequence}</td>
         <td style="color:var(--red)">${esc(r.name)}</td>
         <td><span class="badge ${sevClass}">${esc(severity)}</span></td>
         <td><span class="badge ${badgeClass}">${esc(state)}</span></td>
         <td style="color:var(--text-muted)">${fmtTime(r.equipment_time)}</td>
       </tr>`;
-    }).join('');
-  } catch (e) {
-    tbody.innerHTML = `<tr class="empty-row"><td colspan="5" style="color:var(--red)">${esc(e.message)}</td></tr>`;
-  }
-}
-
-// ====================================================================
-// DCP / Sessions
-// ====================================================================
-async function loadDcpSessions() {
-  await Promise.all([loadSessions(), loadDcps()]);
-}
-
-async function loadSessions() {
-  const tbody = document.getElementById('sessions-tbody');
-  try {
-    const data = await apiFetch('/api/debug/sessions');
-    if (!data || data.length === 0) {
-      tbody.innerHTML = '<tr class="empty-row"><td colspan="4">No active sessions</td></tr>';
-      return;
+        }).join('');
+      } catch (e) {
+        tbody.innerHTML = `<tr class="empty-row"><td colspan="5" style="color:var(--red)">${esc(e.message)}</td></tr>`;
+      }
     }
-    tbody.innerHTML = data.map(s =>
-      `<tr>
+
+    // ====================================================================
+    // DCP / Sessions
+    // ====================================================================
+    async function loadDcpSessions() {
+      await Promise.all([loadSessions(), loadDcps()]);
+    }
+
+    async function loadSessions() {
+      const tbody = document.getElementById('sessions-tbody');
+      try {
+        const data = await apiFetch('/api/debug/sessions');
+        if (!data || data.length === 0) {
+          tbody.innerHTML = '<tr class="empty-row"><td colspan="4">No active sessions</td></tr>';
+          return;
+        }
+        tbody.innerHTML = data.map(s =>
+          `<tr>
         <td style="color:var(--accent2)">${esc(s.session_id_redacted)}</td>
         <td>${esc(s.principal_id)}</td>
         <td style="color:var(--text-muted)">${fmtTime(s.established_at)}</td>
         <td style="color:var(--text-muted);font-size:11px">${esc(s.consumer_endpoint || '–')}</td>
       </tr>`
-    ).join('');
-  } catch (e) {
-    tbody.innerHTML = `<tr class="empty-row"><td colspan="4" style="color:var(--red)">${esc(e.message)}</td></tr>`;
-  }
-}
-
-async function loadDcps() {
-  const tbody = document.getElementById('dcps-tbody');
-  try {
-    const data = await apiFetch('/api/debug/dcps');
-    if (!data || data.length === 0) {
-      tbody.innerHTML = '<tr class="empty-row"><td colspan="4">No DCPs defined</td></tr>';
-      return;
+        ).join('');
+      } catch (e) {
+        tbody.innerHTML = `<tr class="empty-row"><td colspan="4" style="color:var(--red)">${esc(e.message)}</td></tr>`;
+      }
     }
-    tbody.innerHTML = data.map(p => {
-      const badgeClass = p.active ? 'badge-green' : 'badge-gray';
-      const statusText = p.active ? 'Active' : 'Inactive';
-      return `<tr>
+
+    async function loadDcps() {
+      const tbody = document.getElementById('dcps-tbody');
+      try {
+        const data = await apiFetch('/api/debug/dcps');
+        if (!data || data.length === 0) {
+          tbody.innerHTML = '<tr class="empty-row"><td colspan="4">No DCPs defined</td></tr>';
+          return;
+        }
+        tbody.innerHTML = data.map(p => {
+          const badgeClass = p.active ? 'badge-green' : 'badge-gray';
+          const statusText = p.active ? 'Active' : 'Inactive';
+          return `<tr>
         <td>
           <div style="color:var(--text)">${esc(p.plan_name)}</div>
           <div style="color:var(--text-muted);font-size:10px">${esc(p.plan_id)}</div>
@@ -1891,148 +2154,148 @@ async function loadDcps() {
         <td style="font-size:11px;color:var(--text-muted)">${(p.parameters || []).map(esc).join(', ')}</td>
         <td>${p.sampling_interval_seconds}s</td>
       </tr>`;
-    }).join('');
-  } catch (e) {
-    tbody.innerHTML = `<tr class="empty-row"><td colspan="4" style="color:var(--red)">${esc(e.message)}</td></tr>`;
-  }
-}
-
-// ====================================================================
-// Extended Metadata (Phase 2)
-// ====================================================================
-async function loadMetadata() {
-  try {
-    const data = await apiFetch('/api/model/extended');
-
-    // Units
-    const unitsCont = document.getElementById('units-container');
-    const units = data.units || [];
-    if (units.length === 0) {
-      unitsCont.innerHTML = '<span style="color:var(--text-dim)">No units defined</span>';
-    } else {
-      unitsCont.innerHTML = `<div class="tag-list">${units.map(u =>
-        `<div class="tag"><span>${esc(u.unit_id || u.id || JSON.stringify(u))}</span>${u.description ? `<span class="tag-unit">${esc(u.description)}</span>` : ''}</div>`
-      ).join('')}</div>`;
+        }).join('');
+      } catch (e) {
+        tbody.innerHTML = `<tr class="empty-row"><td colspan="4" style="color:var(--red)">${esc(e.message)}</td></tr>`;
+      }
     }
 
-    // Type Definitions
-    const typesCont = document.getElementById('typedefs-container');
-    const types = data.type_definitions || [];
-    if (types.length === 0) {
-      typesCont.innerHTML = '<span style="color:var(--text-dim)">No type definitions</span>';
-    } else {
-      typesCont.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Type ID</th><th>Category</th><th>Description</th></tr></thead><tbody>${
-        types.map(t => `<tr>
+    // ====================================================================
+    // Extended Metadata (Phase 2)
+    // ====================================================================
+    async function loadMetadata() {
+      try {
+        const data = await apiFetch('/api/model/extended');
+
+        // Units
+        const unitsCont = document.getElementById('units-container');
+        const units = data.units || [];
+        if (units.length === 0) {
+          unitsCont.innerHTML = '<span style="color:var(--text-dim)">No units defined</span>';
+        } else {
+          unitsCont.innerHTML = `<div class="tag-list">${units.map(u =>
+            `<div class="tag"><span>${esc(u.unit_id || u.id || JSON.stringify(u))}</span>${u.description ? `<span class="tag-unit">${esc(u.description)}</span>` : ''}</div>`
+          ).join('')}</div>`;
+        }
+
+        // Type Definitions
+        const typesCont = document.getElementById('typedefs-container');
+        const types = data.type_definitions || [];
+        if (types.length === 0) {
+          typesCont.innerHTML = '<span style="color:var(--text-dim)">No type definitions</span>';
+        } else {
+          typesCont.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Type ID</th><th>Category</th><th>Description</th></tr></thead><tbody>${types.map(t => `<tr>
           <td style="color:var(--accent2)">${esc(t.type_id || t.id || '-')}</td>
           <td>${esc(t.category || t.simple_type || '-')}</td>
           <td style="color:var(--text-muted)">${esc(t.description || '-')}</td>
         </tr>`).join('')
-      }</tbody></table></div>`;
+            }</tbody></table></div>`;
+        }
+
+        // Modules
+        const modCont = document.getElementById('modules-container');
+        const modules = data.modules || [];
+        if (modules.length === 0) {
+          modCont.innerHTML = '<span style="color:var(--text-dim)">No sub-modules defined</span>';
+        } else {
+          modCont.innerHTML = `<div class="tag-list">${modules.map(m =>
+            `<div class="tag"><span>${esc(m.name || JSON.stringify(m))}</span>${m.type ? `<span class="tag-unit">${esc(m.type)}</span>` : ''}</div>`
+          ).join('')}</div>`;
+        }
+      } catch (e) {
+        ['units-container', 'typedefs-container', 'modules-container'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.innerHTML = `<div class="error-msg">${esc(e.message)}</div>`;
+        });
+      }
     }
 
-    // Modules
-    const modCont = document.getElementById('modules-container');
-    const modules = data.modules || [];
-    if (modules.length === 0) {
-      modCont.innerHTML = '<span style="color:var(--text-dim)">No sub-modules defined</span>';
-    } else {
-      modCont.innerHTML = `<div class="tag-list">${modules.map(m =>
-        `<div class="tag"><span>${esc(m.name || JSON.stringify(m))}</span>${m.type ? `<span class="tag-unit">${esc(m.type)}</span>` : ''}</div>`
-      ).join('')}</div>`;
-    }
-  } catch (e) {
-    ['units-container','typedefs-container','modules-container'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.innerHTML = `<div class="error-msg">${esc(e.message)}</div>`;
-    });
-  }
-}
-
-// ====================================================================
-// Audit Log (Phase 2)
-// ====================================================================
-async function loadAudit() {
-  const tbody = document.getElementById('audit-tbody');
-  const category = document.getElementById('audit-category').value;
-  const qs = category ? `?category=${encodeURIComponent(category)}` : '';
-  try {
-    const data = await apiFetch(`/api/debug/audit${qs}`);
-    if (!data || data.length === 0) {
-      tbody.innerHTML = '<tr class="empty-row"><td colspan="5">No audit records yet</td></tr>';
-      return;
-    }
-    const catColors = { auth: 'badge-blue', dcp: 'badge-yellow', session: 'badge-green' };
-    tbody.innerHTML = data.map(r => {
-      const badgeClass = catColors[r.category] || 'badge-gray';
-      const details = r.details ? Object.entries(r.details).map(([k,v]) => `${esc(k)}=${esc(v)}`).join(' ') : '–';
-      return `<tr>
+    // ====================================================================
+    // Audit Log (Phase 2)
+    // ====================================================================
+    async function loadAudit() {
+      const tbody = document.getElementById('audit-tbody');
+      const category = document.getElementById('audit-category').value;
+      const qs = category ? `?category=${encodeURIComponent(category)}` : '';
+      try {
+        const data = await apiFetch(`/api/debug/audit${qs}`);
+        if (!data || data.length === 0) {
+          tbody.innerHTML = '<tr class="empty-row"><td colspan="5">No audit records yet</td></tr>';
+          return;
+        }
+        const catColors = { auth: 'badge-blue', dcp: 'badge-yellow', session: 'badge-green' };
+        tbody.innerHTML = data.map(r => {
+          const badgeClass = catColors[r.category] || 'badge-gray';
+          const details = r.details ? Object.entries(r.details).map(([k, v]) => `${esc(k)}=${esc(v)}`).join(' ') : '–';
+          return `<tr>
         <td style="color:var(--text-muted);font-size:11px">${fmtTime(r.timestamp)}</td>
         <td><span class="badge ${badgeClass}">${esc(r.category)}</span></td>
         <td style="color:var(--text)">${esc(r.action)}</td>
         <td style="color:var(--accent2)">${esc(r.principal_id || '–')}</td>
         <td style="color:var(--text-muted);font-size:11px">${details}</td>
       </tr>`;
-    }).join('');
-  } catch (e) {
-    tbody.innerHTML = `<tr class="empty-row"><td colspan="5" style="color:var(--red)">${esc(e.message)}</td></tr>`;
-  }
-}
-
-// ====================================================================
-// Delivery Metrics (Phase 3)
-// ====================================================================
-async function loadDeliveryMetrics() {
-  try {
-    const resp = await fetch('/api/debug/delivery');
-    if (!resp.ok) return;
-    const json = await resp.json();
-    if (json.status === 'ok') {
-      const d = json.data;
-      setText('activeConsumers', d.active_consumers ?? '–');
-      setText('bufferingConsumers', d.buffering_consumers ?? '–');
+        }).join('');
+      } catch (e) {
+        tbody.innerHTML = `<tr class="empty-row"><td colspan="5" style="color:var(--red)">${esc(e.message)}</td></tr>`;
+      }
     }
-  } catch (e) { /* ignore */ }
-}
 
-// ====================================================================
-// Initialise
-// ====================================================================
-connectWs();
-loadDeliveryMetrics();
+    // ====================================================================
+    // Delivery Metrics (Phase 3)
+    // ====================================================================
+    async function loadDeliveryMetrics() {
+      try {
+        const resp = await fetch('/api/debug/delivery');
+        if (!resp.ok) return;
+        const json = await resp.json();
+        if (json.status === 'ok') {
+          const d = json.data;
+          setText('activeConsumers', d.active_consumers ?? '–');
+          setText('bufferingConsumers', d.buffering_consumers ?? '–');
+        }
+      } catch (e) { /* ignore */ }
+    }
 
-// Poll parameter tab if visible
-setInterval(() => {
-  const paramPanel = document.getElementById('tab-parameters');
-  if (paramPanel && paramPanel.classList.contains('active')) {
-    loadParameters();
-  }
-}, 3000);
-
-// Poll events/exceptions tab if visible
-setInterval(() => {
-  const panel = document.getElementById('tab-events');
-  if (panel && panel.classList.contains('active')) {
-    loadEvents();
-    loadExceptions();
-    loadCurrentExceptions();
-  }
-}, 5000);
-
-// Poll scenario tab status if visible
-setInterval(() => {
-  const panel = document.getElementById('tab-scenario');
-  if (panel && panel.classList.contains('active')) {
-    refreshScenarioStatus();
-  }
-}, 3000);
-
-// Poll delivery metrics every 5 seconds when overview tab is active
-setInterval(() => {
-  const panel = document.getElementById('tab-overview');
-  if (panel && panel.classList.contains('active')) {
+    // ====================================================================
+    // Initialise
+    // ====================================================================
+    connectWs();
     loadDeliveryMetrics();
-  }
-}, 5000);
-</script>
+
+    // Poll parameter tab if visible
+    setInterval(() => {
+      const paramPanel = document.getElementById('tab-parameters');
+      if (paramPanel && paramPanel.classList.contains('active')) {
+        loadParameters();
+      }
+    }, 3000);
+
+    // Poll events/exceptions tab if visible
+    setInterval(() => {
+      const panel = document.getElementById('tab-events');
+      if (panel && panel.classList.contains('active')) {
+        loadEvents();
+        loadExceptions();
+        loadCurrentExceptions();
+      }
+    }, 5000);
+
+    // Poll scenario tab status if visible
+    setInterval(() => {
+      const panel = document.getElementById('tab-scenario');
+      if (panel && panel.classList.contains('active')) {
+        refreshScenarioStatus();
+      }
+    }, 3000);
+
+    // Poll delivery metrics every 5 seconds when overview tab is active
+    setInterval(() => {
+      const panel = document.getElementById('tab-overview');
+      if (panel && panel.classList.contains('active')) {
+        loadDeliveryMetrics();
+      }
+    }, 5000);
+  </script>
 </body>
+
 </html>
