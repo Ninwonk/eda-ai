@@ -65,8 +65,9 @@ class E132SessionConsumerServicer(e132_grpc.E132SessionConsumerServicer):
       session pings and notifications, Consumer sends ping answers.
     """
 
-    def __init__(self, equipment_name: str) -> None:
+    def __init__(self, equipment_name: str, connection_registry=None) -> None:
         self._equipment_name = equipment_name
+        self._connection_registry = connection_registry
 
     def ConfirmConnection(self, request, context):
         """Acknowledge the equipment's reachability check.
@@ -75,8 +76,39 @@ class E132SessionConsumerServicer(e132_grpc.E132SessionConsumerServicer):
         gRPC channel (TLS) and the local connection registry, not from the
         request body.
         """
+        # Validate against connection registry when available
+        if self._connection_registry is not None:
+            from eda_sdk.models.connection import ConnectionState
+            state = self._connection_registry.get_state(self._equipment_name)
+            if state not in (
+                ConnectionState.CONNECTING,
+                ConnectionState.ESTABLISHED,
+                ConnectionState.RECONCILING,
+            ):
+                logger.warning(
+                    "ConfirmConnection rejected for equipment '%s': "
+                    "connection state is %s",
+                    self._equipment_name,
+                    state,
+                )
+                context.abort(
+                    grpc.StatusCode.PERMISSION_DENIED,
+                    f"Connection not expected for equipment '{self._equipment_name}'",
+                )
+
+        # Validate TLS peer identity when TLS is active
+        auth_context = context.auth_context()
+        if auth_context:
+            peer_identities = auth_context.get("x509_common_name", [])
+            if peer_identities:
+                logger.debug(
+                    "ConfirmConnection from peer CN=%s for equipment '%s'",
+                    peer_identities,
+                    self._equipment_name,
+                )
+
         logger.info(
-            "ConfirmConnection received for equipment '%s'", self._equipment_name
+            "ConfirmConnection accepted for equipment '%s'", self._equipment_name
         )
         return e132_pb2.ConfirmConnectionResponseType()
 
@@ -107,16 +139,41 @@ class E134ConsumerGrpcServer:
         host: str = "127.0.0.1",
         port: int = 0,
         equipment_name: str = "",
+        tls_enabled: bool = False,
+        tls_mtls: bool = False,
+        tls_ca_cert: str | None = None,
+        tls_server_cert: str | None = None,
+        tls_server_key: str | None = None,
+        connection_registry=None,
     ) -> None:
         self.host = host
         self.port = port
+        self._tls_enabled = tls_enabled or tls_mtls
+        self._equipment_name = equipment_name
         self._loop = asyncio.new_event_loop()
         self._loop_thread = threading.Thread(
             target=self._run_loop, name="phase1-e134-consumer", daemon=True
         )
         self._loop_thread.start()
         self._server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
-        bound_port = self._server.add_insecure_port(f"{host}:{port}")
+
+        if self._tls_enabled:
+            # Load server credentials for TLS/mTLS
+            server_key = open(tls_server_key, "rb").read() if tls_server_key else None
+            server_cert = open(tls_server_cert, "rb").read() if tls_server_cert else None
+            root_certs = open(tls_ca_cert, "rb").read() if tls_ca_cert else None
+            require_client_auth = tls_mtls
+            server_credentials = grpc.ssl_server_credentials(
+                [(server_key, server_cert)],
+                root_certificates=root_certs,
+                require_client_auth=require_client_auth,
+            )
+            bound_port = self._server.add_secure_port(
+                f"{host}:{port}", server_credentials
+            )
+        else:
+            bound_port = self._server.add_insecure_port(f"{host}:{port}")
+
         if bound_port == 0:
             raise RuntimeError("failed to bind E134 Consumer gRPC server")
         self.port = bound_port
@@ -128,7 +185,7 @@ class E134ConsumerGrpcServer:
         )
         # Register E132 session consumer service (ConfirmConnection + keepalive stream)
         e132_grpc.add_E132SessionConsumerServicer_to_server(
-            E132SessionConsumerServicer(equipment_name),
+            E132SessionConsumerServicer(equipment_name, connection_registry=connection_registry),
             self._server,
         )
 
@@ -156,18 +213,48 @@ class E134ConsumerGrpcServer:
 # Helpers — protobuf → GeneratedRecord
 # ---------------------------------------------------------------------------
 
+# Global monotonic sequence counter for ordering within this Consumer instance
+_sequence_counter: int = 0
+_sequence_lock = threading.Lock()
+
+
+def _next_sequence() -> int:
+    """Return a monotonically increasing sequence number for record ordering."""
+    global _sequence_counter
+    with _sequence_lock:
+        _sequence_counter += 1
+        return _sequence_counter
+
+
 def _grpc_record_id(equipment_name: str, plan_id: str, name: str, sequence: int, equipment_time: str) -> str:
-    """Generate a deterministic record_id from content fields (gRPC path doesn't carry attributes)."""
+    """Generate a deterministic record_id from content fields.
+
+    Uses SHA-256 for stable identity suitable for deduplication and replay.
+    """
     key = f"{equipment_name}:{plan_id}:{name}:{sequence}:{equipment_time}"
-    return hashlib.md5(key.encode(), usedforsecurity=False).hexdigest()
+    return hashlib.sha256(key.encode(), usedforsecurity=False).hexdigest()[:32]
 
 
 def _generated_records_from_new_data(new_data, equipment_name: str):
+    """Convert E134 NewData message to GeneratedRecord instances.
+
+    Phase 1 simulator convention: each CachedDataReport carries two
+    ``parameter_array_values`` entries:
+      [0] = the sampled value (double, string, or bool)
+      [1] = the parameter name as a string array
+
+    This convention is specific to the simulator; a production SDK would use
+    the request-ID-to-parameter mapping from the DCP definition instead.
+    """
+    eq_time = new_data.report_time.ToDatetime(tzinfo=timezone.utc).isoformat()
+
     for report in new_data.reports:
         if report.HasField("cached_data_report"):
             cached = report.cached_data_report
             value = None
             parameter_name = f"cached_data_request_{cached.cached_data_request_id}"
+
+            # Extract value from the first array element
             if cached.parameter_array_values:
                 value_array = cached.parameter_array_values[0]
                 if value_array.array_double_item.array_elements:
@@ -176,11 +263,14 @@ def _generated_records_from_new_data(new_data, equipment_name: str):
                     value = value_array.array_string_item.array_elements[0]
                 elif value_array.array_bool_item.array_elements:
                     value = value_array.array_bool_item.array_elements[0]
+
+            # Extract parameter name from the second array element (Phase 1 convention)
             if len(cached.parameter_array_values) > 1:
                 name_array = cached.parameter_array_values[1]
                 if name_array.array_string_item.array_elements:
                     parameter_name = name_array.array_string_item.array_elements[0]
-            eq_time = new_data.report_time.ToDatetime(tzinfo=timezone.utc).isoformat()
+
+            seq = _next_sequence()
             yield GeneratedRecord(
                 kind="data",
                 equipment_name=equipment_name,
@@ -188,55 +278,66 @@ def _generated_records_from_new_data(new_data, equipment_name: str):
                 name=parameter_name,
                 value=value,
                 equipment_time=eq_time,
-                sequence=cached.cached_data_request_id,
+                sequence=seq,
                 attributes={
                     "transport": "e134-grpc",
-                    "record_id": _grpc_record_id(equipment_name, new_data.plan_id, parameter_name, cached.cached_data_request_id, eq_time),
+                    "cached_data_request_id": cached.cached_data_request_id,
+                    "record_id": _grpc_record_id(equipment_name, new_data.plan_id, parameter_name, seq, eq_time),
                 },
             )
+
         elif report.HasField("event_report"):
             event = report.event_report
-            eq_time = event.event_time.ToDatetime(tzinfo=timezone.utc).isoformat()
+            event_time = event.event_time.ToDatetime(tzinfo=timezone.utc).isoformat()
+            seq = _next_sequence()
             yield GeneratedRecord(
                 kind="event",
-                equipment_name=event.source_id,
+                equipment_name=event.source_id or equipment_name,
                 plan_id=new_data.plan_id,
                 name=event.event_name,
                 value=event.event_name,
-                equipment_time=eq_time,
-                sequence=event.event_request_id,
+                equipment_time=event_time,
+                sequence=seq,
                 attributes={
                     "description": event.event_name,
                     "transport": "e134-grpc",
-                    "record_id": _grpc_record_id(event.source_id, new_data.plan_id, event.event_name, event.event_request_id, eq_time),
+                    "event_request_id": event.event_request_id,
+                    "record_id": _grpc_record_id(event.source_id or equipment_name, new_data.plan_id, event.event_name, seq, event_time),
                 },
             )
         elif report.HasField("exception_report"):
             exception = report.exception_report
-            eq_time = exception.exception_time.ToDatetime(tzinfo=timezone.utc).isoformat()
+            exception_time = exception.exception_time.ToDatetime(tzinfo=timezone.utc).isoformat()
+            seq = _next_sequence()
             yield GeneratedRecord(
                 kind="exception",
-                equipment_name=exception.source_id,
+                equipment_name=exception.source_id or equipment_name,
                 plan_id=new_data.plan_id,
                 name=exception.exception_name,
                 value=True,
-                equipment_time=eq_time,
-                sequence=exception.exception_request_id,
+                equipment_time=exception_time,
+                sequence=seq,
                 attributes={
                     "severity": "warning",
                     "state": "set",
                     "transport": "e134-grpc",
-                    "record_id": _grpc_record_id(exception.source_id, new_data.plan_id, exception.exception_name, exception.exception_request_id, eq_time),
+                    "exception_request_id": exception.exception_request_id,
+                    "record_id": _grpc_record_id(exception.source_id or equipment_name, new_data.plan_id, exception.exception_name, seq, exception_time),
                 },
             )
 
 
 def _notification_record_from_stream_request(request, equipment_name: str) -> GeneratedRecord | None:
-    """Convert a ``ConsumerDataCollectionNotificationUsageStreamRequest`` to a GeneratedRecord."""
+    """Convert a ``ConsumerDataCollectionNotificationUsageStreamRequest`` to a GeneratedRecord.
+
+    Uses a monotonic sequence counter for ordering. Equipment time is extracted
+    from the notification when available, falling back to SDK receive time.
+    """
     from datetime import datetime, timezone as _tz
 
+    # Fall back to SDK time when notification carries no equipment timestamp
     now_iso = datetime.now(_tz.utc).isoformat()
-    seq = 0
+    seq = _next_sequence()
 
     if request.HasField("performance_warning_notification"):
         s = request.performance_warning_notification

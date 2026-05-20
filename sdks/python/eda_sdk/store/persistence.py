@@ -50,6 +50,15 @@ class InMemorySdkPersistence:
         self._notifications.append(record)
 
     async def query_data(self, query: DataQuery) -> list[DataRecord]:
+        def _time_key(record: DataRecord):
+            if query.time_basis == "received_at" and record.received_at is not None:
+                return record.received_at
+            return record.equipment_time
+
+        def _time_in_range(record: DataRecord) -> bool:
+            t = _time_key(record)
+            return query.time_range.contains(t)
+
         records = sorted(
             [
                 record
@@ -58,15 +67,24 @@ class InMemorySdkPersistence:
                 and (query.plan_id is None or record.plan_id == query.plan_id)
                 and (not query.parameter_names or record.parameter_name in query.parameter_names)
                 and (query.quality is None or record.quality == query.quality)
-                and query.time_range.contains(record.equipment_time)
+                and _time_in_range(record)
             ],
-            key=lambda record: record.equipment_time,
+            key=_time_key,
         )
         if query.limit is not None:
             records = records[-query.limit:]
         return records
 
     async def query_events(self, query: EventQuery) -> list[EventRecord]:
+        def _time_key(record: EventRecord):
+            if query.time_basis == "received_at" and record.received_at is not None:
+                return record.received_at
+            return record.equipment_time
+
+        def _time_in_range(record: EventRecord) -> bool:
+            t = _time_key(record)
+            return query.time_range.contains(t)
+
         records = sorted(
             [
                 record
@@ -74,15 +92,24 @@ class InMemorySdkPersistence:
                 if (query.equipment_name is None or record.equipment_name == query.equipment_name)
                 and (query.event_name is None or record.event_name == query.event_name)
                 and (query.quality is None or record.quality == query.quality)
-                and query.time_range.contains(record.equipment_time)
+                and _time_in_range(record)
             ],
-            key=lambda record: record.equipment_time,
+            key=_time_key,
         )
         if query.limit is not None:
             records = records[-query.limit:]
         return records
 
     async def query_exceptions(self, query: ExceptionQuery) -> list[ExceptionRecord]:
+        def _time_key(record: ExceptionRecord):
+            if query.time_basis == "received_at" and record.received_at is not None:
+                return record.received_at
+            return record.equipment_time
+
+        def _time_in_range(record: ExceptionRecord) -> bool:
+            t = _time_key(record)
+            return query.time_range.contains(t)
+
         records = sorted(
             [
                 record
@@ -90,15 +117,25 @@ class InMemorySdkPersistence:
                 if (query.equipment_name is None or record.equipment_name == query.equipment_name)
                 and (query.severity is None or record.severity == query.severity)
                 and (query.state is None or record.state == query.state)
-                and query.time_range.contains(record.equipment_time)
+                and (getattr(query, 'quality', None) is None or record.quality == query.quality)
+                and _time_in_range(record)
             ],
-            key=lambda record: record.equipment_time,
+            key=_time_key,
         )
         if query.limit is not None:
             records = records[-query.limit:]
         return records
 
     async def query_notifications(self, query: NotificationQuery) -> list[NotificationRecord]:
+        def _time_key(record: NotificationRecord):
+            if query.time_basis == "received_at" and getattr(record, 'received_at', None) is not None:
+                return record.received_at
+            return record.equipment_time
+
+        def _time_in_range(record: NotificationRecord) -> bool:
+            t = _time_key(record)
+            return query.time_range.contains(t)
+
         records = sorted(
             [
                 record
@@ -106,9 +143,9 @@ class InMemorySdkPersistence:
                 if (query.equipment_name is None or record.equipment_name == query.equipment_name)
                 and (query.notification_type is None or record.notification_type == query.notification_type)
                 and (query.plan_id is None or record.plan_id == query.plan_id)
-                and query.time_range.contains(record.equipment_time)
+                and _time_in_range(record)
             ],
-            key=lambda record: record.equipment_time,
+            key=_time_key,
         )
         if query.limit is not None:
             records = records[-query.limit:]

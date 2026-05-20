@@ -26,9 +26,24 @@ import semi_e134_02_1225_pb2_grpc as e134_grpc  # noqa: E402
 class E134GrpcClient:
     endpoint: str
     session_id: str
+    tls_enabled: bool = False
+    tls_mtls: bool = False
+    tls_ca_cert: str | None = None
+    tls_client_cert: str | None = None
+    tls_client_key: str | None = None
+    tls_server_name: str | None = None
 
     def __post_init__(self) -> None:
-        self._channel = grpc.insecure_channel(self.endpoint)
+        from eda_sdk.client.e132_grpc_client import _make_channel
+        self._channel = _make_channel(
+            self.endpoint,
+            tls_enabled=self.tls_enabled,
+            tls_mtls=self.tls_mtls,
+            ca_cert=self.tls_ca_cert,
+            client_cert=self.tls_client_cert,
+            client_key=self.tls_client_key,
+            server_name=self.tls_server_name,
+        )
         self._stub = e134_grpc.E134DataCollectionManagementStub(self._channel)
 
     def define_plan(

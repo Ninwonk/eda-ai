@@ -11,6 +11,7 @@ from pathlib import Path
 
 import grpc
 
+from eda_sdk.errors import translate_grpc_error
 from eda_sdk.models.session import SessionInfo, EquipmentInfo
 
 
@@ -64,6 +65,7 @@ class E132GrpcClient:
         server_name: str | None = None,
     ) -> None:
         self.endpoint = endpoint
+        self._tls_enabled = tls_enabled or tls_mtls
         self._channel = _make_channel(
             endpoint,
             tls_enabled=tls_enabled,
@@ -98,12 +100,15 @@ class E132GrpcClient:
         password: str,
         consumer_endpoint: str | None = None,
     ) -> SessionInfo:
-        equipment_info = self.session_management.GetEquipmentInformation(
-            e132_pb2.GetEquipmentInformationRequestType(
-                equipment_id=equipment_name,
-                client_id=principal_id,
+        try:
+            equipment_info = self.session_management.GetEquipmentInformation(
+                e132_pb2.GetEquipmentInformationRequestType(
+                    equipment_id=equipment_name,
+                    client_id=principal_id,
+                )
             )
-        )
+        except grpc.RpcError as exc:
+            raise translate_grpc_error(exc, equipment_name, "GetEquipmentInformation") from exc
         # sha256(challenge + sha256(salt + password)) per E132 §6.3
         salt = equipment_info.salt
         password_hash = hashlib.sha256(salt + password.encode("utf-8")).digest()
@@ -119,8 +124,11 @@ class E132GrpcClient:
             host, port = consumer_endpoint.rsplit(":", 1)
             request.http_endpoint.connection_port.target_address = host
             request.http_endpoint.connection_port.port_number = int(port)
-            request.http_endpoint.connection_port.use_secure_connection = False
-        response = self.session_management.EstablishSession(request)
+            request.http_endpoint.connection_port.use_secure_connection = self._tls_enabled
+        try:
+            response = self.session_management.EstablishSession(request)
+        except grpc.RpcError as exc:
+            raise translate_grpc_error(exc, equipment_name, "EstablishSession") from exc
         return SessionInfo(
             session_id=response.session_id,
             principal_id=principal_id,

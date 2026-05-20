@@ -243,6 +243,7 @@ class SqliteSdkPersistence:
 
     async def query_data(self, query: DataQuery) -> list[DataRecord]:
         assert self._db is not None
+        time_col = "received_at" if query.time_basis == "received_at" else "equipment_time"
         sql = (
             "SELECT record_id, equipment_name, plan_id, parameter_name, value, "
             "equipment_time, sequence, quality, persisted_at, received_at, unit, attributes "
@@ -263,12 +264,12 @@ class SqliteSdkPersistence:
             sql += " AND quality = ?"
             params.append(query.quality)
         if query.time_range.start is not None:
-            sql += " AND equipment_time >= ?"
+            sql += f" AND {time_col} >= ?"
             params.append(query.time_range.start.isoformat())
         if query.time_range.end is not None:
-            sql += " AND equipment_time <= ?"
+            sql += f" AND {time_col} <= ?"
             params.append(query.time_range.end.isoformat())
-        sql += " ORDER BY equipment_time"
+        sql += f" ORDER BY {time_col}"
         records: list[DataRecord] = []
         async with self._db.execute(sql, params) as cur:
             async for row in cur:
@@ -295,6 +296,7 @@ class SqliteSdkPersistence:
 
     async def query_events(self, query: EventQuery) -> list[EventRecord]:
         assert self._db is not None
+        time_col = "received_at" if query.time_basis == "received_at" else "equipment_time"
         sql = "SELECT record_id, equipment_name, plan_id, event_name, description, equipment_time, sequence, quality, persisted_at, attributes FROM event_records WHERE 1=1"
         params: list[object] = []
         if query.equipment_name is not None:
@@ -303,13 +305,16 @@ class SqliteSdkPersistence:
         if query.event_name is not None:
             sql += " AND event_name = ?"
             params.append(query.event_name)
+        if query.quality is not None:
+            sql += " AND quality = ?"
+            params.append(query.quality)
         if query.time_range.start is not None:
-            sql += " AND equipment_time >= ?"
+            sql += f" AND {time_col} >= ?"
             params.append(query.time_range.start.isoformat())
         if query.time_range.end is not None:
-            sql += " AND equipment_time <= ?"
+            sql += f" AND {time_col} <= ?"
             params.append(query.time_range.end.isoformat())
-        sql += " ORDER BY equipment_time"
+        sql += f" ORDER BY {time_col}"
         records: list[EventRecord] = []
         async with self._db.execute(sql, params) as cur:
             async for row in cur:
@@ -333,6 +338,7 @@ class SqliteSdkPersistence:
 
     async def query_exceptions(self, query: ExceptionQuery) -> list[ExceptionRecord]:
         assert self._db is not None
+        time_col = "received_at" if query.time_basis == "received_at" else "equipment_time"
         sql = "SELECT record_id, equipment_name, plan_id, exception_name, severity, state, equipment_time, sequence, quality, persisted_at, attributes FROM exception_records WHERE 1=1"
         params: list[object] = []
         if query.equipment_name is not None:
@@ -344,13 +350,16 @@ class SqliteSdkPersistence:
         if query.state is not None:
             sql += " AND state = ?"
             params.append(query.state)
+        if getattr(query, 'quality', None) is not None:
+            sql += " AND quality = ?"
+            params.append(query.quality)
         if query.time_range.start is not None:
-            sql += " AND equipment_time >= ?"
+            sql += f" AND {time_col} >= ?"
             params.append(query.time_range.start.isoformat())
         if query.time_range.end is not None:
-            sql += " AND equipment_time <= ?"
+            sql += f" AND {time_col} <= ?"
             params.append(query.time_range.end.isoformat())
-        sql += " ORDER BY equipment_time"
+        sql += f" ORDER BY {time_col}"
         records: list[ExceptionRecord] = []
         async with self._db.execute(sql, params) as cur:
             async for row in cur:
@@ -375,6 +384,7 @@ class SqliteSdkPersistence:
 
     async def query_notifications(self, query: NotificationQuery) -> list[NotificationRecord]:
         assert self._db is not None
+        time_col = "received_at" if query.time_basis == "received_at" else "equipment_time"
         sql = "SELECT record_id, equipment_name, plan_id, notification_type, message, equipment_time, sequence, quality, persisted_at, attributes FROM notification_records WHERE 1=1"
         params: list[object] = []
         if query.equipment_name is not None:
@@ -387,12 +397,12 @@ class SqliteSdkPersistence:
             sql += " AND plan_id = ?"
             params.append(query.plan_id)
         if query.time_range.start is not None:
-            sql += " AND equipment_time >= ?"
+            sql += f" AND {time_col} >= ?"
             params.append(query.time_range.start.isoformat())
         if query.time_range.end is not None:
-            sql += " AND equipment_time <= ?"
+            sql += f" AND {time_col} <= ?"
             params.append(query.time_range.end.isoformat())
-        sql += " ORDER BY equipment_time"
+        sql += f" ORDER BY {time_col}"
         records: list[NotificationRecord] = []
         async with self._db.execute(sql, params) as cur:
             async for row in cur:

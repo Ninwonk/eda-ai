@@ -5,6 +5,26 @@ from eda_sdk.contract import (
 )
 from eda_sdk.service import EdaService
 from eda_sdk.models.session import EquipmentInfo, SessionInfo
+from eda_sdk.models.records import HealthStatus
+from eda_sdk.errors import (
+    EdaAccountLockedError,
+    EdaAmbiguousEquipmentError,
+    EdaApprovalRequiredError,
+    EdaAuthenticationError,
+    EdaAuthorizationError,
+    EdaConnectionError,
+    EdaConsumerStreamError,
+    EdaCredentialExpiredError,
+    EdaMutationOutcomeUnknownError,
+    EdaPolicyDeniedError,
+    EdaProjectionUnknownError,
+    EdaRateLimitedError,
+    EdaRecoveryInProgressError,
+    EdaSdkError,
+    EdaSessionError,
+    EdaTimeoutError,
+    translate_grpc_error,
+)
 from eda_sdk.governance.governed_service import (
     ApprovalRequired,
     ApprovalToken,
@@ -23,6 +43,25 @@ __all__ = [
     "EdaService",
     "SessionInfo",
     "EquipmentInfo",
+    "HealthStatus",
+    # Typed SDK exceptions
+    "EdaSdkError",
+    "EdaAuthenticationError",
+    "EdaAuthorizationError",
+    "EdaSessionError",
+    "EdaTimeoutError",
+    "EdaConnectionError",
+    "EdaCredentialExpiredError",
+    "EdaAccountLockedError",
+    "EdaRecoveryInProgressError",
+    "EdaProjectionUnknownError",
+    "EdaAmbiguousEquipmentError",
+    "EdaConsumerStreamError",
+    "EdaMutationOutcomeUnknownError",
+    "EdaPolicyDeniedError",
+    "EdaApprovalRequiredError",
+    "EdaRateLimitedError",
+    "translate_grpc_error",
     # Governed facade (production AI-facing entry point)
     "GovernedEdaService",
     "CallerIdentity",

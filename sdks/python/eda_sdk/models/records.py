@@ -118,6 +118,7 @@ class ExceptionQuery:
     time_range: TimeRange = TimeRange()
     time_basis: str = "equipment_time"   # Phase 2 addition
     limit: int | None = None              # Phase 2 addition
+    quality: str | None = None            # Phase 2 addition
 
 
 @dataclass(frozen=True)
@@ -153,6 +154,17 @@ class QueryResultMetadata:
     time_basis: str
     retention_limited: bool = False
     truncated: bool = False
+
+
+@dataclass(frozen=True)
+class HealthStatus:
+    """Result of a health_check() call."""
+
+    equipment_name: str
+    alive: bool
+    connected: bool
+    session_id: str | None = None
+    latency_ms: float | None = None
 
 
 def record_to_dict(record: object) -> dict[str, Any]:

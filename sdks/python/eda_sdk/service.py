@@ -33,9 +33,11 @@ from eda_sdk.models.records import (
     EventRecord,
     ExceptionQuery,
     ExceptionRecord,
+    HealthStatus,
     NotificationQuery,
     NotificationRecord,
     PlanDefinition,
+    TimeRange,
 )
 from eda_sdk.models.metadata import (
     EquipmentMetadata,
@@ -140,13 +142,22 @@ class EdaService:
             eq_conn = self._equipment_connections.get(equipment_name)
             if eq_conn is not None:
                 endpoint = eq_conn.grpc_endpoint
+                self._e125_clients[equipment_name] = E125GrpcClient(
+                    endpoint,
+                    tls_enabled=eq_conn.tls_enabled or eq_conn.tls_mtls,
+                    tls_mtls=eq_conn.tls_mtls,
+                    tls_ca_cert=eq_conn.tls_ca_cert,
+                    tls_client_cert=eq_conn.tls_client_cert,
+                    tls_client_key=eq_conn.tls_client_key,
+                    tls_server_name=eq_conn.tls_server_name,
+                )
             elif self._default_e132_endpoint:
                 endpoint = self._default_e132_endpoint
+                self._e125_clients[equipment_name] = E125GrpcClient(endpoint)
             else:
                 raise RuntimeError(
                     f"No E125 endpoint configured for equipment '{equipment_name}'."
                 )
-            self._e125_clients[equipment_name] = E125GrpcClient(endpoint)
         return self._e125_clients[equipment_name]
 
     def _resolve_password(
@@ -190,7 +201,7 @@ class EdaService:
     async def connect(
         self,
         equipment_name: str = DEFAULT_EQUIPMENT_NAME,
-        principal_id: str = DEFAULT_PRINCIPAL_ID,
+        principal_id: str | None = None,
         password: str | None = None,
         credential_ref: str | None = None,
     ) -> SessionInfo:
@@ -206,16 +217,37 @@ class EdaService:
         )
         self._clock_drift_data.setdefault(equipment_name, [])
 
+        # Resolve principal_id from EquipmentConnection.client_id if not provided
+        eq_conn = self._equipment_connections.get(equipment_name)
+        resolved_principal_id = principal_id or (
+            eq_conn.client_id if eq_conn else DEFAULT_PRINCIPAL_ID
+        )
+
         resolved_password = self._resolve_password(
             equipment_name,
             credential_ref=credential_ref,
             password=password,
         )
-        resolved_principal_id = principal_id
 
         await self._store.initialize()
         await self._consumer.start(equipment_name)
-        consumer_server = E134ConsumerGrpcServer(self._consumer, equipment_name=equipment_name)
+
+        # Build consumer server with TLS configuration from EquipmentConnection
+        consumer_tls_kwargs: dict[str, object] = {}
+        if eq_conn is not None and (eq_conn.tls_enabled or eq_conn.tls_mtls):
+            consumer_tls_kwargs = {
+                "tls_enabled": eq_conn.tls_enabled or eq_conn.tls_mtls,
+                "tls_mtls": eq_conn.tls_mtls,
+                "tls_ca_cert": eq_conn.tls_ca_cert,
+                "tls_server_cert": eq_conn.tls_client_cert,  # consumer uses client cert as server cert
+                "tls_server_key": eq_conn.tls_client_key,
+            }
+        consumer_server = E134ConsumerGrpcServer(
+            self._consumer,
+            equipment_name=equipment_name,
+            connection_registry=self._registry,
+            **consumer_tls_kwargs,
+        )
         consumer_server.start()
         self._consumer_servers[equipment_name] = consumer_server
 
@@ -229,15 +261,24 @@ class EdaService:
             )
             self._sessions[equipment_name] = session.session_id
 
-            # Determine E134 endpoint for this equipment
-            eq_conn = self._equipment_connections.get(equipment_name)
+            # Determine E134 endpoint and TLS config for this equipment
             if eq_conn is not None:
                 e134_ep = eq_conn.e134_endpoint or eq_conn.grpc_endpoint
+                self._e134_clients[equipment_name] = E134GrpcClient(
+                    e134_ep,
+                    session.session_id,
+                    tls_enabled=eq_conn.tls_enabled or eq_conn.tls_mtls,
+                    tls_mtls=eq_conn.tls_mtls,
+                    tls_ca_cert=eq_conn.tls_ca_cert,
+                    tls_client_cert=eq_conn.tls_client_cert,
+                    tls_client_key=eq_conn.tls_client_key,
+                    tls_server_name=eq_conn.tls_server_name,
+                )
             else:
                 e134_ep = self._default_e134_endpoint or self._default_e132_endpoint
-            if e134_ep is None:
-                raise RuntimeError(f"No E134 endpoint for equipment '{equipment_name}'")
-            self._e134_clients[equipment_name] = E134GrpcClient(e134_ep, session.session_id)
+                if e134_ep is None:
+                    raise RuntimeError(f"No E134 endpoint for equipment '{equipment_name}'")
+                self._e134_clients[equipment_name] = E134GrpcClient(e134_ep, session.session_id)
 
             # Start session keepalive (SessionUsageStream ping)
             ping_interval = (
@@ -248,6 +289,7 @@ class EdaService:
             e132_client.start_session_keepalive(
                 session.session_id,
                 ping_interval_seconds=ping_interval,
+                on_failure=self._on_session_keepalive_failure,
             )
 
             logger.info("Connected to equipment %s, session_id=%s", equipment_name, session.session_id)
@@ -563,16 +605,239 @@ class EdaService:
         )
 
     # ------------------------------------------------------------------
+    # Session recovery / auto-reconnect (P0)
+    # ------------------------------------------------------------------
+
+    def _on_session_keepalive_failure(self, session_id: str, exc: Exception) -> None:
+        """Callback invoked by E132 keepalive thread when the stream breaks.
+
+        Transitions the equipment to DEGRADED_READ_ONLY and spawns a
+        background reconnection task with exponential backoff.
+        """
+        # Find the equipment name for this session
+        equipment_name: str | None = None
+        for eq_name, sid in self._sessions.items():
+            if sid == session_id:
+                equipment_name = eq_name
+                break
+        if equipment_name is None:
+            return
+
+        logger.warning(
+            "Session keepalive failed for equipment '%s' (session=%s): %s. "
+            "Entering DEGRADED_READ_ONLY state.",
+            equipment_name, session_id, exc,
+        )
+        self._registry.update_state(
+            equipment_name,
+            ConnectionState.DEGRADED_READ_ONLY,
+            error=str(exc),
+        )
+        self._stream_statuses[equipment_name] = StreamStatus(
+            equipment_name=equipment_name,
+            stream_state="degraded",
+            last_message_at=self._stream_statuses.get(equipment_name, StreamStatus(
+                equipment_name=equipment_name, stream_state="degraded",
+                last_message_at=None, last_sequence_number=None,
+                gap_detected=False, replay_count=0, dropped_count=0,
+            )).last_message_at,
+            last_sequence_number=self._stream_statuses.get(equipment_name, StreamStatus(
+                equipment_name=equipment_name, stream_state="degraded",
+                last_message_at=None, last_sequence_number=None,
+                gap_detected=False, replay_count=0, dropped_count=0,
+            )).last_sequence_number,
+            gap_detected=True,
+            replay_count=0,
+            dropped_count=0,
+        )
+
+        # Spawn background reconnection
+        import threading
+        t = threading.Thread(
+            target=self._reconnect_with_backoff,
+            args=(equipment_name,),
+            name=f"eda-reconnect-{equipment_name}",
+            daemon=True,
+        )
+        t.start()
+
+    def _reconnect_with_backoff(self, equipment_name: str) -> None:
+        """Attempt to re-establish a session with exponential backoff.
+
+        After reconnection, reconciles DCP projections before allowing writes.
+        """
+        import time as _time
+
+        max_attempts = 10
+        base_delay = 1.0
+        max_delay = 60.0
+
+        for attempt in range(max_attempts):
+            delay = min(base_delay * (2 ** attempt), max_delay)
+            _time.sleep(delay)
+
+            state = self._registry.get_state(equipment_name)
+            if state in (ConnectionState.CLOSED, ConnectionState.CLOSING):
+                logger.info("Reconnection aborted for '%s': state is %s", equipment_name, state)
+                return
+
+            logger.info(
+                "Reconnection attempt %d/%d for equipment '%s'",
+                attempt + 1, max_attempts, equipment_name,
+            )
+
+            try:
+                # Re-establish the E132 session
+                eq_conn = self._equipment_connections.get(equipment_name)
+                conn_data = self._connections.get(equipment_name, {})
+                principal_id = str(conn_data.get("principal_id", DEFAULT_PRINCIPAL_ID))
+                resolved_password = self._resolve_password(
+                    equipment_name, credential_ref=None, password=None
+                )
+
+                e132_client = self._get_e132_client(equipment_name)
+                consumer_ep = self.get_consumer_endpoint(equipment_name)
+
+                session = e132_client.establish_session(
+                    equipment_name,
+                    principal_id,
+                    resolved_password,
+                    consumer_ep,
+                )
+                self._sessions[equipment_name] = session.session_id
+
+                # Update E134 client with new session
+                old_e134 = self._e134_clients.pop(equipment_name, None)
+                if old_e134:
+                    try:
+                        old_e134.close()
+                    except Exception:
+                        pass
+                if eq_conn is not None:
+                    e134_ep = eq_conn.e134_endpoint or eq_conn.grpc_endpoint
+                    self._e134_clients[equipment_name] = E134GrpcClient(
+                        e134_ep,
+                        session.session_id,
+                        tls_enabled=eq_conn.tls_enabled or eq_conn.tls_mtls,
+                        tls_mtls=eq_conn.tls_mtls,
+                        tls_ca_cert=eq_conn.tls_ca_cert,
+                        tls_client_cert=eq_conn.tls_client_cert,
+                        tls_client_key=eq_conn.tls_client_key,
+                        tls_server_name=eq_conn.tls_server_name,
+                    )
+                else:
+                    e134_ep = self._default_e134_endpoint or self._default_e132_endpoint
+                    if e134_ep:
+                        self._e134_clients[equipment_name] = E134GrpcClient(e134_ep, session.session_id)
+
+                # Restart keepalive
+                ping_interval = eq_conn.ping_interval_seconds if eq_conn else 30.0
+                e132_client.start_session_keepalive(
+                    session.session_id,
+                    ping_interval_seconds=ping_interval,
+                    on_failure=self._on_session_keepalive_failure,
+                )
+
+                # Reconcile DCP projections
+                self._registry.update_state(equipment_name, ConnectionState.RECONCILING)
+                try:
+                    e134_client = self._e134_clients.get(equipment_name)
+                    if e134_client is not None:
+                        defined_ids = e134_client.list_defined_plans()
+                        active_ids = e134_client.list_active_plans()
+                        now_iso = datetime.now(UTC).isoformat()
+                        projections = self._plan_projections.setdefault(equipment_name, {})
+                        projections.clear()
+                        for pid in defined_ids:
+                            projected_state = "ACTIVE" if pid in active_ids else "DEFINED"
+                            projections[pid] = PlanStateProjection(
+                                plan_id=pid,
+                                projected_state=projected_state,
+                                definition_revision=None,
+                                source="reconciled",
+                                source_event_id=None,
+                                sequence_number=None,
+                                equipment_time=None,
+                                observed_at=now_iso,
+                                confidence=1.0,
+                            )
+                except Exception as reconcile_exc:
+                    logger.warning("DCP reconciliation failed for '%s': %s", equipment_name, reconcile_exc)
+
+                # Mark as re-established
+                self._registry.update_state(equipment_name, ConnectionState.ESTABLISHED)
+                self._connections[equipment_name]["session_id"] = session.session_id
+                self._connections[equipment_name]["connected"] = True
+                self._stream_statuses[equipment_name] = StreamStatus(
+                    equipment_name=equipment_name,
+                    stream_state="healthy",
+                    last_message_at=None,
+                    last_sequence_number=None,
+                    gap_detected=False,
+                    replay_count=0,
+                    dropped_count=0,
+                )
+                logger.info(
+                    "Successfully reconnected to equipment '%s', session=%s",
+                    equipment_name, session.session_id,
+                )
+                return
+
+            except Exception as reconnect_exc:
+                logger.warning(
+                    "Reconnection attempt %d failed for '%s': %s",
+                    attempt + 1, equipment_name, reconnect_exc,
+                )
+
+        # All attempts exhausted
+        logger.error("All reconnection attempts exhausted for equipment '%s'", equipment_name)
+        self._registry.update_state(
+            equipment_name,
+            ConnectionState.DISCONNECTED,
+            error="All reconnection attempts exhausted",
+        )
+
+    async def _ensure_connected(self, equipment_name: str) -> None:
+        """Auto-connect on first call if the equipment has auto_connect=True.
+
+        This implements the 'first-call auto-connect' pattern from the design doc.
+        """
+        if equipment_name in self._sessions:
+            return  # already connected
+
+        eq_conn = self._equipment_connections.get(equipment_name)
+        if eq_conn is not None and eq_conn.auto_connect:
+            logger.info("Auto-connecting to equipment '%s' on first call", equipment_name)
+            await self.connect(equipment_name)
+        elif equipment_name not in self._connections:
+            # Not connected and not configured for auto-connect
+            raise RuntimeError(
+                f"Not connected to equipment '{equipment_name}'. "
+                "Call connect() first or set auto_connect=True in the connection config."
+            )
+
+    # ------------------------------------------------------------------
     # Existing public APIs (unchanged, Phase 1/2/3 compatible)
     # ------------------------------------------------------------------
 
-    async def health_check(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> dict[str, object]:
+    async def health_check(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> HealthStatus:
         connected = equipment_name in self._connections
+        session_id = self._sessions.get(equipment_name)
         try:
+            import time as _t
+            t0 = _t.monotonic()
             alive = self._get_e132_client(equipment_name).is_alive()
+            latency_ms = (_t.monotonic() - t0) * 1000
         except Exception:
             alive = False
-        return {"equipment_name": equipment_name, "alive": alive, "connected": connected}
+            latency_ms = None
+        return HealthStatus(
+            equipment_name=equipment_name,
+            alive=alive,
+            connected=connected,
+            session_id=session_id,
+            latency_ms=latency_ms,
+        )
 
     async def discover_interfaces(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> list[str]:
         return self._get_e132_client(equipment_name).discover_interfaces()
@@ -629,18 +894,37 @@ class EdaService:
 
     async def define_plan(
         self,
-        plan_name: str,
-        parameters: tuple[str, ...],
-        sampling_interval_seconds: float,
+        plan_name: str | None = None,
+        parameters: tuple[str, ...] | list[str] | None = None,
+        sampling_interval_seconds: float = 1.0,
         equipment_name: str | None = None,
+        *,
+        plan_def: PlanDefinition | None = None,
     ) -> PlanDefinition:
-        eq = self._require_single_equipment(equipment_name)
+        """Define a new data collection plan.
+
+        Supports both the legacy positional signature and the contract-aligned form:
+        - Legacy: ``define_plan(plan_name, parameters, sampling_interval, equipment_name)``
+        - Contract: ``define_plan(equipment_name=..., plan_def=PlanDefinition(...))``
+        """
+        if plan_def is not None:
+            # Contract-aligned path
+            eq = equipment_name or plan_def.equipment_name or self._require_single_equipment(None)
+            pn = plan_def.plan_name
+            params = plan_def.parameters
+            interval = plan_def.sampling_interval_seconds
+        else:
+            eq = self._require_single_equipment(equipment_name)
+            pn = plan_name or DEFAULT_PLAN_NAME
+            params = tuple(parameters) if parameters else DEFAULT_PARAMETERS
+            interval = sampling_interval_seconds
+        await self._ensure_connected(eq)
         self._assert_not_degraded(eq, "define_plan")
         plan = self._require_e134_client(eq).define_plan(
             eq,
-            plan_name,
-            parameters,
-            sampling_interval_seconds,
+            pn,
+            params,
+            interval,
         )
         self._update_plan_projection(eq, plan, "DEFINED")
         return plan
@@ -712,16 +996,99 @@ class EdaService:
             await asyncio.sleep(0.05)
         raise TimeoutError(f"timed out waiting for {min_records} data records")
 
-    async def query_collected_data(self, query: DataQuery) -> list[DataRecord]:
+    async def query_collected_data(
+        self,
+        query: DataQuery | None = None,
+        *,
+        equipment_name: str | None = None,
+        plan_id: str | None = None,
+        time_range: TimeRange | None = None,
+        param_names: tuple[str, ...] | list[str] | None = None,
+        limit: int | None = None,
+    ) -> list[DataRecord]:
+        """Query collected data records.
+
+        Accepts either a ``DataQuery`` object (backward compat) or keyword arguments
+        matching the document contract: ``query_collected_data(equipment_name, plan_id?, time_range?, param_names?)``.
+        """
+        if query is None:
+            eq = equipment_name or self._require_single_equipment(None)
+            query = DataQuery(
+                equipment_name=eq,
+                plan_id=plan_id,
+                parameter_names=tuple(param_names) if param_names else (),
+                time_range=time_range or TimeRange(),
+                limit=limit,
+            )
         return await self._store.query_data(query)
 
-    async def query_events(self, query: EventQuery) -> list[EventRecord]:
+    async def query_events(
+        self,
+        query: EventQuery | None = None,
+        *,
+        equipment_name: str | None = None,
+        time_range: TimeRange | None = None,
+        event_name: str | None = None,
+        limit: int | None = None,
+    ) -> list[EventRecord]:
+        """Query event records.
+
+        Accepts either an ``EventQuery`` object (backward compat) or keyword arguments.
+        """
+        if query is None:
+            eq = equipment_name or self._require_single_equipment(None)
+            query = EventQuery(
+                equipment_name=eq,
+                event_name=event_name,
+                time_range=time_range or TimeRange(),
+                limit=limit,
+            )
         return await self._store.query_events(query)
 
-    async def query_exceptions(self, query: ExceptionQuery) -> list[ExceptionRecord]:
+    async def query_exceptions(
+        self,
+        query: ExceptionQuery | None = None,
+        *,
+        equipment_name: str | None = None,
+        time_range: TimeRange | None = None,
+        severity: str | None = None,
+        limit: int | None = None,
+    ) -> list[ExceptionRecord]:
+        """Query exception records.
+
+        Accepts either an ``ExceptionQuery`` object (backward compat) or keyword arguments.
+        """
+        if query is None:
+            eq = equipment_name or self._require_single_equipment(None)
+            query = ExceptionQuery(
+                equipment_name=eq,
+                severity=severity,
+                time_range=time_range or TimeRange(),
+                limit=limit,
+            )
         return await self._store.query_exceptions(query)
 
-    async def query_notifications(self, query: NotificationQuery) -> list[NotificationRecord]:
+    async def query_notifications(
+        self,
+        query: NotificationQuery | None = None,
+        *,
+        equipment_name: str | None = None,
+        time_range: TimeRange | None = None,
+        notification_type: str | None = None,
+        limit: int | None = None,
+    ) -> list[NotificationRecord]:
+        """Query notification records.
+
+        Accepts either a ``NotificationQuery`` object (backward compat) or keyword arguments.
+        """
+        if query is None:
+            eq = equipment_name or self._require_single_equipment(None)
+            query = NotificationQuery(
+                equipment_name=eq,
+                notification_type=notification_type,
+                time_range=time_range or TimeRange(),
+                limit=limit,
+            )
         return await self._store.query_notifications(query)
 
     # ------------------------------------------------------------------
@@ -831,28 +1198,44 @@ class EdaService:
     # ------------------------------------------------------------------
 
     async def get_parameters(
-        self, equipment_name: str | None = None
+        self, equipment_name: str | None = None, locator: str | None = None
     ) -> list[ParameterDef]:
-        return await self.get_parameters_metadata(equipment_name)
+        result = await self.get_parameters_metadata(equipment_name)
+        if locator:
+            result = [p for p in result if getattr(p, 'locator', None) == locator or
+                      getattr(p, 'source_id', None) == locator]
+        return result
 
     async def get_state_machines(
-        self, equipment_name: str | None = None
+        self, equipment_name: str | None = None, locator: str | None = None
     ) -> list[StateMachineDef]:
         eq = equipment_name or DEFAULT_EQUIPMENT_NAME
-        return self._get_e125_client(eq).get_state_machines(
+        await self._ensure_connected(eq)
+        result = self._get_e125_client(eq).get_state_machines(
             eq,
             session_id=self._sessions.get(eq),
         )
+        if locator:
+            result = [s for s in result if getattr(s, 'locator', None) == locator]
+        return result
 
     async def get_events(
-        self, equipment_name: str | None = None
+        self, equipment_name: str | None = None, locator: str | None = None
     ) -> list[EventDef]:
-        return await self.get_events_metadata(equipment_name)
+        result = await self.get_events_metadata(equipment_name)
+        if locator:
+            result = [e for e in result if getattr(e, 'locator', None) == locator or
+                      getattr(e, 'source_id', None) == locator]
+        return result
 
     async def get_exceptions(
-        self, equipment_name: str | None = None
+        self, equipment_name: str | None = None, locator: str | None = None
     ) -> list[ExceptionDef]:
-        return await self.get_exceptions_metadata(equipment_name)
+        result = await self.get_exceptions_metadata(equipment_name)
+        if locator:
+            result = [e for e in result if getattr(e, 'locator', None) == locator or
+                      getattr(e, 'source_id', None) == locator]
+        return result
 
     # ------------------------------------------------------------------
     # Equipment identity & security operations
@@ -921,7 +1304,8 @@ class EdaService:
                             received_at=datetime.now(UTC),
                             quality="good",
                             record_id=f"live:{eq}:{v['name']}",
-                            sequence_number=0,
+                            sequence=0,
+                            attributes={"source": "live"},
                         ))
                     return results
             except Exception:

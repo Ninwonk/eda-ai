@@ -44,9 +44,24 @@ from eda_sdk.transforms.metadata import (  # noqa: E402
 @dataclass
 class E125GrpcClient:
     endpoint: str
+    tls_enabled: bool = False
+    tls_mtls: bool = False
+    tls_ca_cert: str | None = None
+    tls_client_cert: str | None = None
+    tls_client_key: str | None = None
+    tls_server_name: str | None = None
 
     def __post_init__(self) -> None:
-        self._channel = grpc.insecure_channel(self.endpoint)
+        from eda_sdk.client.e132_grpc_client import _make_channel
+        self._channel = _make_channel(
+            self.endpoint,
+            tls_enabled=self.tls_enabled,
+            tls_mtls=self.tls_mtls,
+            ca_cert=self.tls_ca_cert,
+            client_cert=self.tls_client_cert,
+            client_key=self.tls_client_key,
+            server_name=self.tls_server_name,
+        )
         self._stub = e125_grpc.E125EquipmentMetadataManagementStub(self._channel)
 
     # ------------------------------------------------------------------
