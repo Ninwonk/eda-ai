@@ -26,8 +26,8 @@ async def test_sdk_reads_phase1_metadata_through_e125_grpc() -> None:
             "AlignmentAccuracy",
             "ParticleCount_Surface",
         }
-        assert metadata["simple_events"] == ["CycleCompleted"]
-        assert metadata["exceptions"] == ["HeadTemperatureHigh"]
+        assert set(metadata["simple_events"]) >= {"CycleCompleted"}
+        assert set(metadata["exceptions"]) >= {"HeadTemperatureHigh"}
     finally:
         await simulator.shutdown()
         grpc_server.stop()

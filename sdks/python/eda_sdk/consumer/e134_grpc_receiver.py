@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
 import threading
 from concurrent import futures
@@ -11,46 +12,123 @@ import hashlib
 
 import grpc
 
-from simulator.persistence.ports import GeneratedRecord
-
+from eda_sdk.models.wire import GeneratedRecord
 from eda_sdk.consumer.receiver import EdaConsumer
 
+
+logger = logging.getLogger(__name__)
 
 GENERATED_DIR = Path(__file__).resolve().parents[4] / "protos" / "generated"
 if str(GENERATED_DIR) not in sys.path:
     sys.path.insert(0, str(GENERATED_DIR))
 
+import semi_e132_02_1225_pb2 as e132_pb2  # noqa: E402
+import semi_e132_02_1225_pb2_grpc as e132_grpc  # noqa: E402
 import semi_e134_02_1225_pb2_grpc as e134_grpc  # noqa: E402
 
 
 class E134ConsumerServicer(e134_grpc.E134DataCollectionConsumerServicer):
+    """Handles E134 Consumer streams for a single equipment connection."""
+
     def __init__(self, consumer: EdaConsumer, run_coro, equipment_name: str) -> None:
         self._consumer = consumer
         self._run_coro = run_coro
         self._equipment_name = equipment_name
 
     def ConsumerDataCollectionUsageStream(self, request_iterator, context):
+        """Receive DCRs, events, and exceptions pushed by the equipment."""
         for request in request_iterator:
             if request.HasField("new_data"):
                 for record in _generated_records_from_new_data(request.new_data, self._equipment_name):
                     self._run_coro(self._consumer.receive(record))
         return iter(())
 
+    def ConsumerDataCollectionNotificationUsageStream(self, request_iterator, context):
+        """Receive DCP lifecycle notifications pushed by the equipment.
+
+        Notifications (plan activated/deactivated/deleted/hibernated, performance
+        warnings) are routed to the consumer store as ``notification`` records.
+        """
+        for request in request_iterator:
+            record = _notification_record_from_stream_request(request, self._equipment_name)
+            if record is not None:
+                self._run_coro(self._consumer.receive(record))
+        return iter(())
+
+
+class E132SessionConsumerServicer(e132_grpc.E132SessionConsumerServicer):
+    """Handles E132 session consumer RPCs:
+
+    * ``ConfirmConnection`` — unary call from the equipment to verify the
+      Consumer endpoint is reachable after session establishment.
+    * ``ConsumerSessionUsageStream`` — bidirectional stream; equipment sends
+      session pings and notifications, Consumer sends ping answers.
+    """
+
+    def __init__(self, equipment_name: str) -> None:
+        self._equipment_name = equipment_name
+
+    def ConfirmConnection(self, request, context):
+        """Acknowledge the equipment's reachability check.
+
+        E132.2 §6.4: the payload is empty; identity is validated from the
+        gRPC channel (TLS) and the local connection registry, not from the
+        request body.
+        """
+        logger.info(
+            "ConfirmConnection received for equipment '%s'", self._equipment_name
+        )
+        return e132_pb2.ConfirmConnectionResponseType()
+
+    def ConsumerSessionUsageStream(self, request_iterator, context):
+        """Respond to session pings and handle session lifecycle events."""
+        for request in request_iterator:
+            if request.HasField("session_ping_query_to_receiver"):
+                # Respond with a SessionPingAnswerType so equipment knows we are alive
+                yield e132_pb2.ConsumerSessionUsageStreamResponse(
+                    session_ping_answer_from_receiver=e132_pb2.SessionPingAnswerType(
+                        client_id_hash=hashlib.sha256(
+                            self._equipment_name.encode()
+                        ).hexdigest()[:8]
+                    )
+                )
+            elif request.HasField("session_closed_notification"):
+                logger.info(
+                    "SessionClosedNotification received on ConsumerSessionUsageStream "
+                    "for equipment '%s'",
+                    self._equipment_name,
+                )
+
 
 class E134ConsumerGrpcServer:
-    def __init__(self, consumer: EdaConsumer, host: str = "127.0.0.1", port: int = 0, equipment_name: str = "") -> None:
+    def __init__(
+        self,
+        consumer: EdaConsumer,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        equipment_name: str = "",
+    ) -> None:
         self.host = host
         self.port = port
         self._loop = asyncio.new_event_loop()
-        self._loop_thread = threading.Thread(target=self._run_loop, name="phase1-e134-consumer", daemon=True)
+        self._loop_thread = threading.Thread(
+            target=self._run_loop, name="phase1-e134-consumer", daemon=True
+        )
         self._loop_thread.start()
         self._server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
         bound_port = self._server.add_insecure_port(f"{host}:{port}")
         if bound_port == 0:
             raise RuntimeError("failed to bind E134 Consumer gRPC server")
         self.port = bound_port
+
+        # Register E134 data collection consumer service
         e134_grpc.add_E134DataCollectionConsumerServicer_to_server(
             E134ConsumerServicer(consumer, self.run_coroutine, equipment_name),
+            self._server,
+        )
+        # Register E132 session consumer service (ConfirmConnection + keepalive stream)
+        e132_grpc.add_E132SessionConsumerServicer_to_server(
+            E132SessionConsumerServicer(equipment_name),
             self._server,
         )
 
@@ -73,6 +151,10 @@ class E134ConsumerGrpcServer:
         asyncio.set_event_loop(self._loop)
         self._loop.run_forever()
 
+
+# ---------------------------------------------------------------------------
+# Helpers — protobuf → GeneratedRecord
+# ---------------------------------------------------------------------------
 
 def _grpc_record_id(equipment_name: str, plan_id: str, name: str, sequence: int, equipment_time: str) -> str:
     """Generate a deterministic record_id from content fields (gRPC path doesn't carry attributes)."""
@@ -147,3 +229,96 @@ def _generated_records_from_new_data(new_data, equipment_name: str):
                     "record_id": _grpc_record_id(exception.source_id, new_data.plan_id, exception.exception_name, exception.exception_request_id, eq_time),
                 },
             )
+
+
+def _notification_record_from_stream_request(request, equipment_name: str) -> GeneratedRecord | None:
+    """Convert a ``ConsumerDataCollectionNotificationUsageStreamRequest`` to a GeneratedRecord."""
+    from datetime import datetime, timezone as _tz
+
+    now_iso = datetime.now(_tz.utc).isoformat()
+    seq = 0
+
+    if request.HasField("performance_warning_notification"):
+        s = request.performance_warning_notification
+        return GeneratedRecord(
+            kind="notification",
+            equipment_name=equipment_name,
+            plan_id="",
+            name="performance_warning",
+            value="performance_warning",
+            equipment_time=now_iso,
+            sequence=seq,
+            attributes={"notification_type": "performance_warning", "is_below_threshold": s.is_below_threshold},
+        )
+    elif request.HasField("performance_restored_notification"):
+        return GeneratedRecord(
+            kind="notification",
+            equipment_name=equipment_name,
+            plan_id="",
+            name="performance_restored",
+            value="performance_restored",
+            equipment_time=now_iso,
+            sequence=seq,
+            attributes={"notification_type": "performance_restored"},
+        )
+    elif request.HasField("dcp_deactivation_notification"):
+        plan_ids = [d.plan_id for d in request.dcp_deactivation_notification.deactivation_notice]
+        return GeneratedRecord(
+            kind="notification",
+            equipment_name=equipment_name,
+            plan_id=plan_ids[0] if plan_ids else "",
+            name="dcp_deactivation_notification",
+            value="dcp_deactivated",
+            equipment_time=now_iso,
+            sequence=seq,
+            attributes={"notification_type": "dcp_deactivation_notification", "plan_ids": plan_ids},
+        )
+    elif request.HasField("dcp_hibernation_notification"):
+        plan_ids = [h.plan_id for h in request.dcp_hibernation_notification.hibernating_plans]
+        return GeneratedRecord(
+            kind="notification",
+            equipment_name=equipment_name,
+            plan_id=plan_ids[0] if plan_ids else "",
+            name="dcp_hibernation_notification",
+            value="dcp_hibernated",
+            equipment_time=now_iso,
+            sequence=seq,
+            attributes={"notification_type": "dcp_hibernation_notification", "plan_ids": plan_ids},
+        )
+    elif request.HasField("dcp_defined_notification"):
+        d = request.dcp_defined_notification
+        return GeneratedRecord(
+            kind="notification",
+            equipment_name=equipment_name,
+            plan_id=d.plan_id,
+            name="dcp_defined_notification",
+            value="dcp_defined",
+            equipment_time=now_iso,
+            sequence=seq,
+            attributes={"notification_type": "dcp_defined_notification", "plan_name": d.plan_name},
+        )
+    elif request.HasField("dcp_deleted_notification"):
+        d = request.dcp_deleted_notification
+        return GeneratedRecord(
+            kind="notification",
+            equipment_name=equipment_name,
+            plan_id=d.plan_id,
+            name="dcp_deleted_notification",
+            value="dcp_deleted",
+            equipment_time=now_iso,
+            sequence=seq,
+            attributes={"notification_type": "dcp_deleted_notification"},
+        )
+    elif request.HasField("dcp_activation_notification"):
+        plan_ids = [p.plan_id for p in request.dcp_activation_notification.activation_notices]
+        return GeneratedRecord(
+            kind="notification",
+            equipment_name=equipment_name,
+            plan_id=plan_ids[0] if plan_ids else "",
+            name="dcp_activation_notification",
+            value="dcp_activated",
+            equipment_time=now_iso,
+            sequence=seq,
+            attributes={"notification_type": "dcp_activation_notification", "plan_ids": plan_ids},
+        )
+    return None

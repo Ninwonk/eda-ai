@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import UTC, datetime
 
 import aiosqlite
@@ -22,11 +23,13 @@ CREATE TABLE IF NOT EXISTS data_records (
     equipment_name TEXT,
     plan_id TEXT,
     parameter_name TEXT,
-    value REAL,
+    value TEXT,
     equipment_time TEXT,
     sequence INTEGER,
     quality TEXT DEFAULT 'good',
     persisted_at TEXT,
+    received_at TEXT,
+    unit TEXT,
     attributes TEXT
 )
 """
@@ -128,38 +131,36 @@ class SqliteSdkPersistence:
 
     async def append_data(self, record: DataRecord) -> None:
         assert self._db is not None
-        persisted_at = _now_iso()
+        record_id = record.record_id or str(uuid.uuid4())
+        value_text = json.dumps(record.value)  # preserves float/str/bool/None
         await self._db.execute(
             """
             INSERT OR IGNORE INTO data_records
             (record_id, equipment_name, plan_id, parameter_name, value,
-             equipment_time, sequence, quality, persisted_at, attributes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             equipment_time, sequence, quality, persisted_at, received_at, unit, attributes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                record.record_id,
+                record_id,
                 record.equipment_name,
                 record.plan_id,
                 record.parameter_name,
-                record.value,
+                value_text,
                 record.equipment_time.isoformat(),
                 record.sequence,
                 record.quality,
-                persisted_at,
+                _now_iso(),
+                record.received_at.isoformat() if record.received_at else None,
+                record.unit,
                 json.dumps(record.attributes),
             ),
         )
         await self._db.commit()
-        # Only bump counter if the row was actually inserted (deduplication)
-        async with self._db.execute(
-            "SELECT COUNT(*) FROM data_records WHERE record_id = ?", (record.record_id,)
-        ) as cur:
-            row = await cur.fetchone()
-            # Re-sync after insert attempt to stay accurate
         await self._sync_counts()
 
     async def append_event(self, record: EventRecord) -> None:
         assert self._db is not None
+        record_id = record.record_id or str(uuid.uuid4())
         await self._db.execute(
             """
             INSERT OR IGNORE INTO event_records
@@ -168,7 +169,7 @@ class SqliteSdkPersistence:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                record.record_id,
+                record_id,
                 record.equipment_name,
                 record.plan_id,
                 record.event_name,
@@ -185,6 +186,7 @@ class SqliteSdkPersistence:
 
     async def append_exception(self, record: ExceptionRecord) -> None:
         assert self._db is not None
+        record_id = record.record_id or str(uuid.uuid4())
         await self._db.execute(
             """
             INSERT OR IGNORE INTO exception_records
@@ -193,7 +195,7 @@ class SqliteSdkPersistence:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                record.record_id,
+                record_id,
                 record.equipment_name,
                 record.plan_id,
                 record.exception_name,
@@ -211,6 +213,7 @@ class SqliteSdkPersistence:
 
     async def append_notification(self, record: NotificationRecord) -> None:
         assert self._db is not None
+        record_id = record.record_id or str(uuid.uuid4())
         await self._db.execute(
             """
             INSERT OR IGNORE INTO notification_records
@@ -219,7 +222,7 @@ class SqliteSdkPersistence:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                record.record_id,
+                record_id,
                 record.equipment_name,
                 record.plan_id,
                 record.notification_type,
@@ -240,7 +243,11 @@ class SqliteSdkPersistence:
 
     async def query_data(self, query: DataQuery) -> list[DataRecord]:
         assert self._db is not None
-        sql = "SELECT record_id, equipment_name, plan_id, parameter_name, value, equipment_time, sequence, quality, persisted_at, attributes FROM data_records WHERE 1=1"
+        sql = (
+            "SELECT record_id, equipment_name, plan_id, parameter_name, value, "
+            "equipment_time, sequence, quality, persisted_at, received_at, unit, attributes "
+            "FROM data_records WHERE 1=1"
+        )
         params: list[object] = []
         if query.equipment_name is not None:
             sql += " AND equipment_name = ?"
@@ -252,6 +259,9 @@ class SqliteSdkPersistence:
             placeholders = ",".join("?" * len(query.parameter_names))
             sql += f" AND parameter_name IN ({placeholders})"
             params.extend(query.parameter_names)
+        if query.quality is not None:
+            sql += " AND quality = ?"
+            params.append(query.quality)
         if query.time_range.start is not None:
             sql += " AND equipment_time >= ?"
             params.append(query.time_range.start.isoformat())
@@ -262,18 +272,21 @@ class SqliteSdkPersistence:
         records: list[DataRecord] = []
         async with self._db.execute(sql, params) as cur:
             async for row in cur:
+                raw_value = json.loads(row[4]) if row[4] is not None else None
                 records.append(
                     DataRecord(
                         record_id=row[0],
                         equipment_name=row[1],
                         plan_id=row[2],
                         parameter_name=row[3],
-                        value=row[4],
+                        value=raw_value,
                         equipment_time=_parse_time(row[5]),
                         sequence=row[6],
                         quality=row[7],
                         persisted_at=_parse_time(row[8]) if row[8] else None,
-                        attributes=json.loads(row[9]) if row[9] else {},
+                        received_at=_parse_time(row[9]) if row[9] else None,
+                        unit=row[10],
+                        attributes=json.loads(row[11]) if row[11] else {},
                     )
                 )
         if query.limit is not None:

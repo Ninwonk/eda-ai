@@ -90,20 +90,27 @@ def _make_service_with_mock_clients() -> EdaService:
 
     from eda_sdk.consumer.receiver import EdaConsumer
     from eda_sdk.runtime.connection_registry import ConnectionRegistry
+    from eda_sdk.security.credentials import PlaintextCredentialProvider
 
-    svc._e132_endpoint = "localhost:50051"
-    svc._e134_endpoint = "localhost:50051"
+    mock_consumer_server = MagicMock()
+    mock_consumer_server.endpoint = "localhost:50099"
+
+    # New multi-equipment API attributes
+    svc._default_e132_endpoint = "localhost:50051"
+    svc._default_e134_endpoint = "localhost:50051"
+    svc._equipment_connections = {}
+    svc._credential_provider = PlaintextCredentialProvider()
     svc._store = store
     svc._consumer = EdaConsumer(store)
     svc._consumer.attach_service(svc)
-    svc._e125_client = MagicMock()
-    svc._e132_client = MagicMock()
-    svc._e134_client = MagicMock()
-    svc._e134_consumer_server = MagicMock()
-    svc._e134_consumer_server.endpoint = "localhost:50099"
+    svc._e132_clients = {DEFAULT_EQUIPMENT_NAME: MagicMock()}
+    svc._e125_clients = {DEFAULT_EQUIPMENT_NAME: MagicMock()}
+    # Per-equipment state
+    svc._sessions = {}
+    svc._e134_clients = {DEFAULT_EQUIPMENT_NAME: MagicMock()}
+    svc._consumer_servers = {DEFAULT_EQUIPMENT_NAME: mock_consumer_server}
+    svc._active_plans = {}
     svc._connections = {}
-    svc._active_plan = None
-    svc._session_id = None
     svc._registry = ConnectionRegistry()
     svc._plan_projections = {}
     svc._stream_statuses = {}
@@ -219,11 +226,13 @@ class TestEdaServiceStateMachine:
         # Mock E132 session establish
         mock_session = MagicMock()
         mock_session.session_id = "session-abc"
-        svc._e132_client.establish_session.return_value = mock_session
+        svc._e132_clients[DEFAULT_EQUIPMENT_NAME].establish_session.return_value = mock_session
 
-        # Mock consumer server already attached (done in _make_service_with_mock_clients)
-        # We need to patch E134GrpcClient construction
-        with patch("eda_sdk.service.E134GrpcClient") as mock_e134_cls:
+        # Patch E134GrpcClient and E134ConsumerGrpcServer to avoid real network
+        mock_csrv = MagicMock()
+        mock_csrv.endpoint = "localhost:50099"
+        with patch("eda_sdk.service.E134GrpcClient") as mock_e134_cls, \
+             patch("eda_sdk.service.E134ConsumerGrpcServer", return_value=mock_csrv):
             mock_e134_cls.return_value = MagicMock()
             await svc.connect(eq, DEFAULT_PRINCIPAL_ID, DEFAULT_PASSWORD)
 
@@ -238,9 +247,12 @@ class TestEdaServiceStateMachine:
 
         mock_session = MagicMock()
         mock_session.session_id = "session-xyz"
-        svc._e132_client.establish_session.return_value = mock_session
+        svc._e132_clients[DEFAULT_EQUIPMENT_NAME].establish_session.return_value = mock_session
 
-        with patch("eda_sdk.service.E134GrpcClient"):
+        mock_csrv = MagicMock()
+        mock_csrv.endpoint = "localhost:50099"
+        with patch("eda_sdk.service.E134GrpcClient"), \
+             patch("eda_sdk.service.E134ConsumerGrpcServer", return_value=mock_csrv):
             await svc.connect(eq, DEFAULT_PRINCIPAL_ID, DEFAULT_PASSWORD)
 
         assert svc._registry.get_state(eq) == ConnectionState.ESTABLISHED
@@ -256,9 +268,12 @@ class TestEdaServiceStateMachine:
 
         mock_session = MagicMock()
         mock_session.session_id = "session-xyz"
-        svc._e132_client.establish_session.return_value = mock_session
+        svc._e132_clients[DEFAULT_EQUIPMENT_NAME].establish_session.return_value = mock_session
 
-        with patch("eda_sdk.service.E134GrpcClient"):
+        mock_csrv = MagicMock()
+        mock_csrv.endpoint = "localhost:50099"
+        with patch("eda_sdk.service.E134GrpcClient"), \
+             patch("eda_sdk.service.E134ConsumerGrpcServer", return_value=mock_csrv):
             await svc.connect(eq, DEFAULT_PRINCIPAL_ID, DEFAULT_PASSWORD)
 
         stream = svc._stream_statuses.get(eq)
@@ -276,9 +291,12 @@ class TestEdaServiceStateMachine:
         svc = _make_service_with_mock_clients()
         eq = DEFAULT_EQUIPMENT_NAME
 
-        svc._e132_client.establish_session.side_effect = RuntimeError("auth failed")
+        svc._e132_clients[DEFAULT_EQUIPMENT_NAME].establish_session.side_effect = RuntimeError("auth failed")
 
-        with pytest.raises(RuntimeError, match="auth failed"):
+        mock_csrv = MagicMock()
+        mock_csrv.endpoint = "localhost:50099"
+        with pytest.raises(RuntimeError, match="auth failed"), \
+             patch("eda_sdk.service.E134ConsumerGrpcServer", return_value=mock_csrv):
             await svc.connect(eq, DEFAULT_PRINCIPAL_ID, "wrong-password")
 
         assert svc._registry.get_state(eq) == ConnectionState.DISCONNECTED
@@ -629,8 +647,8 @@ class TestReconcile:
         svc._connections[eq] = {"equipment_name": eq, "session_id": "s-1", "connected": True}
 
         # Mock E134 client plan lists
-        svc._e134_client.list_defined_plans.return_value = ["plan-001", "plan-002"]
-        svc._e134_client.list_active_plans.return_value = ["plan-002"]
+        svc._e134_clients[eq].list_defined_plans.return_value = ["plan-001", "plan-002"]
+        svc._e134_clients[eq].list_active_plans.return_value = ["plan-002"]
 
         result = await svc.reconcile(eq)
         assert result["equipment_name"] == eq
@@ -654,8 +672,8 @@ class TestReconcile:
         svc._registry.register(eq)
         svc._registry.update_state(eq, ConnectionState.ESTABLISHED)
         svc._connections[eq] = {"equipment_name": eq, "session_id": "s-1", "connected": True}
-        svc._e134_client.list_defined_plans.return_value = []
-        svc._e134_client.list_active_plans.return_value = []
+        svc._e134_clients[eq].list_defined_plans.return_value = []
+        svc._e134_clients[eq].list_active_plans.return_value = []
 
         await svc.reconcile(eq)
         assert svc._registry.get_state(eq) == ConnectionState.ESTABLISHED
@@ -667,8 +685,8 @@ class TestReconcile:
         svc._registry.register(eq)
         svc._registry.update_state(eq, ConnectionState.ESTABLISHED)
         svc._connections[eq] = {"equipment_name": eq, "session_id": "s-1", "connected": True}
-        svc._e134_client.list_defined_plans.return_value = ["plan-X"]
-        svc._e134_client.list_active_plans.return_value = ["plan-X"]
+        svc._e134_clients[eq].list_defined_plans.return_value = ["plan-X"]
+        svc._e134_clients[eq].list_active_plans.return_value = ["plan-X"]
 
         result = await svc.reconcile(eq, scope="plans")
         assert result["scope"] == "plans"
@@ -683,7 +701,7 @@ class TestConsumerClockDriftIntegration:
     @pytest.mark.asyncio
     async def test_receive_records_drift_in_service(self) -> None:
         """Consumer.receive() should feed drift samples back to EdaService."""
-        from simulator.persistence.ports import GeneratedRecord
+        from eda_sdk.models.wire import GeneratedRecord
         from eda_sdk.consumer.receiver import EdaConsumer
 
         store = InMemorySdkPersistence()

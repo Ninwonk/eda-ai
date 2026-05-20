@@ -1,0 +1,32 @@
+{
+  "duplicate_suppression": {
+    "expected_unique_record_ids": [
+      "rec-001"
+    ],
+    "input_records": [
+      {
+        "quality": "good",
+        "record_id": "rec-001",
+        "sequence": 1
+      },
+      {
+        "quality": "replayed",
+        "record_id": "rec-001",
+        "sequence": 1
+      }
+    ]
+  },
+  "durable_replay": {
+    "checkpoint": {
+      "equipment_name": "EQ-A",
+      "last_sequence": 41
+    },
+    "replayed_records": [
+      {
+        "quality": "replayed",
+        "record_id": "rec-042",
+        "sequence": 42
+      }
+    ]
+  }
+}

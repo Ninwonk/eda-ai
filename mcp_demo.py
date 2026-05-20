@@ -1,5 +1,5 @@
 """
-MCP Phase 4 Demo — interactive web playground with Notify-Then-Query workflow.
+MCP Phase 5 Demo — production boundary, governance, and Notify-Then-Query workflow.
 
 Starts:
   - Phase1Simulator (in-process)
@@ -232,6 +232,42 @@ async def notification_stats() -> dict[str, Any]:
     return result_holder[0] if result_holder else {}
 
 
+@app.get("/api/phase5/status")
+async def phase5_status() -> dict[str, Any]:
+    """Return Phase 5 readiness, tool schema summary, and governance info."""
+    adapter = _get_adapter()
+    loop = _loop
+    if loop is None:
+        return {"error": "event loop not ready"}
+    result_holder: list[dict] = []
+    done = threading.Event()
+
+    def _do_readiness() -> None:
+        import asyncio as _asyncio
+        future = _asyncio.run_coroutine_threadsafe(adapter.readiness(), loop)
+        try:
+            result_holder.append(future.result(timeout=5))
+        except Exception as exc:
+            result_holder.append({"error": str(exc)})
+        done.set()
+
+    loop.call_soon_threadsafe(_do_readiness)
+    done.wait(timeout=8)
+    readiness = result_holder[0] if result_holder else {}
+    schema = adapter.tool_schema_snapshot()
+    tools = schema.get("tools", {})
+    op_class_counts: dict[str, int] = {}
+    for tool_info in tools.values():
+        cls = tool_info.get("operation_class", "unknown")
+        op_class_counts[cls] = op_class_counts.get(cls, 0) + 1
+    return {
+        "readiness": readiness,
+        "schema_version": schema.get("schema_version", "–"),
+        "tool_count": len(tools),
+        "operation_class_counts": op_class_counts,
+    }
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index() -> str:
     return _FRONTEND_HTML
@@ -293,7 +329,7 @@ def _bootstrap() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Frontend HTML — Phase 4 Notify-Then-Query
+# Frontend HTML — Phase 5 Production Boundary + Notify-Then-Query
 # ---------------------------------------------------------------------------
 
 _FRONTEND_HTML = """\
@@ -302,7 +338,7 @@ _FRONTEND_HTML = """\
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>EDA MCP Playground — Phase 4</title>
+<title>EDA MCP Playground — Phase 5</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:'Segoe UI',system-ui,sans-serif;background:#0d1117;color:#c9d1d9;min-height:100vh;display:flex;flex-direction:column}
@@ -310,6 +346,7 @@ _FRONTEND_HTML = """\
   header h1{font-size:1.05rem;font-weight:600;color:#58a6ff}
   .badge{font-size:.68rem;background:#1f6feb33;border:1px solid #1f6feb;color:#58a6ff;padding:2px 7px;border-radius:10px}
   .badge-phase4{background:#6e40c933;border-color:#6e40c9;color:#a78bfa}
+  .badge-phase5{background:#1f6feb33;border-color:#388bfd;color:#79c0ff}
   .warn-banner{background:rgba(255,152,0,.08);border-bottom:1px solid rgba(255,152,0,.3);color:#ffcc02;padding:8px 20px;font-size:.8rem;flex-shrink:0}
   /* Three-column layout */
   .layout{display:flex;flex:1;min-height:0;overflow:hidden}
@@ -398,8 +435,7 @@ _FRONTEND_HTML = """\
 <body>
 <header>
   <h1>EDA MCP Playground</h1>
-  <span class="badge badge-phase4">Phase 4</span>
-  <span class="badge">Notify-Then-Query</span>
+  <span class="badge badge-phase4">Notify-Then-Query</span>
 </header>
 <div class="warn-banner">
   In-memory mode: simulator state and SDK history are held in process memory.
@@ -515,6 +551,12 @@ function renderToolList() {
       </div>`;
     }
   }
+  // Diagnostics section
+  html += `<div class="group-label">Diagnostics</div>`;
+  html += `<div class="tool-item" id="ti-__phase5_status__" onclick="showPhase5Status()">
+    <div class="name" style="color:#79c0ff">readiness_status</div>
+    <div class="desc">Readiness, governance, tool schema summary</div>
+  </div>`;
   list.innerHTML = html;
 }
 
@@ -796,6 +838,55 @@ function showToast(msg, type) {
 
 function esc(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// Phase 5 Status Panel
+async function showPhase5Status() {
+  document.querySelectorAll('.tool-item').forEach(el => el.classList.remove('active','active-notif'));
+  const si = document.getElementById('ti-__phase5_status__');
+  if (si) si.classList.add('active');
+  const pane = $('pane');
+  pane.innerHTML = '<div class="empty">Loading Phase 5 status&hellip;</div>';
+  try {
+    const res = await fetch('/api/phase5/status');
+    const d = await res.json();
+    const readiness = d.readiness || {};
+    const checks = readiness.checks || {};
+    const overallOk = readiness.status === 'ready';
+    const overallColor = overallOk ? '#3fb950' : '#f85149';
+    const checkRows = Object.entries(checks).map(([k,v]) => {
+      const ok = v === 'ok' || v === true || (typeof v === 'object' && v !== null && v.ready !== false);
+      const label = typeof v === 'string' ? v : (ok ? 'ok' : 'fail');
+      return `<tr>
+        <td style="font-size:12px">${esc(k)}</td>
+        <td><span style="font-size:11px;padding:1px 6px;border-radius:3px;background:${ok?'rgba(63,185,80,.2)':'rgba(248,81,73,.2)'};color:${ok?'#3fb950':'#f85149'};border:1px solid ${ok?'rgba(63,185,80,.4)':'rgba(248,81,73,.4)'}">${esc(label)}</span></td>
+      </tr>`;
+    }).join('');
+    const opClasses = d.operation_class_counts || {};
+    const opRows = Object.entries(opClasses).map(([cls, count]) =>
+      `<tr><td style="font-size:12px;color:#79c0ff">${esc(cls)}</td><td style="font-size:12px">${count} tool(s)</td></tr>`
+    ).join('');
+    pane.innerHTML = `
+      <h2 style="color:#79c0ff">Phase 5 Production Boundary</h2>
+      <p class="tool-desc">Adapter readiness, governance policy, tool schema version, and operation class distribution.</p>
+      <div class="result-box" style="margin-top:0">
+        <div class="result-label">Readiness</div>
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+          <span style="font-size:22px;font-weight:700;color:${overallColor}">${esc(readiness.status || '–')}</span>
+        </div>
+        ${checkRows ? `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;font-size:11px;color:#8b949e;padding-bottom:4px">Check</th><th style="text-align:left;font-size:11px;color:#8b949e;padding-bottom:4px">Status</th></tr></thead><tbody>${checkRows}</tbody></table>` : ''}
+      </div>
+      <div class="result-box" style="margin-top:10px">
+        <div class="result-label">Tool Schema</div>
+        <div style="display:flex;gap:20px;flex-wrap:wrap;margin-bottom:10px">
+          <div><span style="color:#8b949e;font-size:11px">Schema Version</span><br><span style="font-size:14px;font-weight:600;color:#79c0ff">${esc(d.schema_version || '–')}</span></div>
+          <div><span style="color:#8b949e;font-size:11px">Total Tools</span><br><span style="font-size:14px;font-weight:600;color:#c9d1d9">${d.tool_count ?? '–'}</span></div>
+        </div>
+        ${opRows ? `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;font-size:11px;color:#8b949e;padding-bottom:4px">Operation Class</th><th style="text-align:left;font-size:11px;color:#8b949e;padding-bottom:4px">Count</th></tr></thead><tbody>${opRows}</tbody></table>` : ''}
+      </div>`;
+  } catch(e) {
+    pane.innerHTML = `<div class="result-box error"><div class="result-label">Error</div><pre>${esc(e.message)}</pre></div>`;
+  }
 }
 
 // Boot

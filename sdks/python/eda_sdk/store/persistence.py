@@ -57,6 +57,7 @@ class InMemorySdkPersistence:
                 if (query.equipment_name is None or record.equipment_name == query.equipment_name)
                 and (query.plan_id is None or record.plan_id == query.plan_id)
                 and (not query.parameter_names or record.parameter_name in query.parameter_names)
+                and (query.quality is None or record.quality == query.quality)
                 and query.time_range.contains(record.equipment_time)
             ],
             key=lambda record: record.equipment_time,
@@ -72,6 +73,7 @@ class InMemorySdkPersistence:
                 for record in self._events
                 if (query.equipment_name is None or record.equipment_name == query.equipment_name)
                 and (query.event_name is None or record.event_name == query.event_name)
+                and (query.quality is None or record.quality == query.quality)
                 and query.time_range.contains(record.equipment_time)
             ],
             key=lambda record: record.equipment_time,

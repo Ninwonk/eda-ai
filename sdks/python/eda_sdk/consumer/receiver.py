@@ -3,14 +3,20 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from simulator.persistence.ports import GeneratedRecord
-
+from eda_sdk.models.wire import GeneratedRecord
 from eda_sdk.models.records import ConsumerStatus
 from eda_sdk.store.persistence import SdkPersistencePort
 from eda_sdk.transforms.generated_record import to_sdk_record
 
 if TYPE_CHECKING:
     from eda_sdk.service import EdaService
+
+_ZERO_COUNTS: dict[str, int] = {
+    "data_records": 0,
+    "event_records": 0,
+    "exception_records": 0,
+    "notification_records": 0,
+}
 
 
 class EdaConsumer:
@@ -21,6 +27,8 @@ class EdaConsumer:
         self.equipment_name: str | None = None
         # Optional back-reference to EdaService for Phase 4 telemetry
         self._service: EdaService | None = None
+        # Per-equipment record counts: equipment_name -> {field -> count}
+        self._per_equipment: dict[str, dict[str, int]] = {}
 
     def attach_service(self, service: EdaService) -> None:
         """Attach the owning EdaService so the consumer can feed Phase 4 telemetry."""
@@ -30,25 +38,35 @@ class EdaConsumer:
         self.connected = True
         self.receiving = False
         self.equipment_name = equipment_name
+        if equipment_name not in self._per_equipment:
+            self._per_equipment[equipment_name] = dict(_ZERO_COUNTS)
 
     async def receive(self, record: GeneratedRecord) -> None:
         received_at = datetime.now(UTC)
         sdk_record = to_sdk_record(record)
         self.receiving = True
         self.equipment_name = record.equipment_name
+
+        # Ensure per-equipment entry exists
+        eq = record.equipment_name
+        if eq not in self._per_equipment:
+            self._per_equipment[eq] = dict(_ZERO_COUNTS)
+
         if record.kind == "data":
             await self._store.append_data(sdk_record)  # type: ignore[arg-type]
+            self._per_equipment[eq]["data_records"] += 1
         elif record.kind == "event":
             await self._store.append_event(sdk_record)  # type: ignore[arg-type]
+            self._per_equipment[eq]["event_records"] += 1
         elif record.kind == "exception":
             await self._store.append_exception(sdk_record)  # type: ignore[arg-type]
+            self._per_equipment[eq]["exception_records"] += 1
         elif record.kind == "notification":
             await self._store.append_notification(sdk_record)  # type: ignore[arg-type]
+            self._per_equipment[eq]["notification_records"] += 1
 
         # Phase 4 telemetry -------------------------------------------------
         if self._service is not None:
-            eq = record.equipment_name
-
             # Clock drift: equipment_time vs. wall-clock received_at
             try:
                 equipment_time = datetime.fromisoformat(record.equipment_time)
@@ -65,7 +83,25 @@ class EdaConsumer:
             except Exception:
                 pass
 
+    def status_for_equipment(self, equipment_name: str) -> ConsumerStatus:
+        """Return per-equipment ``ConsumerStatus``."""
+        counts = self._per_equipment.get(equipment_name, dict(_ZERO_COUNTS))
+        mode = "sqlite" if type(self._store).__name__ == "SqliteSdkPersistence" else "in_memory"
+        connected = equipment_name in self._per_equipment
+        return ConsumerStatus(
+            connected=connected,
+            receiving=self.receiving and self.equipment_name == equipment_name,
+            equipment_name=equipment_name,
+            data_records=counts["data_records"],
+            event_records=counts["event_records"],
+            exception_records=counts["exception_records"],
+            notification_records=counts["notification_records"],
+            in_memory_only=(mode == "in_memory"),
+            persistence_mode=mode,
+        )
+
     def status(self) -> ConsumerStatus:
+        """Return aggregate ``ConsumerStatus`` (sums all equipment)."""
         counts = self._store.counts() if hasattr(self._store, "counts") else {}
         mode = "sqlite" if type(self._store).__name__ == "SqliteSdkPersistence" else "in_memory"
         return ConsumerStatus(

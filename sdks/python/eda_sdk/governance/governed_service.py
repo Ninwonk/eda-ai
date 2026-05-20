@@ -1,13 +1,26 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
+
+from eda_sdk.errors import (
+    EdaApprovalRequiredError,
+    EdaGovernanceConfigurationError,
+    EdaPolicyDeniedError,
+    EdaRateLimitedError,
+)
+from eda_sdk.models.connection import ConnectionState
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from eda_sdk.service import EdaService
 
 logger = logging.getLogger(__name__)
@@ -21,6 +34,15 @@ class OperationClass(Enum):
     UNSAFE = "unsafe"
 
 
+@dataclass(frozen=True)
+class CallerIdentity:
+    caller_id: str = "anonymous"
+    caller_type: str = "user"
+    user_id: str | None = None
+    agent_id: str | None = None
+    workflow_id: str | None = None
+
+
 @dataclass
 class ApprovalRequired:
     correlation_id: str
@@ -30,14 +52,48 @@ class ApprovalRequired:
 
 
 @dataclass
+class ApprovalToken:
+    approval_id: str
+    operation: str
+    equipment_name: str | None
+    caller_id: str
+    argument_hash: str
+    expires_at: str
+    remaining_executions: int = 1
+
+
+@dataclass
 class AuditEvent:
     correlation_id: str
     operation: str
     operation_class: OperationClass
-    decision: str  # "allow" | "deny" | "approval_required" | "sdk_error"
+    decision: str
     equipment_name: str | None
     details: dict[str, Any]
     timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+    caller: dict[str, Any] = field(default_factory=dict)
+    approval_id: str | None = None
+    duration_ms: float | None = None
+
+
+@dataclass
+class GovernanceDecision:
+    decision: str
+    reason: str | None = None
+    requires_approval: bool = False
+    risk_summary: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class GovernanceRequest:
+    correlation_id: str
+    operation: str
+    operation_class: OperationClass
+    equipment_name: str | None
+    caller: CallerIdentity
+    args: dict[str, Any]
+    argument_hash: str
+    risk_summary: dict[str, Any]
 
 
 @dataclass
@@ -48,16 +104,294 @@ class GovernancePolicy:
     max_parameters_per_query: int = 20
     min_dcp_sample_interval: float = 0.1
     require_approval_for_dcp_write: bool = False
+    default_decision: str = "deny"
+    allow_dcp_write_without_approval: bool = False
+    operation_overrides: dict[str, str] = field(default_factory=dict)
 
     def __init__(self, config: dict[str, Any] | None = None, **kwargs: Any) -> None:
-        cfg = config or {}
+        cfg = dict(config or {})
         cfg.update(kwargs)
         self.max_time_range_hours = float(cfg.get("max_time_range_hours", 24.0))
         self.max_query_limit = int(cfg.get("max_query_limit", 5000))
         self.default_query_limit = int(cfg.get("default_query_limit", 500))
         self.max_parameters_per_query = int(cfg.get("max_parameters_per_query", 20))
         self.min_dcp_sample_interval = float(cfg.get("min_dcp_sample_interval", 0.1))
-        self.require_approval_for_dcp_write = bool(cfg.get("require_approval_for_dcp_write", False))
+        self.require_approval_for_dcp_write = bool(
+            cfg.get("require_approval_for_dcp_write", False)
+        )
+        self.default_decision = str(cfg.get("default_decision", "deny"))
+        self.allow_dcp_write_without_approval = bool(
+            cfg.get("allow_dcp_write_without_approval", False)
+        )
+        self.operation_overrides = dict(cfg.get("operation_overrides", {}))
+        if self.default_decision not in {"allow", "deny"}:
+            raise EdaGovernanceConfigurationError("default_decision must be 'allow' or 'deny'")
+
+
+class ApprovalProvider(Protocol):
+    def validate(self, token: ApprovalToken | str, request: GovernanceRequest) -> ApprovalToken: ...
+
+
+class AuditSink(Protocol):
+    def record(self, event: AuditEvent) -> None: ...
+
+
+class RateLimiter(Protocol):
+    def check(self, request: GovernanceRequest) -> None: ...
+
+
+class ArgumentSummarizer:
+    SECRET_MARKERS = (
+        "password",
+        "token",
+        "private_key",
+        "privatekey",
+        "secret",
+        "credential",
+        "challenge_hash",
+        "certificate",
+    )
+
+    def __init__(self, max_items: int = 20, max_string: int = 160) -> None:
+        self.max_items = max_items
+        self.max_string = max_string
+
+    def summarize(self, value: Any) -> Any:
+        return self._redact(value)
+
+    def argument_hash(self, args: dict[str, Any]) -> str:
+        payload = json.dumps(
+            self._normalize(args),
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _redact(self, value: Any, key: str | None = None) -> Any:
+        if key is not None and self._is_secret_key(key):
+            return "<redacted>"
+        if is_dataclass(value) and not isinstance(value, type):
+            value = asdict(value)
+        elif hasattr(value, "__dict__") and not isinstance(value, type):
+            value = {
+                k: v
+                for k, v in vars(value).items()
+                if not k.startswith("_")
+            }
+        if isinstance(value, dict):
+            items = list(value.items())
+            result = {
+                str(k): self._redact(v, str(k))
+                for k, v in items[: self.max_items]
+            }
+            if len(items) > self.max_items:
+                result["<truncated>"] = len(items) - self.max_items
+            return result
+        if isinstance(value, (list, tuple, set)):
+            items = list(value)
+            result = [self._redact(item) for item in items[: self.max_items]]
+            if len(items) > self.max_items:
+                result.append({"<truncated>": len(items) - self.max_items})
+            return result
+        if isinstance(value, datetime):
+            return value.isoformat()
+        if isinstance(value, Enum):
+            return value.value
+        if isinstance(value, str) and len(value) > self.max_string:
+            return value[: self.max_string] + "...<truncated>"
+        return value
+
+    def _normalize(self, value: Any) -> Any:
+        if is_dataclass(value) and not isinstance(value, type):
+            value = asdict(value)
+        elif hasattr(value, "__dict__") and not isinstance(value, type):
+            value = {
+                k: v
+                for k, v in vars(value).items()
+                if not k.startswith("_")
+            }
+        if isinstance(value, dict):
+            return {str(k): self._normalize(v) for k, v in sorted(value.items())}
+        if isinstance(value, (list, tuple, set)):
+            return [self._normalize(item) for item in value]
+        if isinstance(value, datetime):
+            return value.isoformat()
+        if isinstance(value, Enum):
+            return value.value
+        return value
+
+    def _is_secret_key(self, key: str) -> bool:
+        normalized = key.lower().replace("-", "_")
+        return any(marker in normalized for marker in self.SECRET_MARKERS)
+
+
+class InMemoryAuditSink:
+    def __init__(self) -> None:
+        self.events: list[AuditEvent] = []
+
+    def record(self, event: AuditEvent) -> None:
+        self.events.append(event)
+
+
+class DecisionCache:
+    def __init__(self, ttl_seconds: float = 30.0) -> None:
+        self.ttl_seconds = ttl_seconds
+        self._entries: dict[tuple[str, str, str | None, str], tuple[float, GovernanceDecision]] = {}
+
+    def get(self, request: GovernanceRequest) -> GovernanceDecision | None:
+        key = self._key(request)
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        expires_at, decision = entry
+        if time.monotonic() > expires_at:
+            self._entries.pop(key, None)
+            return None
+        return decision
+
+    def put(self, request: GovernanceRequest, decision: GovernanceDecision) -> None:
+        self._entries[self._key(request)] = (
+            time.monotonic() + self.ttl_seconds,
+            decision,
+        )
+
+    def _key(self, request: GovernanceRequest) -> tuple[str, str, str | None, str]:
+        return (
+            request.caller.caller_id,
+            request.operation,
+            request.equipment_name,
+            request.argument_hash,
+        )
+
+
+class InMemoryApprovalProvider:
+    def __init__(self) -> None:
+        self._tokens: dict[str, ApprovalToken] = {}
+
+    def issue(
+        self,
+        request: GovernanceRequest,
+        *,
+        ttl_seconds: float = 300.0,
+        execution_count: int = 1,
+        approval_id: str | None = None,
+    ) -> ApprovalToken:
+        token = ApprovalToken(
+            approval_id=approval_id or f"approval-{uuid.uuid4().hex[:12]}",
+            operation=request.operation,
+            equipment_name=request.equipment_name,
+            caller_id=request.caller.caller_id,
+            argument_hash=request.argument_hash,
+            expires_at=(datetime.now(UTC) + timedelta(seconds=ttl_seconds)).isoformat(),
+            remaining_executions=execution_count,
+        )
+        self._tokens[token.approval_id] = token
+        return token
+
+    def validate(self, token: ApprovalToken | str, request: GovernanceRequest) -> ApprovalToken:
+        approval = self._resolve(token)
+        now = datetime.now(UTC)
+        expires_at = datetime.fromisoformat(approval.expires_at)
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        if now >= expires_at:
+            raise EdaApprovalRequiredError(
+                request.operation,
+                request.correlation_id,
+                {"reason": "approval_expired", **request.risk_summary},
+            )
+        mismatches: list[str] = []
+        if approval.operation != request.operation:
+            mismatches.append("operation")
+        if approval.equipment_name != request.equipment_name:
+            mismatches.append("equipment")
+        if approval.caller_id != request.caller.caller_id:
+            mismatches.append("caller")
+        if approval.argument_hash != request.argument_hash:
+            mismatches.append("argument_hash")
+        if approval.remaining_executions <= 0:
+            mismatches.append("execution_count")
+        if mismatches:
+            raise EdaApprovalRequiredError(
+                request.operation,
+                request.correlation_id,
+                {"reason": "approval_scope_mismatch", "mismatches": mismatches, **request.risk_summary},
+            )
+        approval.remaining_executions -= 1
+        return approval
+
+    def _resolve(self, token: ApprovalToken | str) -> ApprovalToken:
+        if isinstance(token, ApprovalToken):
+            return token
+        if token not in self._tokens:
+            raise EdaGovernanceConfigurationError(f"unknown approval token {token!r}")
+        return self._tokens[token]
+
+
+class WindowRateLimiter:
+    def __init__(
+        self,
+        *,
+        max_calls: int = 100,
+        window_seconds: float = 60.0,
+        scopes: tuple[str, ...] = ("caller", "operation", "equipment"),
+    ) -> None:
+        self.max_calls = max_calls
+        self.window_seconds = window_seconds
+        self.scopes = scopes
+        self._hits: dict[tuple[str, ...], list[float]] = {}
+
+    def check(self, request: GovernanceRequest) -> None:
+        now = time.monotonic()
+        key = tuple(self._scope_value(scope, request) for scope in self.scopes)
+        hits = [hit for hit in self._hits.get(key, []) if now - hit < self.window_seconds]
+        if len(hits) >= self.max_calls:
+            oldest = min(hits)
+            retry_after = max(0.0, self.window_seconds - (now - oldest))
+            self._hits[key] = hits
+            raise EdaRateLimitedError(request.operation, retry_after)
+        hits.append(now)
+        self._hits[key] = hits
+
+    def _scope_value(self, scope: str, request: GovernanceRequest) -> str:
+        if scope == "caller":
+            return request.caller.caller_id
+        if scope == "agent":
+            return request.caller.agent_id or ""
+        if scope == "workflow":
+            return request.caller.workflow_id or ""
+        if scope == "operation":
+            return request.operation
+        if scope == "operation_class":
+            return request.operation_class.value
+        if scope == "equipment":
+            return request.equipment_name or ""
+        raise EdaGovernanceConfigurationError(f"unknown rate limit scope {scope!r}")
+
+
+class PolicyEngine:
+    def __init__(self, policy: GovernancePolicy) -> None:
+        self.policy = policy
+
+    def evaluate(self, request: GovernanceRequest) -> GovernanceDecision:
+        if request.operation_class == OperationClass.UNSAFE:
+            return GovernanceDecision("deny", "operation classified unsafe")
+        bound_violation = _check_query_bounds(request.args, self.policy)
+        if bound_violation is not None:
+            return GovernanceDecision("deny", bound_violation)
+        write_classes = {OperationClass.DATA_COLLECTION_WRITE, OperationClass.ADMIN}
+        if request.operation_class in write_classes:
+            if self.policy.allow_dcp_write_without_approval:
+                return GovernanceDecision("allow")
+            if self.policy.require_approval_for_dcp_write or request.operation_class == OperationClass.ADMIN:
+                return GovernanceDecision(
+                    "approval_required",
+                    "write/admin operation requires scoped approval",
+                    True,
+                    request.risk_summary,
+                )
+        return GovernanceDecision("allow")
 
 
 _OPERATION_CLASSIFICATION: dict[str, OperationClass] = {
@@ -65,6 +399,7 @@ _OPERATION_CLASSIFICATION: dict[str, OperationClass] = {
     "disconnect": OperationClass.DIAGNOSTIC,
     "health_check": OperationClass.READ,
     "discover_interfaces": OperationClass.READ,
+    "get_e132_security_snapshot": OperationClass.ADMIN,
     "get_equipment_metadata": OperationClass.READ,
     "get_equipment_structure": OperationClass.READ,
     "get_node_descriptions": OperationClass.READ,
@@ -73,6 +408,7 @@ _OPERATION_CLASSIFICATION: dict[str, OperationClass] = {
     "get_exceptions_metadata": OperationClass.READ,
     "get_type_definitions": OperationClass.READ,
     "get_units": OperationClass.READ,
+    "get_semi_object_types": OperationClass.READ,
     "get_latest_metadata_revision": OperationClass.READ,
     "get_metadata_status": OperationClass.READ,
     "get_full_metadata": OperationClass.READ,
@@ -92,12 +428,24 @@ _OPERATION_CLASSIFICATION: dict[str, OperationClass] = {
     "activate_plan": OperationClass.DATA_COLLECTION_WRITE,
     "deactivate_plan": OperationClass.DATA_COLLECTION_WRITE,
     "delete_plan": OperationClass.DATA_COLLECTION_WRITE,
-    # Phase 4
     "get_runtime_status": OperationClass.DIAGNOSTIC,
     "get_plan_projection": OperationClass.DIAGNOSTIC,
     "reconcile": OperationClass.DIAGNOSTIC,
     "get_stream_status": OperationClass.DIAGNOSTIC,
     "get_clock_drift": OperationClass.DIAGNOSTIC,
+    # Canonical aliases
+    "get_parameters": OperationClass.READ,
+    "get_state_machines": OperationClass.READ,
+    "get_events": OperationClass.READ,
+    "get_exceptions": OperationClass.READ,
+    # Equipment identity & security
+    "get_equipment_info": OperationClass.READ,
+    "rotate_acl_password": OperationClass.ADMIN,
+    # Live equipment state
+    "read_parameters": OperationClass.READ,
+    "get_current_exceptions": OperationClass.READ,
+    "get_current_performance_status": OperationClass.DIAGNOSTIC,
+    "get_equipment_time": OperationClass.READ,
 }
 
 
@@ -105,8 +453,7 @@ def _new_cid() -> str:
     return f"gov-{uuid.uuid4().hex[:16]}"
 
 
-def _check_query_bounds(operation: str, args: dict[str, Any], policy: GovernancePolicy) -> str | None:
-    """Check query argument bounds. Returns violation reason or None."""
+def _check_query_bounds(args: dict[str, Any], policy: GovernancePolicy) -> str | None:
     query = args.get("query")
     if query is None:
         return None
@@ -138,536 +485,662 @@ def _check_query_bounds(operation: str, args: dict[str, Any], policy: Governance
 
 
 class GovernedEdaService:
-    """Phase 2 governance skeleton wrapping EdaService.
-
-    Classifies operations, enforces query/DCP bounds, returns ApprovalRequired
-    for gated write calls, and emits structured audit events.
-    """
+    """Governed facade over EdaService with approval, limits, redacted audit, and degraded mode."""
 
     OPERATION_CLASSIFICATION = _OPERATION_CLASSIFICATION
 
-    def __init__(self, sdk: EdaService, policy: GovernancePolicy | None = None) -> None:
+    def __init__(
+        self,
+        sdk: EdaService,
+        policy: GovernancePolicy | None = None,
+        *,
+        approval_provider: ApprovalProvider | None = None,
+        rate_limiter: RateLimiter | None = None,
+        audit_sink: InMemoryAuditSink | None = None,
+        argument_summarizer: ArgumentSummarizer | None = None,
+        decision_cache: DecisionCache | None = None,
+        caller: CallerIdentity | None = None,
+    ) -> None:
         self._sdk = sdk
         self._policy = policy or GovernancePolicy()
-        self._audit_events: list[AuditEvent] = []
-
-    # ------------------------------------------------------------------
-    # Governance helpers
-    # ------------------------------------------------------------------
+        self._policy_engine = PolicyEngine(self._policy)
+        self._approval_provider = approval_provider
+        self._rate_limiter = rate_limiter
+        self._audit_sink = audit_sink or InMemoryAuditSink()
+        self._summarizer = argument_summarizer or ArgumentSummarizer()
+        self._decision_cache = decision_cache
+        self._default_caller = caller or CallerIdentity()
 
     def _classify(self, operation: str) -> OperationClass:
+        override = self._policy.operation_overrides.get(operation)
+        if override is not None:
+            return OperationClass(override)
         cls = _OPERATION_CLASSIFICATION.get(operation)
         if cls is None:
             logger.warning("Unknown operation %r; failing closed (UNSAFE)", operation)
             return OperationClass.UNSAFE
         return cls
 
-    def _emit_audit(
-        self,
-        correlation_id: str,
-        operation: str,
-        op_class: OperationClass,
-        decision: str,
-        equipment_name: str | None,
-        details: dict[str, Any],
-    ) -> None:
-        event = AuditEvent(
-            correlation_id=correlation_id,
-            operation=operation,
-            operation_class=op_class,
-            decision=decision,
-            equipment_name=equipment_name,
-            details=details,
-        )
-        self._audit_events.append(event)
-        logger.debug(
-            "audit cid=%s op=%s class=%s decision=%s",
-            correlation_id,
-            operation,
-            op_class.value,
-            decision,
-        )
-
-    def _governance_check(
+    def _request(
         self,
         operation: str,
-        correlation_id: str,
         equipment_name: str | None,
         args: dict[str, Any],
-    ) -> ApprovalRequired | None:
-        """Run classification and bounds checks. Returns ApprovalRequired or None."""
+        caller: CallerIdentity | None,
+    ) -> GovernanceRequest:
         op_class = self._classify(operation)
+        risk = self._risk_summary(operation, args)
+        return GovernanceRequest(
+            correlation_id=_new_cid(),
+            operation=operation,
+            operation_class=op_class,
+            equipment_name=equipment_name,
+            caller=caller or self._default_caller,
+            args=args,
+            argument_hash=self._summarizer.argument_hash(args),
+            risk_summary=risk,
+        )
 
-        if op_class == OperationClass.UNSAFE:
-            self._emit_audit(correlation_id, operation, op_class, "deny", equipment_name, {})
-            raise PermissionError(f"Operation {operation!r} is not permitted (classified UNSAFE)")
+    def _risk_summary(self, operation: str, args: dict[str, Any]) -> dict[str, Any]:
+        risk: dict[str, Any] = {"operation": operation}
+        if "plan_name" in args:
+            risk["plan_name"] = args["plan_name"]
+        if "plan_id" in args:
+            risk["plan_id"] = args["plan_id"]
+        if "sampling_interval_seconds" in args:
+            risk["sampling_interval_seconds"] = args["sampling_interval_seconds"]
+        if "parameters" in args:
+            risk["parameter_count"] = len(args.get("parameters") or [])
+        return risk
 
-        # Query bounds check
-        bound_violation = _check_query_bounds(operation, args, self._policy)
-        if bound_violation:
-            self._emit_audit(
-                correlation_id, operation, op_class, "deny", equipment_name,
-                {"reason": bound_violation},
-            )
-            raise ValueError(f"Query bound exceeded: {bound_violation}")
+    async def _call(
+        self,
+        operation: str,
+        equipment_name: str | None,
+        args: dict[str, Any],
+        invoke: Callable[[], Awaitable[Any]],
+        *,
+        caller: CallerIdentity | None = None,
+        approval_token: ApprovalToken | str | None = None,
+        return_approval_required: bool = True,
+    ) -> Any:
+        request = self._request(operation, equipment_name, args, caller)
+        start = time.monotonic()
+        approval_id: str | None = None
+        try:
+            degraded = self._is_degraded(equipment_name)
+            if degraded and request.operation_class in {
+                OperationClass.DATA_COLLECTION_WRITE,
+                OperationClass.ADMIN,
+                OperationClass.UNSAFE,
+            }:
+                self._audit(request, "degraded_read_only", {"reason": "recovery_in_progress"}, start)
+                raise EdaPolicyDeniedError(operation, "equipment is degraded read-only", request.correlation_id)
 
-        # Approval check for data_collection_write operations
-        if (
-            op_class == OperationClass.DATA_COLLECTION_WRITE
-            and self._policy.require_approval_for_dcp_write
-        ):
-            risk_summary: dict[str, Any] = {"operation": operation}
-            if "plan_name" in args:
-                risk_summary["plan_name"] = args["plan_name"]
-            if "sampling_interval_seconds" in args:
-                risk_summary["sampling_interval_seconds"] = args["sampling_interval_seconds"]
-            if "parameters" in args:
-                risk_summary["parameter_count"] = len(args.get("parameters") or [])
-            self._emit_audit(
-                correlation_id, operation, op_class, "approval_required",
-                equipment_name, risk_summary,
+            if self._rate_limiter is not None:
+                self._rate_limiter.check(request)
+
+            decision = self._decision_cache.get(request) if self._decision_cache else None
+            if decision is None:
+                decision = self._policy_engine.evaluate(request)
+                if self._decision_cache is not None:
+                    self._decision_cache.put(request, decision)
+
+            if decision.decision == "deny":
+                details = {"reason": decision.reason, "args": self._summarizer.summarize(args)}
+                self._audit(request, "deny", details, start)
+                if str(decision.reason or "").startswith("query "):
+                    raise ValueError(f"Query bound exceeded: {decision.reason}")
+                raise EdaPolicyDeniedError(operation, decision.reason or "denied", request.correlation_id)
+
+            if decision.requires_approval:
+                if approval_token is None:
+                    self._audit(request, "approval_required", decision.risk_summary, start)
+                    if return_approval_required:
+                        return ApprovalRequired(
+                            correlation_id=request.correlation_id,
+                            operation=operation,
+                            risk_summary=decision.risk_summary,
+                        )
+                    raise EdaApprovalRequiredError(
+                        operation, request.correlation_id, decision.risk_summary
+                    )
+                if self._approval_provider is None:
+                    raise EdaGovernanceConfigurationError(
+                        "approval_provider is required to validate approval tokens"
+                    )
+                approval = self._approval_provider.validate(approval_token, request)
+                approval_id = approval.approval_id
+
+            result = await invoke()
+            details = {
+                "args": self._summarizer.summarize(args),
+                "result": self._summarize_result(result),
+            }
+            if degraded:
+                details["local_only"] = True
+            self._audit(request, "allow", details, start, approval_id=approval_id)
+            return result
+        except EdaRateLimitedError as exc:
+            self._audit(
+                request,
+                "rate_limited",
+                {"retry_after_seconds": exc.retry_after_seconds},
+                start,
             )
-            return ApprovalRequired(
-                correlation_id=correlation_id,
-                operation=operation,
-                risk_summary=risk_summary,
+            raise
+        except EdaApprovalRequiredError:
+            self._audit(request, "approval_required", {"reason": "approval_invalid"}, start)
+            raise
+        except Exception as exc:
+            if isinstance(exc, (EdaPolicyDeniedError, ValueError)):
+                raise
+            self._audit(
+                request,
+                "sdk_error",
+                {"error_type": type(exc).__name__, "error": str(exc)},
+                start,
+                approval_id=approval_id,
             )
-        return None
+            raise
+
+    def _is_degraded(self, equipment_name: str | None) -> bool:
+        if equipment_name is None:
+            return False
+        registry = getattr(self._sdk, "_registry", None)
+        if registry is None:
+            return False
+        try:
+            return registry.get_state(equipment_name) == ConnectionState.DEGRADED_READ_ONLY
+        except Exception:
+            return False
+
+    def _audit(
+        self,
+        request: GovernanceRequest,
+        decision: str,
+        details: dict[str, Any],
+        start: float,
+        *,
+        approval_id: str | None = None,
+    ) -> None:
+        event = AuditEvent(
+            correlation_id=request.correlation_id,
+            operation=request.operation,
+            operation_class=request.operation_class,
+            decision=decision,
+            equipment_name=request.equipment_name,
+            details=self._summarizer.summarize(details),
+            caller=asdict(request.caller),
+            approval_id=approval_id,
+            duration_ms=round((time.monotonic() - start) * 1000.0, 3),
+        )
+        self._audit_sink.record(event)
+
+    def _summarize_result(self, result: Any) -> dict[str, Any]:
+        if isinstance(result, list):
+            return {"type": "list", "count": len(result)}
+        if result is None:
+            return {"type": "none"}
+        if is_dataclass(result) and not isinstance(result, type):
+            return {"type": type(result).__name__}
+        if isinstance(result, dict):
+            return {"type": "dict", "keys": sorted(str(k) for k in result.keys())[:20]}
+        return {"type": type(result).__name__}
 
     def get_audit_events(self) -> list[AuditEvent]:
-        return list(self._audit_events)
+        return list(self._audit_sink.events)
 
-    # ------------------------------------------------------------------
-    # Pass-through wrappers (all EdaService public methods)
-    # ------------------------------------------------------------------
+    def build_approval_request(
+        self,
+        operation: str,
+        equipment_name: str | None,
+        args: dict[str, Any],
+        caller: CallerIdentity | None = None,
+    ) -> GovernanceRequest:
+        return self._request(operation, equipment_name, args, caller)
 
     async def connect(
         self,
         equipment_name: str,
         principal_id: str,
         password: str,
+        *,
+        caller: CallerIdentity | None = None,
     ) -> None:
-        cid = _new_cid()
-        op = "connect"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.connect(equipment_name, principal_id, password)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+        return await self._call(
+            "connect",
+            equipment_name,
+            {"principal_id": principal_id, "password": password},
+            lambda: self._sdk.connect(equipment_name, principal_id, password),
+            caller=caller,
+        )
 
-    async def disconnect(self, equipment_name: str) -> None:
-        cid = _new_cid()
-        op = "disconnect"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.disconnect(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def disconnect(self, equipment_name: str, *, caller: CallerIdentity | None = None) -> None:
+        return await self._call(
+            "disconnect",
+            equipment_name,
+            {},
+            lambda: self._sdk.disconnect(equipment_name),
+            caller=caller,
+        )
 
-    async def health_check(self, equipment_name: str | None = None) -> dict[str, Any]:
-        cid = _new_cid()
-        op = "health_check"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.health_check(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def health_check(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> dict[str, Any]:
+        return await self._call(
+            "health_check",
+            equipment_name,
+            {},
+            lambda: self._sdk.health_check(equipment_name),
+            caller=caller,
+        )
 
-    async def discover_interfaces(self, equipment_name: str | None = None) -> list[str]:
-        cid = _new_cid()
-        op = "discover_interfaces"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.discover_interfaces(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def discover_interfaces(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> list[str]:
+        return await self._call(
+            "discover_interfaces",
+            equipment_name,
+            {},
+            lambda: self._sdk.discover_interfaces(equipment_name),
+            caller=caller,
+        )
 
-    async def list_connections(self) -> list[dict[str, Any]]:
-        cid = _new_cid()
-        op = "list_connections"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.list_connections()
-            self._emit_audit(cid, op, op_class, "allow", None, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", None, {"error": str(exc)})
-            raise
+    async def list_connections(self, *, caller: CallerIdentity | None = None) -> list[dict[str, Any]]:
+        return await self._call(
+            "list_connections",
+            None,
+            {},
+            lambda: self._sdk.list_connections(),
+            caller=caller,
+        )
 
-    async def get_equipment_metadata(self, equipment_name: str) -> dict[str, Any]:
-        cid = _new_cid()
-        op = "get_equipment_metadata"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.get_equipment_metadata(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def get_equipment_metadata(
+        self, equipment_name: str, *, caller: CallerIdentity | None = None
+    ) -> dict[str, Any]:
+        return await self._call(
+            "get_equipment_metadata",
+            equipment_name,
+            {},
+            lambda: self._sdk.get_equipment_metadata(equipment_name),
+            caller=caller,
+        )
 
-    async def get_equipment_structure(self, equipment_name: str | None = None) -> Any:
-        cid = _new_cid()
-        op = "get_equipment_structure"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.get_equipment_structure(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def get_equipment_structure(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call(
+            "get_equipment_structure",
+            equipment_name,
+            {},
+            lambda: self._sdk.get_equipment_structure(equipment_name),
+            caller=caller,
+        )
 
-    async def get_node_descriptions(self, equipment_name: str | None = None, node_ids: list[str] | None = None) -> Any:
-        cid = _new_cid()
-        op = "get_node_descriptions"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.get_node_descriptions(equipment_name, node_ids=node_ids)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def get_node_descriptions(
+        self,
+        equipment_name: str | None = None,
+        node_ids: list[str] | None = None,
+        *,
+        caller: CallerIdentity | None = None,
+    ) -> Any:
+        return await self._call(
+            "get_node_descriptions",
+            equipment_name,
+            {"node_ids": node_ids},
+            lambda: self._sdk.get_node_descriptions(equipment_name, node_ids=node_ids),
+            caller=caller,
+        )
 
-    async def get_parameters_metadata(self, equipment_name: str | None = None) -> Any:
-        cid = _new_cid()
-        op = "get_parameters_metadata"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.get_parameters_metadata(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def get_parameters_metadata(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_parameters_metadata", equipment_name, {}, lambda: self._sdk.get_parameters_metadata(equipment_name), caller=caller)
 
-    async def get_events_metadata(self, equipment_name: str | None = None) -> Any:
-        cid = _new_cid()
-        op = "get_events_metadata"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.get_events_metadata(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def get_events_metadata(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_events_metadata", equipment_name, {}, lambda: self._sdk.get_events_metadata(equipment_name), caller=caller)
 
-    async def get_exceptions_metadata(self, equipment_name: str | None = None) -> Any:
-        cid = _new_cid()
-        op = "get_exceptions_metadata"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.get_exceptions_metadata(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def get_exceptions_metadata(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_exceptions_metadata", equipment_name, {}, lambda: self._sdk.get_exceptions_metadata(equipment_name), caller=caller)
 
-    async def get_type_definitions(self, equipment_name: str | None = None) -> Any:
-        cid = _new_cid()
-        op = "get_type_definitions"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.get_type_definitions(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def get_type_definitions(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_type_definitions", equipment_name, {}, lambda: self._sdk.get_type_definitions(equipment_name), caller=caller)
 
-    async def get_units(self, equipment_name: str | None = None) -> Any:
-        cid = _new_cid()
-        op = "get_units"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.get_units(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def get_units(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_units", equipment_name, {}, lambda: self._sdk.get_units(equipment_name), caller=caller)
 
-    async def get_latest_metadata_revision(self, equipment_name: str | None = None) -> Any:
-        cid = _new_cid()
-        op = "get_latest_metadata_revision"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.get_latest_metadata_revision(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def get_semi_object_types(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_semi_object_types", equipment_name, {}, lambda: self._sdk.get_semi_object_types(equipment_name), caller=caller)
 
-    async def get_full_metadata(self, equipment_name: str | None = None) -> Any:
-        cid = _new_cid()
-        op = "get_full_metadata"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.get_full_metadata(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def get_latest_metadata_revision(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_latest_metadata_revision", equipment_name, {}, lambda: self._sdk.get_latest_metadata_revision(equipment_name), caller=caller)
 
-    async def get_metadata_status(self, equipment_name: str | None = None) -> Any:
-        cid = _new_cid()
-        op = "get_metadata_status"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.get_metadata_status(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def get_full_metadata(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_full_metadata", equipment_name, {}, lambda: self._sdk.get_full_metadata(equipment_name), caller=caller)
 
-    async def list_defined_plans(self) -> list[str]:
-        cid = _new_cid()
-        op = "list_defined_plans"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.list_defined_plans()
-            self._emit_audit(cid, op, op_class, "allow", None, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", None, {"error": str(exc)})
-            raise
+    async def get_metadata_status(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_metadata_status", equipment_name, {}, lambda: self._sdk.get_metadata_status(equipment_name), caller=caller)
 
-    async def list_active_plans(self) -> list[str]:
-        cid = _new_cid()
-        op = "list_active_plans"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.list_active_plans()
-            self._emit_audit(cid, op, op_class, "allow", None, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", None, {"error": str(exc)})
-            raise
+    async def list_defined_plans(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> list[str]:
+        return await self._call("list_defined_plans", equipment_name, {}, lambda: self._sdk.list_defined_plans(equipment_name), caller=caller)
 
-    async def get_plan_definition(self, plan_id: str) -> Any:
-        cid = _new_cid()
-        op = "get_plan_definition"
-        op_class = self._classify(op)
-        try:
-            result = await self._sdk.get_plan_definition(plan_id)
-            self._emit_audit(cid, op, op_class, "allow", None, {"plan_id": plan_id})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", None, {"error": str(exc)})
-            raise
+    async def list_active_plans(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> list[str]:
+        return await self._call("list_active_plans", equipment_name, {}, lambda: self._sdk.list_active_plans(equipment_name), caller=caller)
 
-    def get_consumer_status(self, equipment_name: str | None = None) -> Any:
-        return self._sdk.get_consumer_status(equipment_name)
+    async def get_plan_definition(
+        self, plan_id: str, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_plan_definition", equipment_name, {"plan_id": plan_id}, lambda: self._sdk.get_plan_definition(plan_id, equipment_name), caller=caller)
+
+    def get_consumer_status(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        req = self._request("get_consumer_status", equipment_name, {}, caller)
+        start = time.monotonic()
+        result = self._sdk.get_consumer_status(equipment_name)
+        self._audit(req, "allow", {"result": self._summarize_result(result)}, start)
+        return result
 
     async def wait_for_records(
         self,
         equipment_name: str | None = None,
         min_records: int = 1,
         timeout_seconds: float = 10.0,
+        *,
+        caller: CallerIdentity | None = None,
     ) -> Any:
-        return await self._sdk.wait_for_records(equipment_name, min_records, timeout_seconds)
+        return await self._call(
+            "wait_for_records",
+            equipment_name,
+            {"min_records": min_records, "timeout_seconds": timeout_seconds},
+            lambda: self._sdk.wait_for_records(equipment_name, min_records, timeout_seconds),
+            caller=caller,
+        )
 
-    async def query_collected_data(self, query: Any) -> list[Any]:
-        cid = _new_cid()
-        op = "query_collected_data"
-        op_class = self._classify(op)
-        approval = self._governance_check(op, cid, getattr(query, "equipment_name", None), {"query": query})
-        if approval is not None:
-            return approval  # type: ignore[return-value]
-        try:
-            result = await self._sdk.query_collected_data(query)
-            self._emit_audit(cid, op, op_class, "allow", getattr(query, "equipment_name", None), {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", None, {"error": str(exc)})
-            raise
+    async def query_collected_data(
+        self, query: Any, *, caller: CallerIdentity | None = None
+    ) -> list[Any]:
+        return await self._call(
+            "query_collected_data",
+            getattr(query, "equipment_name", None),
+            {"query": query},
+            lambda: self._sdk.query_collected_data(query),
+            caller=caller,
+        )
 
-    async def query_events(self, query: Any) -> list[Any]:
-        cid = _new_cid()
-        op = "query_events"
-        op_class = self._classify(op)
-        approval = self._governance_check(op, cid, getattr(query, "equipment_name", None), {"query": query})
-        if approval is not None:
-            return approval  # type: ignore[return-value]
-        try:
-            result = await self._sdk.query_events(query)
-            self._emit_audit(cid, op, op_class, "allow", getattr(query, "equipment_name", None), {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", None, {"error": str(exc)})
-            raise
+    async def query_events(self, query: Any, *, caller: CallerIdentity | None = None) -> list[Any]:
+        return await self._call(
+            "query_events",
+            getattr(query, "equipment_name", None),
+            {"query": query},
+            lambda: self._sdk.query_events(query),
+            caller=caller,
+        )
 
-    async def query_exceptions(self, query: Any) -> list[Any]:
-        cid = _new_cid()
-        op = "query_exceptions"
-        op_class = self._classify(op)
-        approval = self._governance_check(op, cid, getattr(query, "equipment_name", None), {"query": query})
-        if approval is not None:
-            return approval  # type: ignore[return-value]
-        try:
-            result = await self._sdk.query_exceptions(query)
-            self._emit_audit(cid, op, op_class, "allow", getattr(query, "equipment_name", None), {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", None, {"error": str(exc)})
-            raise
+    async def query_exceptions(
+        self, query: Any, *, caller: CallerIdentity | None = None
+    ) -> list[Any]:
+        return await self._call(
+            "query_exceptions",
+            getattr(query, "equipment_name", None),
+            {"query": query},
+            lambda: self._sdk.query_exceptions(query),
+            caller=caller,
+        )
 
-    async def query_notifications(self, query: Any) -> list[Any]:
-        cid = _new_cid()
-        op = "query_notifications"
-        op_class = self._classify(op)
-        approval = self._governance_check(op, cid, getattr(query, "equipment_name", None), {"query": query})
-        if approval is not None:
-            return approval  # type: ignore[return-value]
-        try:
-            result = await self._sdk.query_notifications(query)
-            self._emit_audit(cid, op, op_class, "allow", getattr(query, "equipment_name", None), {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", None, {"error": str(exc)})
-            raise
+    async def query_notifications(
+        self, query: Any, *, caller: CallerIdentity | None = None
+    ) -> list[Any]:
+        return await self._call(
+            "query_notifications",
+            getattr(query, "equipment_name", None),
+            {"query": query},
+            lambda: self._sdk.query_notifications(query),
+            caller=caller,
+        )
 
     async def define_plan(
         self,
         plan_name: str,
         parameters: tuple[str, ...] | list[str],
         sampling_interval_seconds: float,
+        *,
+        equipment_name: str | None = None,
+        caller: CallerIdentity | None = None,
+        approval_token: ApprovalToken | str | None = None,
     ) -> Any:
-        cid = _new_cid()
-        op = "define_plan"
-        op_class = self._classify(op)
         args = {
             "plan_name": plan_name,
             "parameters": list(parameters),
             "sampling_interval_seconds": sampling_interval_seconds,
         }
-        approval = self._governance_check(op, cid, None, args)
-        if approval is not None:
-            return approval
-        try:
-            result = await self._sdk.define_plan(plan_name, tuple(parameters), sampling_interval_seconds)
-            self._emit_audit(cid, op, op_class, "allow", None, {"plan_name": plan_name})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", None, {"error": str(exc)})
-            raise
+        return await self._call(
+            "define_plan",
+            equipment_name,
+            args,
+            lambda: self._sdk.define_plan(plan_name, tuple(parameters), sampling_interval_seconds, equipment_name=equipment_name),
+            caller=caller,
+            approval_token=approval_token,
+        )
 
-    async def activate_plan(self, plan_id: str) -> Any:
-        cid = _new_cid()
-        op = "activate_plan"
-        op_class = self._classify(op)
-        approval = self._governance_check(op, cid, None, {"plan_id": plan_id})
-        if approval is not None:
-            return approval
-        try:
-            result = await self._sdk.activate_plan(plan_id)
-            self._emit_audit(cid, op, op_class, "allow", None, {"plan_id": plan_id})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", None, {"error": str(exc)})
-            raise
+    async def activate_plan(
+        self,
+        plan_id: str,
+        *,
+        equipment_name: str | None = None,
+        caller: CallerIdentity | None = None,
+        approval_token: ApprovalToken | str | None = None,
+    ) -> Any:
+        return await self._call(
+            "activate_plan",
+            equipment_name,
+            {"plan_id": plan_id},
+            lambda: self._sdk.activate_plan(plan_id, equipment_name=equipment_name),
+            caller=caller,
+            approval_token=approval_token,
+        )
 
-    async def deactivate_plan(self, plan_id: str) -> Any:
-        cid = _new_cid()
-        op = "deactivate_plan"
-        op_class = self._classify(op)
-        approval = self._governance_check(op, cid, None, {"plan_id": plan_id})
-        if approval is not None:
-            return approval
-        try:
-            result = await self._sdk.deactivate_plan(plan_id)
-            self._emit_audit(cid, op, op_class, "allow", None, {"plan_id": plan_id})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", None, {"error": str(exc)})
-            raise
+    async def deactivate_plan(
+        self,
+        plan_id: str,
+        *,
+        equipment_name: str | None = None,
+        caller: CallerIdentity | None = None,
+        approval_token: ApprovalToken | str | None = None,
+    ) -> Any:
+        return await self._call(
+            "deactivate_plan",
+            equipment_name,
+            {"plan_id": plan_id},
+            lambda: self._sdk.deactivate_plan(plan_id, equipment_name=equipment_name),
+            caller=caller,
+            approval_token=approval_token,
+        )
 
-    async def delete_plan(self, plan_id: str) -> Any:
-        cid = _new_cid()
-        op = "delete_plan"
-        op_class = self._classify(op)
-        approval = self._governance_check(op, cid, None, {"plan_id": plan_id})
-        if approval is not None:
-            return approval
-        try:
-            result = await self._sdk.delete_plan(plan_id)
-            self._emit_audit(cid, op, op_class, "allow", None, {"plan_id": plan_id})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", None, {"error": str(exc)})
-            raise
+    async def delete_plan(
+        self,
+        plan_id: str,
+        *,
+        equipment_name: str | None = None,
+        caller: CallerIdentity | None = None,
+        approval_token: ApprovalToken | str | None = None,
+    ) -> Any:
+        return await self._call(
+            "delete_plan",
+            equipment_name,
+            {"plan_id": plan_id},
+            lambda: self._sdk.delete_plan(plan_id, equipment_name=equipment_name),
+            caller=caller,
+            approval_token=approval_token,
+        )
 
-    # ------------------------------------------------------------------
-    # Phase 4: Runtime status pass-throughs
-    # ------------------------------------------------------------------
+    async def get_runtime_status(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_runtime_status", equipment_name, {}, lambda: self._sdk.get_runtime_status(equipment_name), caller=caller)
 
-    async def get_runtime_status(self, equipment_name: str | None = None) -> Any:
-        return await self._sdk.get_runtime_status(equipment_name)
+    async def get_plan_projection(
+        self,
+        equipment_name: str,
+        plan_id: str | None = None,
+        *,
+        caller: CallerIdentity | None = None,
+    ) -> Any:
+        return await self._call("get_plan_projection", equipment_name, {"plan_id": plan_id}, lambda: self._sdk.get_plan_projection(equipment_name, plan_id), caller=caller)
 
-    async def get_plan_projection(self, equipment_name: str, plan_id: str | None = None) -> Any:
-        return await self._sdk.get_plan_projection(equipment_name, plan_id)
+    async def reconcile(
+        self, equipment_name: str, scope: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("reconcile", equipment_name, {"scope": scope}, lambda: self._sdk.reconcile(equipment_name, scope), caller=caller)
 
-    async def reconcile(self, equipment_name: str, scope: str | None = None) -> Any:
-        return await self._sdk.reconcile(equipment_name, scope)
+    async def get_stream_status(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_stream_status", equipment_name, {}, lambda: self._sdk.get_stream_status(equipment_name), caller=caller)
 
-    async def get_stream_status(self, equipment_name: str | None = None) -> Any:
-        return await self._sdk.get_stream_status(equipment_name)
-
-    async def get_clock_drift(self, equipment_name: str | None = None) -> Any:
-        return await self._sdk.get_clock_drift(equipment_name)
+    async def get_clock_drift(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_clock_drift", equipment_name, {}, lambda: self._sdk.get_clock_drift(equipment_name), caller=caller)
 
     async def start_phase1_default_collection(
         self,
         equipment_name: str | None = None,
         sampling_interval_seconds: float = 1.0,
+        *,
+        caller: CallerIdentity | None = None,
+        approval_token: ApprovalToken | str | None = None,
     ) -> Any:
-        cid = _new_cid()
-        op = "start_phase1_default_collection"
-        op_class = self._classify(op)
-        approval = self._governance_check(op, cid, equipment_name, {
-            "sampling_interval_seconds": sampling_interval_seconds,
-        })
-        if approval is not None:
-            return approval
-        try:
-            result = await self._sdk.start_phase1_default_collection(equipment_name, sampling_interval_seconds)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-            return result
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+        return await self._call(
+            "start_phase1_default_collection",
+            equipment_name,
+            {"sampling_interval_seconds": sampling_interval_seconds},
+            lambda: self._sdk.start_phase1_default_collection(equipment_name, sampling_interval_seconds),
+            caller=caller,
+            approval_token=approval_token,
+        )
 
-    async def stop_phase1_default_collection(self, equipment_name: str | None = None) -> None:
-        cid = _new_cid()
-        op = "stop_phase1_default_collection"
-        op_class = self._classify(op)
-        approval = self._governance_check(op, cid, equipment_name, {})
-        if approval is not None:
-            return approval  # type: ignore[return-value]
-        try:
-            await self._sdk.stop_phase1_default_collection(equipment_name)
-            self._emit_audit(cid, op, op_class, "allow", equipment_name, {})
-        except Exception as exc:
-            self._emit_audit(cid, op, op_class, "sdk_error", equipment_name, {"error": str(exc)})
-            raise
+    async def stop_phase1_default_collection(
+        self,
+        equipment_name: str | None = None,
+        *,
+        caller: CallerIdentity | None = None,
+        approval_token: ApprovalToken | str | None = None,
+    ) -> Any:
+        return await self._call(
+            "stop_phase1_default_collection",
+            equipment_name,
+            {},
+            lambda: self._sdk.stop_phase1_default_collection(equipment_name),
+            caller=caller,
+            approval_token=approval_token,
+        )
+
+    # ------------------------------------------------------------------
+    # Canonical alias pass-throughs
+    # ------------------------------------------------------------------
+
+    async def get_parameters(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_parameters", equipment_name, {}, lambda: self._sdk.get_parameters(equipment_name), caller=caller)
+
+    async def get_state_machines(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_state_machines", equipment_name, {}, lambda: self._sdk.get_state_machines(equipment_name), caller=caller)
+
+    async def get_events(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_events", equipment_name, {}, lambda: self._sdk.get_events(equipment_name), caller=caller)
+
+    async def get_exceptions(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_exceptions", equipment_name, {}, lambda: self._sdk.get_exceptions(equipment_name), caller=caller)
+
+    # ------------------------------------------------------------------
+    # Equipment identity & security pass-throughs
+    # ------------------------------------------------------------------
+
+    async def get_equipment_info(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_equipment_info", equipment_name, {}, lambda: self._sdk.get_equipment_info(equipment_name), caller=caller)
+
+    async def rotate_acl_password(
+        self,
+        new_password: str,
+        equipment_name: str | None = None,
+        principal_id: str = "ADMIN",
+        *,
+        caller: CallerIdentity | None = None,
+        approval_token: ApprovalToken | str | None = None,
+    ) -> Any:
+        return await self._call(
+            "rotate_acl_password",
+            equipment_name,
+            {"principal_id": principal_id, "new_password": new_password},
+            lambda: self._sdk.rotate_acl_password(new_password, equipment_name, principal_id),
+            caller=caller,
+            approval_token=approval_token,
+        )
+
+    # ------------------------------------------------------------------
+    # Live equipment state pass-throughs
+    # ------------------------------------------------------------------
+
+    async def read_parameters(
+        self,
+        equipment_name: str | None = None,
+        param_names: list[str] | None = None,
+        *,
+        caller: CallerIdentity | None = None,
+    ) -> Any:
+        return await self._call(
+            "read_parameters",
+            equipment_name,
+            {"param_names": param_names},
+            lambda: self._sdk.read_parameters(equipment_name, param_names),
+            caller=caller,
+        )
+
+    async def get_current_exceptions(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_current_exceptions", equipment_name, {}, lambda: self._sdk.get_current_exceptions(equipment_name), caller=caller)
+
+    async def get_current_performance_status(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_current_performance_status", equipment_name, {}, lambda: self._sdk.get_current_performance_status(equipment_name), caller=caller)
+
+    async def get_equipment_time(
+        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call("get_equipment_time", equipment_name, {}, lambda: self._sdk.get_equipment_time(equipment_name), caller=caller)
 
     def close(self) -> None:
         self._sdk.close()

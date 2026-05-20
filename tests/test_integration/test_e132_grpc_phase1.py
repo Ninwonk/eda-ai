@@ -53,3 +53,44 @@ async def test_e132_grpc_rejects_bad_challenge_response() -> None:
     finally:
         await simulator.shutdown()
         grpc_server.stop()
+
+
+@pytest.mark.asyncio
+async def test_sdk_close_closes_e132_session() -> None:
+    simulator = Phase1Simulator()
+    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server.start()
+    sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    try:
+        await sdk.connect()
+        assert len(simulator.list_active_sessions()) == 1
+
+        sdk.close()
+
+        assert simulator.list_active_sessions() == []
+    finally:
+        await simulator.shutdown()
+        grpc_server.stop()
+
+
+@pytest.mark.asyncio
+async def test_reconnect_with_same_principal_replaces_stale_session() -> None:
+    simulator = Phase1Simulator()
+    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server.start()
+    first_sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    second_sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    try:
+        await first_sdk.connect()
+        first_session_id = simulator.list_active_sessions()[0].session_id
+
+        await second_sdk.connect()
+
+        active_sessions = simulator.list_active_sessions()
+        assert len(active_sessions) == 1
+        assert active_sessions[0].session_id != first_session_id
+    finally:
+        second_sdk.close()
+        first_sdk.close()
+        await simulator.shutdown()
+        grpc_server.stop()

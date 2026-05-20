@@ -13,13 +13,14 @@ DEFAULT_PASSWORD = "phase1-secret"
 SDK_PRIVILEGES = frozenset(
     {
         "session.establish",
-        "session.close",
+        "session.close.self",
         "metadata.read",
         "dcp.define",
         "dcp.activate",
         "dcp.deactivate",
         "dcp.delete",
         "dcp.read",
-        "data.read_current",
+        "data.read.current",
+        "security.read",
     }
 )

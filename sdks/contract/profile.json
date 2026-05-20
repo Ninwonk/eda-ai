@@ -1,0 +1,12 @@
+{
+  "simulator_extension": {
+    "extension_label_required": true,
+    "extensions_allowed": true,
+    "profile": "simulator-extension"
+  },
+  "strict": {
+    "extensions_allowed": false,
+    "profile": "strict",
+    "unsupported_behavior": "reject"
+  }
+}

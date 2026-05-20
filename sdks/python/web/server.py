@@ -34,6 +34,7 @@ class _SdkRegistry:
     def __init__(self) -> None:
         self._sdk: EdaService | None = None
         self._endpoint: str | None = None
+        self._compatibility_profile: str = "local_dev"
         self._lock = threading.Lock()
 
     def get_or_create(self, endpoint: str) -> EdaService:
@@ -47,6 +48,21 @@ class _SdkRegistry:
                 self._sdk = EdaService(e132_endpoint=endpoint, store=SqliteSdkPersistence(db_path="sdk_demo.db"))
                 self._endpoint = endpoint
         return self._sdk
+
+    def set_compatibility_profile(self, profile: str) -> None:
+        with self._lock:
+            self._compatibility_profile = profile
+
+    def phase5_status(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "connected": self._sdk is not None,
+                "endpoint": self._endpoint,
+                "compatibility_profile": self._compatibility_profile,
+                "governance_boundary": "GovernedEdaService",
+                "query_source": "SDK facade/history APIs",
+                "writes_bypass_governance": False,
+            }
 
     def get(self) -> EdaService | None:
         return self._sdk
@@ -78,6 +94,7 @@ class ConnectRequest(BaseModel):
     password: str = "phase1-secret"
     consumer_host: str = "127.0.0.1"
     consumer_port: int = 50100
+    compatibility_profile: str = "local_dev"
     request_id: str = ""
 
 
@@ -155,6 +172,56 @@ def create_app() -> FastAPI:
         result = await conn_ctrl.list_connections(request_id or None)
         return JSONResponse(result)
 
+    @app.get("/api/phase5/status")
+    async def phase5_status(request_id: str = "") -> JSONResponse:
+        from web.controllers import make_ok
+
+        status = _sdk_registry.phase5_status()
+        status["readiness"] = "ready" if status["connected"] else "not_connected"
+        return JSONResponse(make_ok(status, request_id or None))
+
+    @app.get("/api/governance/audit")
+    async def governance_audit(limit: int = 50, request_id: str = "") -> JSONResponse:
+        from web.controllers import make_ok
+
+        governed = dcp_ctrl._governed_service
+        if governed is None:
+            return JSONResponse(make_ok([], request_id or None))
+        events = governed.get_audit_events()
+        last_events = events[-limit:] if len(events) > limit else events
+        return JSONResponse(make_ok(
+            [
+                {
+                    "timestamp": e.timestamp,
+                    "operation": e.operation,
+                    "operation_class": e.operation_class.value,
+                    "decision": e.decision,
+                    "equipment_name": e.equipment_name,
+                    "correlation_id": e.correlation_id,
+                    "caller": e.caller if isinstance(e.caller, dict) else vars(e.caller),
+                    "approval_id": e.approval_id,
+                    "duration_ms": e.duration_ms,
+                    "details": e.details,
+                }
+                for e in reversed(last_events)
+            ],
+            request_id or None,
+        ))
+
+    @app.get("/api/governance/contract")
+    async def governance_contract(request_id: str = "") -> JSONResponse:
+        from eda_sdk import get_conformance_status, get_sdk_contract_info
+        from web.controllers import make_ok
+
+        return JSONResponse(make_ok(
+            {
+                "contract_info": get_sdk_contract_info(),
+                "conformance_status": get_conformance_status(),
+                "phase5_status": _sdk_registry.phase5_status(),
+            },
+            request_id or None,
+        ))
+
     @app.post("/api/connections")
     async def connect(body: ConnectRequest) -> JSONResponse:
         result = await conn_ctrl.connect(
@@ -165,6 +232,7 @@ def create_app() -> FastAPI:
             password=body.password,
             consumer_host=body.consumer_host,
             consumer_port=body.consumer_port,
+            compatibility_profile=body.compatibility_profile,
             request_id=body.request_id or str(uuid.uuid4()),
         )
         status_code = 200 if result["status"] == "ok" else 400

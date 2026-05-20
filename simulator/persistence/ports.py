@@ -78,6 +78,12 @@ class SimulatorPersistencePort(Protocol):
     async def query_audit_records(self, category: str | None = None) -> list[AuditRecord]:
         return []  # default no-op
 
+    async def restore_sessions(self) -> list[tuple[SessionSnapshot, str]]:
+        return []  # default no-op; SQLite implementation overrides
+
+    async def restore_plans(self) -> list[tuple[PlanSnapshot, bool]]:
+        return []  # default no-op; SQLite implementation overrides
+
 
 _DEFAULT_MAX_RECORDS = 10_000
 
@@ -138,6 +144,12 @@ class InMemorySimulatorPersistence:
         if category is not None:
             records = [r for r in records if r.category == category]
         return records
+
+    async def restore_sessions(self) -> list[tuple[SessionSnapshot, str]]:
+        return [(snap, snap.status) for snap in self._sessions.values()]
+
+    async def restore_plans(self) -> list[tuple[PlanSnapshot, bool]]:
+        return [(snap, snap.active) for snap in self._plans.values()]
 
 
 class NoopSimulatorPersistence:

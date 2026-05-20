@@ -1,0 +1,21 @@
+{
+  "approval_required": {
+    "correlation_id": "gov-example",
+    "error_code": "approval_required",
+    "operation": "define_plan"
+  },
+  "governance_config": {
+    "error_code": "governance_config",
+    "message": "approval provider missing"
+  },
+  "policy_denied": {
+    "error_code": "policy_denied",
+    "message": "Operation denied by governance policy",
+    "operation": "raw_call"
+  },
+  "rate_limited": {
+    "error_code": "rate_limited",
+    "operation": "query_collected_data",
+    "retry_after_seconds": 60.0
+  }
+}

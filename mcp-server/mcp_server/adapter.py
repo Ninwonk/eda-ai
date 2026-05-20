@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextvars
+import inspect
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timezone
@@ -21,6 +23,7 @@ from mcp_server.notification_manager import NotificationManager, NotificationPay
 try:
     from eda_sdk.governance.governed_service import (
         ApprovalRequired,
+        CallerIdentity,
         GovernancePolicy,
         GovernedEdaService,
     )
@@ -31,6 +34,22 @@ except ImportError:
     GovernedEdaService = None  # type: ignore[assignment,misc]
     GovernancePolicy = None  # type: ignore[assignment,misc]
     ApprovalRequired = None  # type: ignore[assignment,misc]
+    CallerIdentity = None  # type: ignore[assignment,misc]
+
+# Per-call CallerIdentity propagated via async context so tool methods can read it
+# without needing it threaded through every argument.
+_caller_context: contextvars.ContextVar[Any] = contextvars.ContextVar("_eda_mcp_caller", default=None)
+
+
+def _identity_to_caller(identity: Any) -> Any:
+    """Convert a CallIdentity (MCP layer) to CallerIdentity (governance layer)."""
+    if not _GOVERNANCE_AVAILABLE or CallerIdentity is None or identity is None:
+        return None
+    return CallerIdentity(
+        caller_id=getattr(identity, "client_id", "anonymous"),
+        caller_type="mcp_client",
+        user_id=getattr(identity, "user_id", None),
+    )
 
 try:
     from eda_sdk.models.metadata import metadata_to_dict
@@ -70,9 +89,11 @@ _TOOL_GROUPS: dict[str, list[str]] = {
     ],
     "metadata": [
         "eda_get_equipment_structure",
+        "eda_get_node_descriptions",
         "eda_get_parameters",
+        "eda_get_state_machines",
         "eda_get_events",
-        "eda_get_exceptions_metadata",
+        "eda_get_exceptions",
         "eda_get_type_definitions",
         "eda_get_units",
         "eda_get_metadata_revision",
@@ -89,6 +110,20 @@ _TOOL_GROUPS: dict[str, list[str]] = {
         "eda_deactivate_plan",
         "eda_delete_plan",
     ],
+}
+
+_SECRET_KEYS = {
+    "password",
+    "secret",
+    "token",
+    "approval_token",
+    "bearer",
+    "authorization",
+    "certificate",
+    "private_key",
+    "client_key",
+    "credential",
+    "credential_ref",
 }
 
 
@@ -144,6 +179,19 @@ class EdaMcpAdapter:
         self._notification_manager = notification_manager or NotificationManager()
         # Track whether SDK is in recovery/degraded mode
         self._sdk_in_recovery: bool = False
+        self._metrics: dict[str, Any] = {
+            "tool_calls_total": 0,
+            "tool_failures_total": 0,
+            "tool_calls_by_name": {},
+            "failures_by_kind": {},
+            "governance_decisions": {
+                "allowed": 0,
+                "denied": 0,
+                "approval_required": 0,
+                "rate_limited": 0,
+                "error": 0,
+            },
+        }
 
     # ------------------------------------------------------------------
     # Audit helpers
@@ -151,6 +199,108 @@ class EdaMcpAdapter:
 
     def get_audit_events(self) -> list[AuditEvent]:
         return list(self._audit_log)
+
+    def get_audit_snapshot(self, limit: int = 50) -> list[dict[str, Any]]:
+        return [
+            {
+                "event_id": e.event_id,
+                "tool_name": e.tool_name,
+                "outcome": e.outcome,
+                "client_id": _redact_value(e.client_id),
+                "user_id": _redact_value(e.user_id),
+                "correlation_id": e.correlation_id,
+                "created_at": e.created_at,
+                "details": _redact_value(e.details),
+            }
+            for e in self._audit_log[-limit:]
+        ]
+
+    def get_metrics(self) -> dict[str, Any]:
+        return {
+            "compatibility_profile": self._config.compatibility_profile,
+            "deployment_profile": self._config.deployment_profile,
+            "tool_count": len(self.tool_registry()),
+            "tool_calls_total": self._metrics["tool_calls_total"],
+            "tool_failures_total": self._metrics["tool_failures_total"],
+            "tool_calls_by_name": dict(self._metrics["tool_calls_by_name"]),
+            "failures_by_kind": dict(self._metrics["failures_by_kind"]),
+            "governance_decisions": dict(self._metrics["governance_decisions"]),
+            "notifications": self._notification_manager.get_subscription_stats(),
+        }
+
+    async def readiness(self) -> dict[str, Any]:
+        checks = {
+            "startup_config": "ok",
+            "sdk": "ok",
+            "governance": "ok" if self._is_governed() else "unavailable",
+            "tool_registry": "ok" if self.tool_registry() else "empty",
+            "query_bounds": "ok",
+        }
+        try:
+            self._config.validate_startup()
+        except Exception as exc:
+            checks["startup_config"] = f"error:{type(exc).__name__}"
+        try:
+            await self._sdk.list_connections()
+        except Exception:
+            checks["sdk"] = "degraded"
+        status = "ready" if all(v == "ok" for v in checks.values()) else "not_ready"
+        if self._config.deployment_profile != "production" and checks["governance"] == "unavailable":
+            checks["governance"] = "local_dev_optional"
+            if checks["startup_config"] == "ok" and checks["tool_registry"] == "ok":
+                status = "ready"
+        return {
+            "status": status,
+            "deployment_profile": self._config.deployment_profile,
+            "compatibility_profile": self._config.compatibility_profile,
+            "checks": checks,
+        }
+
+    def tool_schema_snapshot(self) -> dict[str, Any]:
+        return {
+            "schema_version": "phase5.1",
+            "deployment_profile": self._config.deployment_profile,
+            "compatibility_profile": self._config.compatibility_profile,
+            "tools": {
+                name: {
+                    "operation_class": _operation_class_for_tool(name),
+                    "arguments": _schema_for_callable(fn),
+                    "response": {"type": "object"},
+                }
+                for name, fn in sorted(self.tool_registry().items())
+            },
+            "resources": [
+                "eda://connections",
+                "eda://{equipment_name}/structure",
+                "eda://{equipment_name}/parameters",
+                "eda://{equipment_name}/parameters/{name}/value",
+                "eda://{equipment_name}/state-machines",
+                "eda://{equipment_name}/exceptions/current",
+                "eda://{equipment_name}/plans/defined",
+                "eda://{equipment_name}/plans/active",
+                "eda://{equipment_name}/consumer/status",
+            ],
+        }
+
+    def _is_governed(self) -> bool:
+        return _GOVERNANCE_AVAILABLE and GovernedEdaService is not None and isinstance(self._sdk, GovernedEdaService)
+
+    def _caller_kwargs(self) -> dict[str, Any]:
+        """Return {'caller': identity} for SDK calls when governance is active, else empty dict.
+
+        Prevents passing caller= to raw EdaService which doesn't accept it.
+        """
+        if not self._is_governed():
+            return {}
+        c = _caller_context.get()
+        return {"caller": c} if c is not None else {}
+
+    def _increment_metric(self, name: str, key: str | None = None) -> None:
+        if key is None:
+            self._metrics[name] = int(self._metrics.get(name, 0)) + 1
+            return
+        bucket = self._metrics.setdefault(name, {})
+        bucket[key] = int(bucket.get(key, 0)) + 1
 
     def _record_audit(
         self,
@@ -166,27 +316,65 @@ class EdaMcpAdapter:
             client_id=getattr(identity, "client_id", None),
             user_id=getattr(identity, "user_id", None),
             correlation_id=getattr(identity, "correlation_id", None),
-            details=details or {},
+            details=_redact_value(details or {}),
         )
         self._audit_log.append(event)
 
     async def call_tool_with_audit(self, tool_name: str, identity: Any = None, **kwargs: Any) -> dict:
-        """Call a tool method and record audit event."""
-        tool_method = getattr(self, tool_name, None)
-        if tool_method is None:
-            raise McpAdapterError(f"no tool: {tool_name}", "unknown_tool")
+        """Call a tool method and record audit event.
+
+        Only tools present in tool_registry() (i.e. enabled for the current
+        profile) may be invoked. Attempting to call a disabled tool — such as
+        dcp_write tools when operator_profile_active=False — raises
+        McpAdapterError with kind="tool_disabled".
+
+        Propagates CallerIdentity into the async context so every SDK call
+        inside the tool method can pass it to GovernedEdaService.
+        """
+        registry = self.tool_registry()
+        if tool_name not in registry:
+            # Distinguish "unknown name" from "known but disabled" for clearer client errors.
+            all_known = {n for group in _TOOL_GROUPS.values() for n in group}
+            if tool_name not in all_known:
+                raise McpAdapterError(f"unknown tool: {tool_name}", "unknown_tool")
+            raise McpAdapterError(f"tool not enabled: {tool_name}", "tool_disabled")
+        tool_method = registry[tool_name]
+        self._increment_metric("tool_calls_total")
+        self._increment_metric("tool_calls_by_name", tool_name)
+        caller = _identity_to_caller(identity)
+        token = _caller_context.set(caller)
         try:
             result = await tool_method(**kwargs)
+            result.setdefault("compatibility_profile", self._config.compatibility_profile)
             outcome = "approval_required" if result.get("approval_required") else "allowed"
-            self._record_audit(tool_name, outcome, identity)
+            self._increment_metric("governance_decisions", outcome)
+            self._record_audit(tool_name, outcome, identity, {"arguments": _safe_argument_summary(kwargs)})
             return result
         except McpAdapterError as e:
             outcome = "denied" if "denied" in e.kind else "error"
-            self._record_audit(tool_name, outcome, identity, {"error": str(e)})
+            self._increment_metric("tool_failures_total")
+            self._increment_metric("failures_by_kind", e.kind)
+            self._increment_metric("governance_decisions", outcome)
+            self._record_audit(
+                tool_name,
+                outcome,
+                identity,
+                {"arguments": _safe_argument_summary(kwargs), "error": str(e)},
+            )
             raise
         except Exception as e:
-            self._record_audit(tool_name, "error", identity, {"error": type(e).__name__})
+            self._increment_metric("tool_failures_total")
+            self._increment_metric("failures_by_kind", type(e).__name__)
+            self._increment_metric("governance_decisions", "error")
+            self._record_audit(
+                tool_name,
+                "error",
+                identity,
+                {"arguments": _safe_argument_summary(kwargs), "error": type(e).__name__},
+            )
             raise
+        finally:
+            _caller_context.reset(token)
 
     # ------------------------------------------------------------------
     # Validation helpers
@@ -221,6 +409,8 @@ class EdaMcpAdapter:
         max_limit = self._config.query_defaults.max_limit
         if limit is None:
             return self._config.query_defaults.default_limit, False
+        if max_limit is None:
+            raise McpAdapterError("query max_limit is not configured", "invalid_config")
         if limit > max_limit:
             return max_limit, True
         return limit, False
@@ -232,7 +422,7 @@ class EdaMcpAdapter:
     async def eda_list_connections(self) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            return {"connections": await self._sdk.list_connections(), "correlation_id": cid}
+            return {"connections": await self._sdk.list_connections(**self._caller_kwargs()), "correlation_id": cid}
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
         except Exception as exc:
@@ -242,7 +432,7 @@ class EdaMcpAdapter:
         cid = _new_correlation_id()
         try:
             return {
-                "status": record_to_dict(self._sdk.get_consumer_status(equipment_name)),
+                "status": record_to_dict(self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs())),
                 "correlation_id": cid,
             }
         except RuntimeError as exc:
@@ -270,7 +460,8 @@ class EdaMcpAdapter:
                     plan_id=plan_id,
                     parameter_names=tuple(parameter_names or ()),
                     time_range=_time_range(start_time, end_time),
-                )
+                ),
+                **self._caller_kwargs(),
             )
             if resolved_limit is not None:
                 records = records[:resolved_limit]
@@ -308,7 +499,8 @@ class EdaMcpAdapter:
                     equipment_name=equipment_name,
                     event_name=event_name,
                     time_range=_time_range(start_time, end_time),
-                )
+                ),
+                **self._caller_kwargs(),
             )
             if resolved_limit is not None:
                 records = records[:resolved_limit]
@@ -346,7 +538,8 @@ class EdaMcpAdapter:
                     equipment_name=equipment_name,
                     severity=severity,
                     time_range=_time_range(start_time, end_time),
-                )
+                ),
+                **self._caller_kwargs(),
             )
             if state is not None:
                 records = [r for r in records if r.state == state]
@@ -386,7 +579,8 @@ class EdaMcpAdapter:
                     equipment_name=equipment_name,
                     notification_type=notification_type,
                     time_range=_time_range(start_time, end_time),
-                )
+                ),
+                **self._caller_kwargs(),
             )
             if plan_id is not None:
                 records = [r for r in records if r.plan_id == plan_id]
@@ -419,7 +613,7 @@ class EdaMcpAdapter:
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            await self._sdk.connect(equipment_name, principal_id, password)
+            await self._sdk.connect(equipment_name, principal_id, password, **self._caller_kwargs())
             return {"success": True, "equipment_name": equipment_name, "correlation_id": cid}
         except McpAdapterError:
             raise
@@ -431,7 +625,7 @@ class EdaMcpAdapter:
     async def eda_disconnect(self, equipment_name: str) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            await self._sdk.disconnect(equipment_name)
+            await self._sdk.disconnect(equipment_name, **self._caller_kwargs())
             return {"success": True, "equipment_name": equipment_name, "correlation_id": cid}
         except McpAdapterError:
             raise
@@ -443,7 +637,7 @@ class EdaMcpAdapter:
     async def eda_health_check(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            result = await self._sdk.health_check(equipment_name)
+            result = await self._sdk.health_check(equipment_name, **self._caller_kwargs())
             return {"health": result, "equipment_name": equipment_name, "correlation_id": cid}
         except McpAdapterError:
             raise
@@ -455,8 +649,8 @@ class EdaMcpAdapter:
     async def eda_get_equipment_info(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            connections = await self._sdk.list_connections()
-            health = await self._sdk.health_check(equipment_name)
+            connections = await self._sdk.list_connections(**self._caller_kwargs())
+            health = await self._sdk.health_check(equipment_name, **self._caller_kwargs())
             return {
                 "connections": connections,
                 "health": health,
@@ -473,7 +667,7 @@ class EdaMcpAdapter:
     async def eda_discover_interfaces(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            interfaces = await self._sdk.discover_interfaces(equipment_name)
+            interfaces = await self._sdk.discover_interfaces(equipment_name, **self._caller_kwargs())
             return {"interfaces": interfaces, "equipment_name": equipment_name, "correlation_id": cid}
         except McpAdapterError:
             raise
@@ -489,7 +683,7 @@ class EdaMcpAdapter:
     async def eda_get_equipment_structure(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            structure = await self._sdk.get_equipment_structure(equipment_name)
+            structure = await self._sdk.get_equipment_structure(equipment_name, **self._caller_kwargs())
             return {
                 "equipment_name": equipment_name,
                 "data": metadata_to_dict(structure),
@@ -502,10 +696,36 @@ class EdaMcpAdapter:
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
-    async def eda_get_parameters(self, equipment_name: str | None = None) -> dict[str, Any]:
+    async def eda_get_node_descriptions(
+        self,
+        equipment_name: str | None = None,
+        node_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            params = await self._sdk.get_parameters_metadata(equipment_name)
+            descriptions = await self._sdk.get_node_descriptions(
+                equipment_name, node_ids=node_ids, **self._caller_kwargs()
+            )
+            return {
+                "equipment_name": equipment_name,
+                "data": [metadata_to_dict(d) for d in descriptions],
+                "correlation_id": cid,
+            }
+        except McpAdapterError:
+            raise
+        except RuntimeError as exc:
+            raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except Exception as exc:
+            raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
+
+    async def eda_get_parameters(
+        self,
+        equipment_name: str | None = None,
+        locator: str | None = None,
+    ) -> dict[str, Any]:
+        cid = _new_correlation_id()
+        try:
+            params = await self._sdk.get_parameters_metadata(equipment_name, **self._caller_kwargs())
             return {
                 "equipment_name": equipment_name,
                 "data": [metadata_to_dict(p) for p in params],
@@ -518,10 +738,30 @@ class EdaMcpAdapter:
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
-    async def eda_get_events(self, equipment_name: str | None = None) -> dict[str, Any]:
+    async def eda_get_state_machines(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            events = await self._sdk.get_events_metadata(equipment_name)
+            state_machines = await self._sdk.get_state_machines(equipment_name, **self._caller_kwargs())
+            return {
+                "equipment_name": equipment_name,
+                "data": [metadata_to_dict(sm) for sm in state_machines],
+                "correlation_id": cid,
+            }
+        except McpAdapterError:
+            raise
+        except RuntimeError as exc:
+            raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except Exception as exc:
+            raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
+
+    async def eda_get_events(
+        self,
+        equipment_name: str | None = None,
+        locator: str | None = None,
+    ) -> dict[str, Any]:
+        cid = _new_correlation_id()
+        try:
+            events = await self._sdk.get_events_metadata(equipment_name, **self._caller_kwargs())
             return {
                 "equipment_name": equipment_name,
                 "data": [metadata_to_dict(e) for e in events],
@@ -534,10 +774,14 @@ class EdaMcpAdapter:
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
-    async def eda_get_exceptions_metadata(self, equipment_name: str | None = None) -> dict[str, Any]:
+    async def eda_get_exceptions(
+        self,
+        equipment_name: str | None = None,
+        locator: str | None = None,
+    ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            exceptions = await self._sdk.get_exceptions_metadata(equipment_name)
+            exceptions = await self._sdk.get_exceptions_metadata(equipment_name, **self._caller_kwargs())
             return {
                 "equipment_name": equipment_name,
                 "data": [metadata_to_dict(ex) for ex in exceptions],
@@ -553,7 +797,7 @@ class EdaMcpAdapter:
     async def eda_get_type_definitions(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            types = await self._sdk.get_type_definitions(equipment_name)
+            types = await self._sdk.get_type_definitions(equipment_name, **self._caller_kwargs())
             return {
                 "equipment_name": equipment_name,
                 "data": [metadata_to_dict(t) for t in types],
@@ -569,7 +813,7 @@ class EdaMcpAdapter:
     async def eda_get_units(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            units = await self._sdk.get_units(equipment_name)
+            units = await self._sdk.get_units(equipment_name, **self._caller_kwargs())
             return {
                 "equipment_name": equipment_name,
                 "data": [metadata_to_dict(u) for u in units],
@@ -585,7 +829,7 @@ class EdaMcpAdapter:
     async def eda_get_metadata_revision(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            revision = await self._sdk.get_latest_metadata_revision(equipment_name)
+            revision = await self._sdk.get_latest_metadata_revision(equipment_name, **self._caller_kwargs())
             return {
                 "equipment_name": equipment_name,
                 "data": metadata_to_dict(revision),
@@ -605,7 +849,7 @@ class EdaMcpAdapter:
     async def eda_list_defined_plans(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            plans = await self._sdk.list_defined_plans()
+            plans = await self._sdk.list_defined_plans(**self._caller_kwargs())
             return {"plans": plans, "equipment_name": equipment_name, "correlation_id": cid}
         except McpAdapterError:
             raise
@@ -617,7 +861,7 @@ class EdaMcpAdapter:
     async def eda_list_active_plans(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            plans = await self._sdk.list_active_plans()
+            plans = await self._sdk.list_active_plans(**self._caller_kwargs())
             return {"plans": plans, "equipment_name": equipment_name, "correlation_id": cid}
         except McpAdapterError:
             raise
@@ -633,7 +877,7 @@ class EdaMcpAdapter:
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            plan = await self._sdk.get_plan_definition(plan_id)
+            plan = await self._sdk.get_plan_definition(plan_id, **self._caller_kwargs())
             return {
                 "plan": record_to_dict(plan),
                 "equipment_name": equipment_name,
@@ -649,8 +893,8 @@ class EdaMcpAdapter:
     async def eda_get_current_performance_status(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            status = record_to_dict(self._sdk.get_consumer_status(equipment_name))
-            active_plans = await self._sdk.list_active_plans()
+            status = record_to_dict(self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs()))
+            active_plans = await self._sdk.list_active_plans(**self._caller_kwargs())
             return {
                 "consumer_status": status,
                 "active_plans": active_plans,
@@ -677,7 +921,9 @@ class EdaMcpAdapter:
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            result = await self._sdk.define_plan(plan_name, parameters, sampling_interval_seconds)
+            result = await self._sdk.define_plan(
+                plan_name, parameters, sampling_interval_seconds, **self._caller_kwargs()
+            )
             if _GOVERNANCE_AVAILABLE and ApprovalRequired is not None and isinstance(result, ApprovalRequired):
                 return {
                     "approval_required": True,
@@ -706,7 +952,7 @@ class EdaMcpAdapter:
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            result = await self._sdk.activate_plan(plan_id)
+            result = await self._sdk.activate_plan(plan_id, **self._caller_kwargs())
             if _GOVERNANCE_AVAILABLE and ApprovalRequired is not None and isinstance(result, ApprovalRequired):
                 return {
                     "approval_required": True,
@@ -735,7 +981,7 @@ class EdaMcpAdapter:
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            result = await self._sdk.deactivate_plan(plan_id)
+            result = await self._sdk.deactivate_plan(plan_id, **self._caller_kwargs())
             if _GOVERNANCE_AVAILABLE and ApprovalRequired is not None and isinstance(result, ApprovalRequired):
                 return {
                     "approval_required": True,
@@ -764,7 +1010,7 @@ class EdaMcpAdapter:
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            result = await self._sdk.delete_plan(plan_id)
+            result = await self._sdk.delete_plan(plan_id, **self._caller_kwargs())
             if _GOVERNANCE_AVAILABLE and ApprovalRequired is not None and isinstance(result, ApprovalRequired):
                 return {
                     "approval_required": True,
@@ -909,9 +1155,11 @@ class EdaMcpAdapter:
             "eda_discover_interfaces": self.eda_discover_interfaces,
             # metadata
             "eda_get_equipment_structure": self.eda_get_equipment_structure,
+            "eda_get_node_descriptions": self.eda_get_node_descriptions,
             "eda_get_parameters": self.eda_get_parameters,
+            "eda_get_state_machines": self.eda_get_state_machines,
             "eda_get_events": self.eda_get_events,
-            "eda_get_exceptions_metadata": self.eda_get_exceptions_metadata,
+            "eda_get_exceptions": self.eda_get_exceptions,
             "eda_get_type_definitions": self.eda_get_type_definitions,
             "eda_get_units": self.eda_get_units,
             "eda_get_metadata_revision": self.eda_get_metadata_revision,
@@ -972,3 +1220,91 @@ def _summarize_data(records: list[Any]) -> dict[str, Any]:
         for parameter_name, values in by_parameter.items()
         if values
     }
+
+
+def _redact_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        redacted: dict[str, Any] = {}
+        for key, item in value.items():
+            if any(secret in str(key).lower() for secret in _SECRET_KEYS):
+                redacted[key] = "<redacted>"
+            else:
+                redacted[key] = _redact_value(item)
+        return redacted
+    if isinstance(value, (list, tuple)):
+        return [_redact_value(item) for item in value[:20]]
+    if isinstance(value, str):
+        lower = value.lower()
+        if any(secret in lower for secret in ("bearer ", "password=", "secret=", "token=")):
+            return "<redacted>"
+        if len(value) > 96:
+            return value[:48] + "...<truncated>"
+    return value
+
+
+def _safe_argument_summary(arguments: dict[str, Any]) -> dict[str, Any]:
+    summary: dict[str, Any] = {}
+    for key, value in arguments.items():
+        if any(secret in key.lower() for secret in _SECRET_KEYS):
+            summary[key] = "<redacted>"
+        elif isinstance(value, (list, tuple)):
+            summary[key] = {"count": len(value), "sample": _redact_value(list(value[:3]))}
+        elif isinstance(value, dict):
+            summary[key] = _redact_value(value)
+        else:
+            summary[key] = _redact_value(value)
+    return summary
+
+
+def _schema_for_callable(fn: Any) -> dict[str, Any]:
+    signature = inspect.signature(fn)
+    properties: dict[str, Any] = {}
+    required: list[str] = []
+    for name, param in signature.parameters.items():
+        if name == "self":
+            continue
+        properties[name] = {
+            "type": _json_type_from_annotation(param.annotation),
+            "required": param.default is inspect.Signature.empty,
+        }
+        if param.default is not inspect.Signature.empty:
+            properties[name]["default"] = param.default
+        else:
+            required.append(name)
+    return {"type": "object", "properties": properties, "required": required}
+
+
+def _json_type_from_annotation(annotation: Any) -> str:
+    text = str(annotation)
+    if "int" in text:
+        return "integer"
+    if "float" in text:
+        return "number"
+    if "list" in text or "tuple" in text:
+        return "array"
+    if "dict" in text:
+        return "object"
+    if "bool" in text:
+        return "boolean"
+    return "string"
+
+
+def _operation_class_for_tool(tool_name: str) -> str:
+    if tool_name.startswith("eda_query_") or tool_name in {"eda_get_consumer_status", "eda_get_notifications"}:
+        return "read_query"
+    if tool_name.startswith("eda_get_") or tool_name.startswith("eda_list_") or tool_name == "eda_discover_interfaces":
+        return "read"
+    if tool_name in {"eda_connect", "eda_disconnect"}:
+        return "connection_admin"
+    if tool_name in {
+        "eda_define_collection_plan",
+        "eda_activate_plan",
+        "eda_deactivate_plan",
+        "eda_delete_plan",
+    }:
+        return "dcp_write"
+    if tool_name.startswith("eda_subscribe") or tool_name.startswith("eda_unsubscribe"):
+        return "notification_control"
+    if tool_name == "eda_health_check":
+        return "diagnostic"
+    return "unknown"

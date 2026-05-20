@@ -1,0 +1,39 @@
+{
+  "allow": {
+    "decision": "allow",
+    "equipment_name": "EQ-A",
+    "operation": "query_collected_data",
+    "operation_class": "read"
+  },
+  "approval_required": {
+    "decision": "approval_required",
+    "operation": "define_plan",
+    "scope": {
+      "argument_hash": "sha256:<fixture>",
+      "caller_id": "user-1",
+      "equipment_name": "EQ-A",
+      "execution_count": 1,
+      "operation": "define_plan"
+    }
+  },
+  "degraded_read_only": {
+    "decision": "degraded_read_only",
+    "equipment_state": "DEGRADED_READ_ONLY",
+    "operation": "define_plan"
+  },
+  "deny": {
+    "decision": "deny",
+    "operation": "raw_call",
+    "operation_class": "unsafe",
+    "reason": "operation classified unsafe"
+  },
+  "rate_limited": {
+    "decision": "rate_limited",
+    "operation": "query_collected_data",
+    "scope": [
+      "caller",
+      "operation",
+      "equipment"
+    ]
+  }
+}

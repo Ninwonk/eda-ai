@@ -19,13 +19,15 @@ class DataRecord:
     equipment_name: str
     plan_id: str
     parameter_name: str
-    value: float
+    value: float | str | bool | None       # typed value; most sensors yield float
     equipment_time: datetime
     sequence: int
     attributes: dict[str, Any]
     record_id: str = ""                    # stable identity (Phase 3)
     quality: str = "good"                  # "good", "replayed", "dropped" (Phase 3)
     persisted_at: datetime | None = None   # set when written to SQLite (Phase 3)
+    received_at: datetime | None = None    # wall-clock time when consumer received this record
+    unit: str | None = None                # measurement unit, e.g. "N", "°C"
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,7 @@ class EventRecord:
     record_id: str = ""                    # stable identity (Phase 3)
     quality: str = "good"                  # "good", "replayed", "dropped" (Phase 3)
     persisted_at: datetime | None = None   # set when written to SQLite (Phase 3)
+    received_at: datetime | None = None    # wall-clock time when consumer received this record
 
 
 @dataclass(frozen=True)
@@ -55,6 +58,7 @@ class ExceptionRecord:
     record_id: str = ""                    # stable identity (Phase 3)
     quality: str = "good"                  # "good", "replayed", "dropped" (Phase 3)
     persisted_at: datetime | None = None   # set when written to SQLite (Phase 3)
+    received_at: datetime | None = None    # wall-clock time when consumer received this record
 
 
 @dataclass(frozen=True)

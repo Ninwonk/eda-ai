@@ -16,7 +16,8 @@ from mcp_server.rate_limiter import RateLimiter
 
 
 def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
-    app = FastAPI(title="EDA MCP HTTP Server", version="4.0.0")
+    config.validate_startup()
+    app = FastAPI(title="EDA MCP HTTP Server", version="5.0.0")
     rate_limiter = RateLimiter(
         requests_per_minute=config.rate_limit.requests_per_minute,
         burst_size=config.rate_limit.burst_size,
@@ -24,16 +25,43 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
 
     @app.get("/health")
     async def health() -> JSONResponse:
-        return JSONResponse({"status": "ok", "transport": "http"})
+        return JSONResponse(
+            {
+                "status": "ok",
+                "transport": "http",
+                "deployment_profile": config.deployment_profile,
+                "compatibility_profile": config.compatibility_profile,
+            }
+        )
+
+    @app.get("/readiness")
+    async def readiness() -> JSONResponse:
+        data = await adapter.readiness()
+        status_code = 200 if data["status"] == "ready" else 503
+        return JSONResponse(data, status_code=status_code)
+
+    @app.get("/metrics")
+    async def metrics() -> JSONResponse:
+        return JSONResponse(adapter.get_metrics())
+
+    @app.get("/mcp/tools/schema")
+    async def tool_schema() -> JSONResponse:
+        return JSONResponse(adapter.tool_schema_snapshot())
 
     @app.post("/mcp/call")
     async def mcp_call(request: Request) -> JSONResponse:
         headers = dict(request.headers)
         identity = extract_identity_from_headers(headers, trusted_proxy=config.transport.trusted_proxy)
+        auth_error = _check_auth(headers, config)
+        if auth_error is not None:
+            adapter._record_audit("unknown", "denied", identity, {"error": auth_error})
+            adapter._increment_metric("governance_decisions", "denied")
+            return JSONResponse({"error": "unauthorized", "message": auth_error}, status_code=401)
 
         # Rate limit check
         if not rate_limiter.check(identity.client_id):
             adapter._record_audit("unknown", "rate_limited", identity)
+            adapter._increment_metric("governance_decisions", "rate_limited")
             return JSONResponse(
                 {"error": "rate_limited", "retry_after_seconds": 1},
                 status_code=429,
@@ -54,22 +82,7 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
 
     @app.get("/mcp/audit")
     async def mcp_audit(limit: int = 50) -> JSONResponse:
-        events = adapter.get_audit_events()[-limit:]
-        return JSONResponse(
-            {
-                "events": [
-                    {
-                        "event_id": e.event_id,
-                        "tool_name": e.tool_name,
-                        "outcome": e.outcome,
-                        "client_id": e.client_id,
-                        "user_id": e.user_id,
-                        "created_at": e.created_at,
-                    }
-                    for e in events
-                ]
-            }
-        )
+        return JSONResponse({"events": adapter.get_audit_snapshot(limit)})
 
     # ------------------------------------------------------------------
     # Phase 4: Notification endpoints
@@ -80,9 +93,15 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
         """Create a notification subscription (governed read operation)."""
         headers = dict(request.headers)
         identity = extract_identity_from_headers(headers, trusted_proxy=config.transport.trusted_proxy)
+        auth_error = _check_auth(headers, config)
+        if auth_error is not None:
+            adapter._record_audit("eda_subscribe_notifications", "denied", identity, {"error": auth_error})
+            adapter._increment_metric("governance_decisions", "denied")
+            return JSONResponse({"error": "unauthorized", "message": auth_error}, status_code=401)
 
         if not rate_limiter.check(identity.client_id):
             adapter._record_audit("eda_subscribe_notifications", "rate_limited", identity)
+            adapter._increment_metric("governance_decisions", "rate_limited")
             return JSONResponse(
                 {"error": "rate_limited", "retry_after_seconds": 1},
                 status_code=429,
@@ -110,9 +129,15 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
         """Get pending notifications for a client."""
         headers = dict(request.headers)
         identity = extract_identity_from_headers(headers, trusted_proxy=config.transport.trusted_proxy)
+        auth_error = _check_auth(headers, config)
+        if auth_error is not None:
+            adapter._record_audit("eda_get_notifications", "denied", identity, {"error": auth_error})
+            adapter._increment_metric("governance_decisions", "denied")
+            return JSONResponse({"error": "unauthorized", "message": auth_error}, status_code=401)
 
         if not rate_limiter.check(identity.client_id):
             adapter._record_audit("eda_get_notifications", "rate_limited", identity)
+            adapter._increment_metric("governance_decisions", "rate_limited")
             return JSONResponse(
                 {"error": "rate_limited", "retry_after_seconds": 1},
                 status_code=429,
@@ -131,9 +156,15 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
         """Cancel a notification subscription."""
         headers = dict(request.headers)
         identity = extract_identity_from_headers(headers, trusted_proxy=config.transport.trusted_proxy)
+        auth_error = _check_auth(headers, config)
+        if auth_error is not None:
+            adapter._record_audit("eda_unsubscribe_notifications", "denied", identity, {"error": auth_error})
+            adapter._increment_metric("governance_decisions", "denied")
+            return JSONResponse({"error": "unauthorized", "message": auth_error}, status_code=401)
 
         if not rate_limiter.check(identity.client_id):
             adapter._record_audit("eda_unsubscribe_notifications", "rate_limited", identity)
+            adapter._increment_metric("governance_decisions", "rate_limited")
             return JSONResponse(
                 {"error": "rate_limited", "retry_after_seconds": 1},
                 status_code=429,
@@ -148,6 +179,23 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
             return JSONResponse({"error": "internal_error", "message": type(e).__name__}, status_code=500)
 
     return app
+
+
+def _check_auth(headers: dict[str, str], config: McpServerConfig) -> str | None:
+    if not config.auth.required:
+        return None
+    if config.auth.mode == "static_bearer":
+        expected = f"Bearer {config.auth.bearer_token}"
+        if headers.get("authorization") != expected:
+            return "missing or invalid bearer token"
+        return None
+    if config.auth.mode == "trusted_header":
+        if not config.transport.trusted_proxy or not config.auth.trusted_proxy_configured:
+            return "trusted header auth requires trusted proxy"
+        if not headers.get("x-client-id"):
+            return "missing trusted client identity"
+        return None
+    return "unsupported authentication mode"
 
 
 class McpHttpServer:

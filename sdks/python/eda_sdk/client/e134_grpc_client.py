@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import logging
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import grpc
 
 from eda_sdk.models.records import PlanDefinition
 
+
+logger = logging.getLogger(__name__)
 
 GENERATED_DIR = Path(__file__).resolve().parents[4] / "protos" / "generated"
 if str(GENERATED_DIR) not in sys.path:
@@ -118,3 +123,105 @@ class E134GrpcClient:
 
     def _metadata(self) -> tuple[tuple[str, str], ...]:
         return (("session-id", self.session_id),)
+
+    # ------------------------------------------------------------------
+    # Live equipment state RPCs (E134 §7.x)
+    # ------------------------------------------------------------------
+
+    def get_parameter_values(
+        self,
+        equipment_name: str,
+        param_names: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Call ``GetParameterValues`` and return a list of ``{name, value, unit}`` dicts.
+
+        Returns an empty list when the RPC is unimplemented or fails, so callers
+        can fall back to the history store gracefully.
+        """
+        requests = []
+        if param_names:
+            requests = [
+                e134_pb2.ParameterRequestType(
+                    source_id=equipment_name,
+                    parameter_name=name,
+                )
+                for name in param_names
+            ]
+        else:
+            requests = [
+                e134_pb2.ParameterRequestType(source_id=equipment_name, parameter_name="")
+            ]
+        try:
+            response = self._stub.GetParameterValues(
+                e134_pb2.GetParameterValuesRequestType(parameter_requests=requests),
+                metadata=self._metadata(),
+            )
+        except grpc.RpcError as exc:
+            if exc.code() in (grpc.StatusCode.UNIMPLEMENTED, grpc.StatusCode.UNAVAILABLE):
+                logger.debug("GetParameterValues not available for %s: %s", equipment_name, exc.details())
+                return []
+            raise
+        results: list[dict[str, Any]] = []
+        for pv in response.parameter_values:
+            value: Any = None
+            unit: str = ""
+            if pv.HasField("double_value"):
+                value = pv.double_value
+            elif pv.HasField("long_value"):
+                value = pv.long_value
+            elif pv.HasField("string_value"):
+                value = pv.string_value
+            elif pv.HasField("boolean_value"):
+                value = pv.boolean_value
+            results.append({"name": pv.parameter_name, "value": value, "unit": unit})
+        return results
+
+    def get_current_performance_status(self) -> dict[str, Any] | None:
+        """Call ``GetCurrentPerformanceStatus`` and return a parsed dict.
+
+        Returns ``None`` when the RPC is unimplemented (e.g. simulator stub).
+        """
+        try:
+            response = self._stub.GetCurrentPerformanceStatus(
+                e134_pb2.GetCurrentPerformanceStatusRequestType(),
+                metadata=self._metadata(),
+            )
+        except grpc.RpcError as exc:
+            if exc.code() == grpc.StatusCode.UNIMPLEMENTED:
+                logger.debug("GetCurrentPerformanceStatus not implemented on equipment")
+                return None
+            raise
+        status = response.status
+        active_plans = [p.plan_id for p in status.active_plans]
+        active_jobs = [{"job_id": j.job_id, "job_type": j.job_type} for j in status.active_jobs]
+        affected_systems = [
+            {"component": s.equipment_component, "description": s.description}
+            for s in status.affected_systems
+        ]
+        return {
+            "is_below_threshold": status.is_below_threshold,
+            "description": status.description,
+            "active_plans": active_plans,
+            "active_jobs": active_jobs,
+            "affected_systems": affected_systems,
+        }
+
+    def get_current_datetime(self) -> datetime | None:
+        """Call ``GetCurrentDateTime`` and return the equipment clock as a UTC datetime.
+
+        Returns ``None`` when the RPC is unimplemented.
+        """
+        try:
+            response = self._stub.GetCurrentDateTime(
+                e134_pb2.GetCurrentDateTimeRequestType(),
+                metadata=self._metadata(),
+            )
+        except grpc.RpcError as exc:
+            if exc.code() == grpc.StatusCode.UNIMPLEMENTED:
+                logger.debug("GetCurrentDateTime not implemented on equipment")
+                return None
+            raise
+        ts = response.current_time
+        if ts is None or (ts.seconds == 0 and ts.nanos == 0):
+            return None
+        return ts.ToDatetime(tzinfo=timezone.utc)

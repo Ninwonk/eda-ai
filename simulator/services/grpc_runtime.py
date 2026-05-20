@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from concurrent import futures
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import asyncio
 import threading
 
@@ -20,12 +20,19 @@ class Phase1GrpcServer:
     port: int = 0
 
     def __post_init__(self) -> None:
+        profile = replace(self.simulator.security_profile, bind_host=self.host)
+        validation = profile.validate()
+        if not validation.valid:
+            raise RuntimeError(f"invalid simulator security profile: {'; '.join(validation.errors)}")
         self._loop = asyncio.new_event_loop()
         self._loop_thread = threading.Thread(target=self._run_loop, name="phase1-simulator-asyncio", daemon=True)
         self._loop_thread.start()
         self._server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
         bind_address = f"{self.host}:{self.port}"
-        bound_port = self._server.add_insecure_port(bind_address)
+        if profile.insecure_grpc:
+            bound_port = self._server.add_insecure_port(bind_address)
+        else:
+            raise RuntimeError("secure gRPC runtime requires certificate files; Phase 5 simulator validates TLS semantics only")
         if bound_port == 0:
             raise RuntimeError(f"failed to bind gRPC server to {bind_address}")
         self.port = bound_port

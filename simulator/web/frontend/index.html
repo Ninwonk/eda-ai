@@ -1030,7 +1030,7 @@
       </svg>
       <span class="header-title">EDA Simulator</span>
     </div>
-    <span class="header-subtitle">SEMI E125/E132/E134 · Phase 4 Diagnostics</span>
+    <span class="header-subtitle">SEMI E125/E132/E134 · Diagnostics</span>
     <div class="header-spacer"></div>
     <div class="ws-status">
       <div class="ws-dot" id="ws-dot"></div>
@@ -1044,7 +1044,6 @@
     <button class="tab-btn" data-tab="scenario">
       Scenario Control
       <span class="tab-badge-green" id="scenario-tab-badge" style="display:none">LIVE</span>
-      <span class="tab-badge" id="scenario-tab-badge-p4" style="display:inline">Phase 4</span>
     </button>
     <button class="tab-btn" data-tab="model">Equipment Model</button>
     <button class="tab-btn" data-tab="metadata">Metadata</button>
@@ -1052,6 +1051,7 @@
     <button class="tab-btn" data-tab="events">Events &amp; Exceptions</button>
     <button class="tab-btn" data-tab="dcp">DCP / Sessions</button>
     <button class="tab-btn" data-tab="audit">Audit Log</button>
+    <button class="tab-btn" data-tab="phase5">Readiness</button>
   </nav>
 
   <!-- ================================================================ MAIN -->
@@ -1059,11 +1059,6 @@
 
     <!-- ============================================== OVERVIEW TAB -->
     <section class="tab-panel active" id="tab-overview">
-      <div class="notice-phase4">
-        <strong>Phase 4:</strong> Scenario engine active — scenario control, state machines, manufacturing context, and
-        exception runtime available under Scenario Control tab.
-      </div>
-
       <div class="section-header">
         <h2><span class="live-dot"></span>Runtime Overview</h2>
         <p id="overview-equipment-sub">Loading…</p>
@@ -1124,7 +1119,7 @@
             <circle cx="12" cy="12" r="10" />
             <polyline points="12 6 12 12 16 14" />
           </svg>
-          Active Scenario (Phase 4)
+          Active Scenario
         </div>
         <div id="overview-scenario-content">
           <div class="scenario-inactive-banner">
@@ -1136,7 +1131,7 @@
 
       <!-- Delivery Status -->
       <div class="card" id="deliveryCard">
-        <div class="card-title">Delivery Status (Phase 3)</div>
+        <div class="card-title">Delivery Status</div>
         <div class="kv-list">
           <div class="kv-row">
             <span class="kv-key">Active Consumers</span>
@@ -1175,10 +1170,6 @@
 
     <!-- ============================================== SCENARIO CONTROL TAB (Phase 4) -->
     <section class="tab-panel" id="tab-scenario">
-      <div class="notice-phase4">
-        <strong>Phase 4 — Scenario Control:</strong> Load, start, and stop test scenarios. Scenarios drive parameter
-        values, state machine transitions, manufacturing context, and exception lifecycle.
-      </div>
       <div class="section-header">
         <h2>Scenario Control</h2>
         <p>Manage simulation scenarios for the running equipment instance.</p>
@@ -1297,7 +1288,7 @@
             <line x1="12" y1="9" x2="12" y2="13" />
             <line x1="12" y1="17" x2="12.01" y2="17" />
           </svg>
-          Current Exception Runtime (Phase 4)
+          Current Exception Runtime
           <button class="btn" style="margin-left:auto;padding:3px 10px;font-size:11px"
             onclick="loadCurrentExceptions()">Refresh</button>
         </div>
@@ -1365,8 +1356,7 @@
     <!-- ============================================= METADATA TAB (Phase 2) -->
     <section class="tab-panel" id="tab-metadata">
       <div class="section-header">
-        <h2>Extended Metadata <span class="badge badge-blue" style="font-size:11px;vertical-align:middle">Phase 2</span>
-        </h2>
+        <h2>Extended Metadata</h2>
         <p>Units, type definitions, and equipment modules from the simulator model.</p>
       </div>
       <div class="toolbar">
@@ -1461,7 +1451,7 @@
     <!-- ============================================== AUDIT LOG TAB -->
     <section class="tab-panel" id="tab-audit">
       <div class="section-header">
-        <h2>Audit Log <span class="badge badge-blue" style="font-size:11px;vertical-align:middle">Phase 2</span></h2>
+        <h2>Audit Log</h2>
         <p>Auth, DCP, and session audit records from SQLite persistence.</p>
       </div>
       <div class="toolbar">
@@ -1492,6 +1482,61 @@
             </tr>
           </tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- ============================================ PHASE 5 TAB -->
+    <section class="tab-panel" id="tab-phase5">
+      <div class="section-header">
+        <h2>Phase 5 &mdash; Production Readiness</h2>
+        <p>Security profiles, health checks, metrics, conformance evidence, and compatibility profile diagnostics.</p>
+      </div>
+      <div class="toolbar">
+        <div class="toolbar-spacer"></div>
+        <button class="btn" onclick="loadPhase5()">Refresh All</button>
+      </div>
+
+      <!-- Readiness + Compatibility Profile -->
+      <div class="grid-2" style="margin-bottom:16px">
+        <div class="card">
+          <div class="card-title">Readiness Check <span class="badge badge-blue"
+              style="font-size:10px;vertical-align:middle">Phase 5</span></div>
+          <div id="p5-readiness">
+            <div class="loading">Loading&hellip;</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">Compatibility Profile</div>
+          <div id="p5-profile">
+            <div class="loading">Loading&hellip;</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Metrics -->
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-title">Runtime Metrics</div>
+        <div id="p5-metrics">
+          <div class="loading">Loading&hellip;</div>
+        </div>
+      </div>
+
+      <!-- Conformance Evidence -->
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-title">Conformance Evidence <span class="badge badge-purple"
+            style="font-size:10px;vertical-align:middle">SEMI</span></div>
+        <div id="p5-conformance">
+          <div class="loading">Loading&hellip;</div>
+        </div>
+      </div>
+
+      <!-- Security Diagnostics -->
+      <div class="card">
+        <div class="card-title">Security Diagnostics <span class="badge badge-red"
+            style="font-size:10px;vertical-align:middle">read-only</span></div>
+        <div id="p5-security">
+          <div class="loading">Loading&hellip;</div>
+        </div>
       </div>
     </section>
 
@@ -1575,6 +1620,7 @@
         if (target === 'dcp') loadDcpSessions();
         if (target === 'audit') loadAudit();
         if (target === 'scenario') { loadScenarioList(); refreshScenarioStatus(); }
+        if (target === 'phase5') loadPhase5();
       });
     });
 
@@ -2295,6 +2341,159 @@
         loadDeliveryMetrics();
       }
     }, 5000);
+
+    // ====================================================================
+    // Phase 5: Readiness, Metrics, Conformance, Profile, Security
+    // ====================================================================
+    async function loadPhase5() {
+      await Promise.all([
+        loadP5Readiness(),
+        loadP5Metrics(),
+        loadP5Conformance(),
+        loadP5Profile(),
+        loadP5Security(),
+      ]);
+    }
+
+    async function loadP5Readiness() {
+      const el = document.getElementById('p5-readiness');
+      try {
+        const data = await apiFetch('/api/runtime/readiness');
+        const isReady = data.ready === true;
+        const overallBadge = isReady
+          ? `<span class="badge badge-green">Ready</span>`
+          : `<span class="badge badge-red">Not Ready</span>`;
+        const checks = data.checks || {};
+        const rows = Object.entries(checks).map(([name, check]) => {
+          const ok = check.ready !== false;
+          const cls = ok ? 'badge-green' : 'badge-red';
+          const errs = (check.errors || []).map(e => `<div style="color:var(--red);font-size:11px">⚠ ${esc(e)}</div>`).join('');
+          const warns = (check.warnings || []).map(w => `<div style="color:var(--yellow);font-size:11px">⚡ ${esc(w)}</div>`).join('');
+          return `<tr>
+            <td style="color:var(--text)">${esc(name)}</td>
+            <td><span class="badge ${cls}">${ok ? 'ok' : 'fail'}</span></td>
+            <td>${errs}${warns}</td>
+          </tr>`;
+        }).join('');
+        el.innerHTML = `
+          <div style="margin-bottom:8px;display:flex;align-items:center;gap:8px">
+            <span style="font-size:13px;color:var(--text-muted)">Overall:</span>${overallBadge}
+          </div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Check</th><th>Status</th><th>Notes</th></tr></thead>
+            <tbody>${rows || '<tr class="empty-row"><td colspan="3">No checks returned</td></tr>'}</tbody>
+          </table></div>`;
+      } catch (e) {
+        el.innerHTML = `<div class="error-msg">${esc(e.message)}</div>`;
+      }
+    }
+
+    async function loadP5Metrics() {
+      const el = document.getElementById('p5-metrics');
+      try {
+        const data = await apiFetch('/api/runtime/metrics');
+        const sections = Object.entries(data || {});
+        if (sections.length === 0) { el.innerHTML = '<span style="color:var(--text-muted)">No metrics available</span>'; return; }
+        el.innerHTML = `<div class="grid-4" style="gap:10px">` +
+          sections.map(([section, values]) => {
+            if (typeof values !== 'object' || values === null) return '';
+            const kvRows = Object.entries(values).map(([k, v]) =>
+              `<div class="kv-row"><span class="kv-key" style="font-size:11px">${esc(k)}</span><span class="kv-val" style="font-size:11px;color:var(--accent2)">${esc(String(v))}</span></div>`
+            ).join('');
+            return `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:10px">
+              <div style="font-size:11px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px">${esc(section)}</div>
+              <div class="kv-list">${kvRows}</div>
+            </div>`;
+          }).join('') + `</div>`;
+      } catch (e) {
+        el.innerHTML = `<div class="error-msg">${esc(e.message)}</div>`;
+      }
+    }
+
+    async function loadP5Conformance() {
+      const el = document.getElementById('p5-conformance');
+      try {
+        const data = await apiFetch('/api/runtime/conformance-evidence');
+        const freeze = data.freeze_set || '–';
+        const rpc = data.service_rpc_coverage || {};
+        const redaction = data.audit_redaction || {};
+        const rpcRows = Object.entries(rpc).map(([svc, covered]) => {
+          const cls = covered ? 'badge-green' : 'badge-red';
+          return `<tr><td>${esc(svc)}</td><td><span class="badge ${cls}">${covered ? 'covered' : 'missing'}</span></td></tr>`;
+        }).join('');
+        const redactionRows = Object.entries(redaction).map(([k, v]) => {
+          const isOk = v === false || v === true;
+          const isSafe = v === false;
+          const cls = isSafe ? 'badge-green' : (v === true ? 'badge-red' : 'badge-gray');
+          return `<tr><td style="font-size:11px">${esc(k)}</td><td><span class="badge ${cls}">${esc(String(v))}</span></td></tr>`;
+        }).join('');
+        el.innerHTML = `
+          <div class="kv-list" style="margin-bottom:10px">
+            <div class="kv-row"><span class="kv-key">Freeze Set</span><span class="kv-val" style="color:var(--accent2)">${esc(freeze)}</span></div>
+          </div>
+          <div class="grid-2" style="gap:12px">
+            <div>
+              <div class="card-title" style="margin-bottom:6px">Service/RPC Coverage</div>
+              <div class="table-wrap"><table><thead><tr><th>Service</th><th>Status</th></tr></thead>
+              <tbody>${rpcRows || '<tr class="empty-row"><td colspan="2">No data</td></tr>'}</tbody></table></div>
+            </div>
+            <div>
+              <div class="card-title" style="margin-bottom:6px">Audit Redaction</div>
+              <div class="table-wrap"><table><thead><tr><th>Property</th><th>Value</th></tr></thead>
+              <tbody>${redactionRows || '<tr class="empty-row"><td colspan="2">No data</td></tr>'}</tbody></table></div>
+            </div>
+          </div>`;
+      } catch (e) {
+        el.innerHTML = `<div class="error-msg">${esc(e.message)}</div>`;
+      }
+    }
+
+    async function loadP5Profile() {
+      const el = document.getElementById('p5-profile');
+      try {
+        const data = await apiFetch('/api/runtime/compatibility-profile');
+        const profileName = data.profile || '–';
+        const color = profileName === 'local_dev' ? 'var(--yellow)' : profileName === 'strict_standard' ? 'var(--green)' : 'var(--accent2)';
+        const kvRows = Object.entries(data || {}).map(([k, v]) => {
+          if (k === 'profile') return '';
+          return `<div class="kv-row"><span class="kv-key">${esc(k)}</span><span class="kv-val" style="font-size:11px">${esc(String(v))}</span></div>`;
+        }).filter(Boolean).join('');
+        el.innerHTML = `
+          <div style="font-size:20px;font-weight:700;color:${color};margin-bottom:10px">${esc(profileName)}</div>
+          <div class="kv-list">${kvRows}</div>`;
+      } catch (e) {
+        el.innerHTML = `<div class="error-msg">${esc(e.message)}</div>`;
+      }
+    }
+
+    async function loadP5Security() {
+      const el = document.getElementById('p5-security');
+      try {
+        const data = await apiFetch('/api/debug/security');
+        const principals = data.principals || [];
+        const rows = principals.map(p => {
+          const lockedBadge = p.locked_out
+            ? `<span class="badge badge-red">locked</span>`
+            : `<span class="badge badge-green">active</span>`;
+          const redacted = p.secret_material_redacted !== false
+            ? `<span class="badge badge-green">redacted</span>`
+            : `<span class="badge badge-red">exposed</span>`;
+          return `<tr>
+            <td style="color:var(--accent2)">${esc(p.principal_id)}</td>
+            <td>${lockedBadge}</td>
+            <td style="font-size:11px">${p.failed_attempts ?? 0} failures</td>
+            <td style="font-size:11px;color:var(--text-muted)">${esc(p.password_hash_version || '–')}</td>
+            <td>${redacted}</td>
+          </tr>`;
+        }).join('');
+        el.innerHTML = `<div class="table-wrap"><table>
+          <thead><tr><th>Principal</th><th>Status</th><th>Auth Failures</th><th>Hash Version</th><th>Secret Material</th></tr></thead>
+          <tbody>${rows || '<tr class="empty-row"><td colspan="5">No principals</td></tr>'}</tbody>
+        </table></div>`;
+      } catch (e) {
+        el.innerHTML = `<div class="error-msg">${esc(e.message)}</div>`;
+      }
+    }
   </script>
 </body>
 

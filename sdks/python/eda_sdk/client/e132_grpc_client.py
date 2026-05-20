@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import sys
-from dataclasses import dataclass
+import threading
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 import grpc
 
-from simulator.services.phase1 import SessionRecord
+from eda_sdk.models.session import SessionInfo, EquipmentInfo
 
+
+logger = logging.getLogger(__name__)
 
 GENERATED_DIR = Path(__file__).resolve().parents[4] / "protos" / "generated"
 if str(GENERATED_DIR) not in sys.path:
@@ -19,15 +24,60 @@ import semi_e132_02_1225_pb2 as e132_pb2  # noqa: E402
 import semi_e132_02_1225_pb2_grpc as e132_grpc  # noqa: E402
 
 
-@dataclass
-class E132GrpcClient:
-    endpoint: str
+def _make_channel(endpoint: str, tls_enabled: bool = False, tls_mtls: bool = False,
+                  ca_cert: str | None = None, client_cert: str | None = None,
+                  client_key: str | None = None, server_name: str | None = None) -> grpc.Channel:
+    """Create a gRPC channel with optional TLS/mTLS credentials.
 
-    def __post_init__(self) -> None:
-        self._channel = grpc.insecure_channel(self.endpoint)
+    For the ``local_dev`` / ``simulator`` profile (``tls_enabled=False``) an
+    insecure channel is returned.  For production profiles a
+    ``grpc.SslChannelCredentials`` channel is created.
+    """
+    if not tls_enabled and not tls_mtls:
+        return grpc.insecure_channel(endpoint)
+
+    # Read PEM material
+    root_certs = open(ca_cert, "rb").read() if ca_cert else None
+    certificate_chain = open(client_cert, "rb").read() if client_cert else None
+    private_key = open(client_key, "rb").read() if client_key else None
+
+    credentials = grpc.ssl_channel_credentials(
+        root_certificates=root_certs,
+        private_key=private_key,
+        certificate_chain=certificate_chain,
+    )
+    options: list[tuple[str, str]] = []
+    if server_name:
+        options.append(("grpc.ssl_target_name_override", server_name))
+    return grpc.secure_channel(endpoint, credentials, options=options or None)
+
+
+class E132GrpcClient:
+    def __init__(
+        self,
+        endpoint: str,
+        tls_enabled: bool = False,
+        tls_mtls: bool = False,
+        ca_cert: str | None = None,
+        client_cert: str | None = None,
+        client_key: str | None = None,
+        server_name: str | None = None,
+    ) -> None:
+        self.endpoint = endpoint
+        self._channel = _make_channel(
+            endpoint,
+            tls_enabled=tls_enabled,
+            tls_mtls=tls_mtls,
+            ca_cert=ca_cert,
+            client_cert=client_cert,
+            client_key=client_key,
+            server_name=server_name,
+        )
         self.session_management = e132_grpc.E132SessionManagementStub(self._channel)
         self.security_admin = e132_grpc.E132SecurityAdminStub(self._channel)
         self.interface_discovery = e132_grpc.E132InterfaceDiscoveryStub(self._channel)
+        # keepalive state: session_id -> (thread, stop_event)
+        self._keepalive_threads: dict[str, tuple[threading.Thread, threading.Event]] = {}
 
     def discover_interfaces(self) -> list[str]:
         response = self.interface_discovery.GetInterfaces(e132_pb2.GetInterfacesRequestType())
@@ -47,14 +97,17 @@ class E132GrpcClient:
         principal_id: str,
         password: str,
         consumer_endpoint: str | None = None,
-    ) -> SessionRecord:
+    ) -> SessionInfo:
         equipment_info = self.session_management.GetEquipmentInformation(
             e132_pb2.GetEquipmentInformationRequestType(
                 equipment_id=equipment_name,
                 client_id=principal_id,
             )
         )
-        challenge_hash = hashlib.sha256(equipment_info.challenge_token + password.encode("utf-8")).digest()
+        # sha256(challenge + sha256(salt + password)) per E132 §6.3
+        salt = equipment_info.salt
+        password_hash = hashlib.sha256(salt + password.encode("utf-8")).digest()
+        challenge_hash = hashlib.sha256(equipment_info.challenge_token + password_hash).digest()
         request = e132_pb2.EstablishSessionRequestType(
                 equipment_id=equipment_name,
                 client_id=principal_id,
@@ -68,7 +121,7 @@ class E132GrpcClient:
             request.http_endpoint.connection_port.port_number = int(port)
             request.http_endpoint.connection_port.use_secure_connection = False
         response = self.session_management.EstablishSession(request)
-        return SessionRecord(
+        return SessionInfo(
             session_id=response.session_id,
             principal_id=principal_id,
             equipment_name=equipment_name,
@@ -78,12 +131,14 @@ class E132GrpcClient:
     def close_session(self, session_id: str) -> None:
         self.session_management.CloseSession(e132_pb2.CloseSessionRequestType(session_id_to_close=session_id))
 
-    def list_defined_privileges(self) -> list[str]:
-        response = self.security_admin.GetDefinedPrivileges(e132_pb2.GetDefinedPrivilegesRequestType())
+    def list_defined_privileges(self, session_id: str | None = None) -> list[str]:
+        meta = [("session-id", session_id)] if session_id else []
+        response = self.security_admin.GetDefinedPrivileges(e132_pb2.GetDefinedPrivilegesRequestType(), metadata=meta)
         return [privilege.privilege_id for privilege in response.privileges]
 
-    def list_acl(self) -> dict[str, list[str]]:
-        response = self.security_admin.GetACL(e132_pb2.GetACLRequestType())
+    def list_acl(self, session_id: str | None = None) -> dict[str, list[str]]:
+        meta = [("session-id", session_id)] if session_id else []
+        response = self.security_admin.GetACL(e132_pb2.GetACLRequestType(), metadata=meta)
         acl: dict[str, list[str]] = {}
         for entry in response.acl_entries:
             assignment = entry.privilege_assignment
@@ -91,9 +146,154 @@ class E132GrpcClient:
             acl[principal_id] = list(assignment.privileges)
         return acl
 
-    def list_active_sessions(self) -> list[str]:
-        response = self.security_admin.GetActiveSessions(e132_pb2.GetActiveSessionsRequestType())
+    def list_active_sessions(self, session_id: str | None = None) -> list[str]:
+        meta = [("session-id", session_id)] if session_id else []
+        response = self.security_admin.GetActiveSessions(e132_pb2.GetActiveSessionsRequestType(), metadata=meta)
         return [session.session_id for session in response.active_sessions]
 
+    def get_equipment_info(self, equipment_name: str, principal_id: str) -> EquipmentInfo:
+        response = self.session_management.GetEquipmentInformation(
+            e132_pb2.GetEquipmentInformationRequestType(
+                equipment_id=equipment_name,
+                client_id=principal_id,
+            )
+        )
+        return EquipmentInfo(equipment_name=equipment_name, salt=bytes(response.salt))
+
+    def is_alive(self) -> bool:
+        try:
+            response = self.session_management.IsEquipmentServerAlive(
+                e132_pb2.IsEquipmentServerAliveRequestType()
+            )
+            return not getattr(response, "error", None)
+        except grpc.RpcError:
+            return False
+
+    def change_acl_password(
+        self,
+        client_id: str,
+        new_password: str,
+        session_id: str | None = None,
+    ) -> None:
+        meta = [("session-id", session_id)] if session_id else []
+        salt_response = self.security_admin.GetNewSalt(
+            e132_pb2.GetNewSaltRequestType(), metadata=meta
+        )
+        salt = bytes(salt_response.salt)
+        password_hash = hashlib.sha256(salt + new_password.encode("utf-8")).digest()
+        self.security_admin.ChangeACLPassword(
+            e132_pb2.ChangeACLPasswordRequestType(
+                client_id=client_id,
+                salt=salt,
+                acl_password_hash=password_hash,
+            ),
+            metadata=meta,
+        )
+
     def close(self) -> None:
+        for session_id in list(self._keepalive_threads):
+            self.stop_session_keepalive(session_id)
         self._channel.close()
+
+    # ------------------------------------------------------------------
+    # Session keepalive — SessionUsageStream (E132 §6.5)
+    # ------------------------------------------------------------------
+
+    def start_session_keepalive(
+        self,
+        session_id: str,
+        ping_interval_seconds: float = 30.0,
+        on_failure: Callable[[str, Exception], None] | None = None,
+    ) -> None:
+        """Start a background ``SessionUsageStream`` keepalive for *session_id*.
+
+        The equipment sends ``SessionPingQueryType`` messages on the stream; the
+        SDK responds with ``SessionPingAnswerType``.  If the stream breaks, the
+        optional *on_failure* callback is invoked with ``(session_id, exc)``.
+        """
+        if session_id in self._keepalive_threads:
+            return  # already running
+
+        stop_event = threading.Event()
+
+        def _run() -> None:
+            meta = [("session-id", session_id)]
+            while not stop_event.is_set():
+                try:
+                    def request_generator():
+                        # Send one empty answer to open the stream, then yield
+                        # SessionPingAnswerType replies to pings as they arrive.
+                        # We keep the generator alive until stop_event is set.
+                        while not stop_event.is_set():
+                            stop_event.wait(timeout=ping_interval_seconds)
+                            if stop_event.is_set():
+                                return
+                            # Yield an answer ping so the equipment knows we are alive
+                            yield e132_pb2.SessionUsageStreamRequest(
+                                session_ping_answer_from_receiver=e132_pb2.SessionPingAnswerType(
+                                    client_id_hash=hashlib.sha256(session_id.encode()).hexdigest()[:8]
+                                )
+                            )
+
+                    stream = self.session_management.SessionUsageStream(
+                        request_generator(), metadata=meta
+                    )
+                    for response in stream:
+                        if stop_event.is_set():
+                            break
+                        # Handle ping query from equipment
+                        if response.HasField("session_ping_query_to_receiver"):
+                            # The SDK answers via the request_generator above
+                            pass
+                        elif response.HasField("session_closed_notification"):
+                            logger.info(
+                                "Session %s received SessionClosedNotification", session_id
+                            )
+                            stop_event.set()
+                            break
+                except grpc.RpcError as exc:
+                    if stop_event.is_set():
+                        break
+                    code = exc.code()
+                    if code in (grpc.StatusCode.UNIMPLEMENTED,):
+                        # Equipment does not support SessionUsageStream — silent skip
+                        logger.debug("SessionUsageStream not implemented, keepalive disabled")
+                        break
+                    logger.warning(
+                        "SessionUsageStream broken for %s (%s: %s) — retrying in %s s",
+                        session_id, code, exc.details(), ping_interval_seconds
+                    )
+                    if on_failure is not None:
+                        try:
+                            on_failure(session_id, exc)
+                        except Exception:
+                            pass
+                    stop_event.wait(timeout=ping_interval_seconds)
+                except Exception as exc:
+                    if stop_event.is_set():
+                        break
+                    logger.warning("SessionUsageStream unexpected error: %s", exc)
+                    if on_failure is not None:
+                        try:
+                            on_failure(session_id, exc)
+                        except Exception:
+                            pass
+                    stop_event.wait(timeout=ping_interval_seconds)
+
+        thread = threading.Thread(
+            target=_run,
+            name=f"e132-keepalive-{session_id[:8]}",
+            daemon=True,
+        )
+        self._keepalive_threads[session_id] = (thread, stop_event)
+        thread.start()
+        logger.debug("Started E132 session keepalive for %s", session_id)
+
+    def stop_session_keepalive(self, session_id: str) -> None:
+        """Stop the background keepalive for *session_id* (non-blocking)."""
+        entry = self._keepalive_threads.pop(session_id, None)
+        if entry is None:
+            return
+        thread, stop_event = entry
+        stop_event.set()
+        thread.join(timeout=2)

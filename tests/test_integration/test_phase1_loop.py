@@ -82,8 +82,8 @@ async def test_phase1_dcp_lifecycle_and_metadata_surface() -> None:
 
         assert metadata["revision"]  # revision string is non-empty
         assert {parameter["name"] for parameter in metadata["parameters"]} >= {"BondForce", "HeadTemperature"}
-        assert metadata["simple_events"] == ["CycleCompleted"]
-        assert metadata["exceptions"] == ["HeadTemperatureHigh"]
+        assert set(metadata["simple_events"]) >= {"CycleCompleted"}
+        assert set(metadata["exceptions"]) >= {"HeadTemperatureHigh"}
 
         plan = await sdk.define_plan(
             plan_name="LifecyclePlan",

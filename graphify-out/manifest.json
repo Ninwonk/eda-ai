@@ -1,0 +1,802 @@
+{
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp_demo.py": {
+    "mtime": 1779265538.347098,
+    "ast_hash": "cbed94a632c7c4936bc6803b6a371a50",
+    "semantic_hash": "cbed94a632c7c4936bc6803b6a371a50"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\pyrightconfig.json": {
+    "mtime": 1779177501.0058694,
+    "ast_hash": "50822ded740a1b6ee678081a9226e817",
+    "semantic_hash": "50822ded740a1b6ee678081a9226e817"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdk_demo.py": {
+    "mtime": 1779177501.0058694,
+    "ast_hash": "ca3d9637a29e376cacb1361656a0e060",
+    "semantic_hash": "ca3d9637a29e376cacb1361656a0e060"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator_demo.py": {
+    "mtime": 1779243584.6047966,
+    "ast_hash": "c09ceeda447fd4d91b0a7723552c6b07",
+    "semantic_hash": "c09ceeda447fd4d91b0a7723552c6b07"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\.vscode\\settings.json": {
+    "mtime": 1779177500.9898665,
+    "ast_hash": "f2dbf6df44a33cac6b0b0d481dc1468c",
+    "semantic_hash": "f2dbf6df44a33cac6b0b0d481dc1468c"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\mcp_server\\adapter.py": {
+    "mtime": 1779267486.8043234,
+    "ast_hash": "111e9f4133b6741126f637e2799fbedc",
+    "semantic_hash": "111e9f4133b6741126f637e2799fbedc"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\mcp_server\\config.py": {
+    "mtime": 1779265538.3450985,
+    "ast_hash": "938568cbc11c692bc55bfd06f18a31eb",
+    "semantic_hash": "938568cbc11c692bc55bfd06f18a31eb"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\mcp_server\\http_server.py": {
+    "mtime": 1779265538.3450985,
+    "ast_hash": "5952f02c829eb3c2af1fd240740e54f4",
+    "semantic_hash": "5952f02c829eb3c2af1fd240740e54f4"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\mcp_server\\identity.py": {
+    "mtime": 1779181490.2797675,
+    "ast_hash": "93d370110a2a4171e7864c5e0a10c4db",
+    "semantic_hash": "93d370110a2a4171e7864c5e0a10c4db"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\mcp_server\\notification_manager.py": {
+    "mtime": 1779242061.165768,
+    "ast_hash": "3216e6e3a99f54570108ed0dee7079ec",
+    "semantic_hash": "3216e6e3a99f54570108ed0dee7079ec"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\mcp_server\\rate_limiter.py": {
+    "mtime": 1779181503.9732962,
+    "ast_hash": "04b275530dc31941e7ad338a79e4045a",
+    "semantic_hash": "04b275530dc31941e7ad338a79e4045a"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\mcp_server\\stdio_server.py": {
+    "mtime": 1779267277.829665,
+    "ast_hash": "08065671e7e0f84a77919b000978a73c",
+    "semantic_hash": "08065671e7e0f84a77919b000978a73c"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\mcp_server\\__init__.py": {
+    "mtime": 1779177500.9918685,
+    "ast_hash": "6c6e1c2f9408745b9a466233080d29ee",
+    "semantic_hash": "6c6e1c2f9408745b9a466233080d29ee"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\protos\\generated\\semi_e120_02_1225_pb2.py": {
+    "mtime": 1779177500.9938676,
+    "ast_hash": "525dca377b4c1b24bc77db25d69cd52d",
+    "semantic_hash": "525dca377b4c1b24bc77db25d69cd52d"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\protos\\generated\\semi_e120_02_1225_pb2_grpc.py": {
+    "mtime": 1779177500.9948666,
+    "ast_hash": "74caca280aaf0bd9d15e5a6b7a6900ee",
+    "semantic_hash": "74caca280aaf0bd9d15e5a6b7a6900ee"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\protos\\generated\\semi_e125_02_1225_pb2.py": {
+    "mtime": 1779177500.9958673,
+    "ast_hash": "455df9828af11b83ea800ee5d44c05aa",
+    "semantic_hash": "455df9828af11b83ea800ee5d44c05aa"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\protos\\generated\\semi_e125_02_1225_pb2_grpc.py": {
+    "mtime": 1779177500.9968667,
+    "ast_hash": "446b2e99bea5f6f121b94b8070934a96",
+    "semantic_hash": "446b2e99bea5f6f121b94b8070934a96"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\protos\\generated\\semi_e132_02_1225_pb2.py": {
+    "mtime": 1779177500.9978669,
+    "ast_hash": "61c9672695ea1656156e1dc927b625b3",
+    "semantic_hash": "61c9672695ea1656156e1dc927b625b3"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\protos\\generated\\semi_e132_02_1225_pb2_grpc.py": {
+    "mtime": 1779177500.9998708,
+    "ast_hash": "56d3e68073afdc45b5ff2972d9b7becb",
+    "semantic_hash": "56d3e68073afdc45b5ff2972d9b7becb"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\protos\\generated\\semi_e134_02_1225_pb2.py": {
+    "mtime": 1779177501.000868,
+    "ast_hash": "bed9a9689cd1762b8253c2960f51b3ed",
+    "semantic_hash": "bed9a9689cd1762b8253c2960f51b3ed"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\protos\\generated\\semi_e134_02_1225_pb2_grpc.py": {
+    "mtime": 1779177501.0018675,
+    "ast_hash": "51dfb8cc89319984d25daaee56341903",
+    "semantic_hash": "51dfb8cc89319984d25daaee56341903"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\protos\\generated\\semi_e179_1225_pb2.py": {
+    "mtime": 1779177501.0028682,
+    "ast_hash": "22a39f79ca9f96262f28b762c8230aa9",
+    "semantic_hash": "22a39f79ca9f96262f28b762c8230aa9"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\protos\\generated\\semi_e179_1225_pb2_grpc.py": {
+    "mtime": 1779177501.0038679,
+    "ast_hash": "dc0ba6e0e8e67b3736776d76b4ac1d5c",
+    "semantic_hash": "dc0ba6e0e8e67b3736776d76b4ac1d5c"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\contract\\domain.json": {
+    "mtime": 1779248233.4832408,
+    "ast_hash": "ebcff1027214aba81ee6197b624fedbf",
+    "semantic_hash": "ebcff1027214aba81ee6197b624fedbf"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\contract\\error.json": {
+    "mtime": 1779248233.4844763,
+    "ast_hash": "87e83af72b202bc1e6a32151bb34229c",
+    "semantic_hash": "87e83af72b202bc1e6a32151bb34229c"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\contract\\governance.json": {
+    "mtime": 1779248233.4889715,
+    "ast_hash": "74d768c86a762063220dadaabfbaf8e9",
+    "semantic_hash": "74d768c86a762063220dadaabfbaf8e9"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\contract\\manifest.json": {
+    "mtime": 1779248233.4823713,
+    "ast_hash": "d794ec9b5f09a790a99104b4a466d76c",
+    "semantic_hash": "d794ec9b5f09a790a99104b4a466d76c"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\contract\\profile.json": {
+    "mtime": 1779248233.4901073,
+    "ast_hash": "a1c9e5204a0ed5cb9a50d56596307dbe",
+    "semantic_hash": "a1c9e5204a0ed5cb9a50d56596307dbe"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\contract\\replay.json": {
+    "mtime": 1779248233.4921227,
+    "ast_hash": "69a956eb0180b42ae07f8c82bdc9ca4c",
+    "semantic_hash": "69a956eb0180b42ae07f8c82bdc9ca4c"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\contract.py": {
+    "mtime": 1779248214.004311,
+    "ast_hash": "ac82cea48b54c7ab5e5ec9a5fa6d09c8",
+    "semantic_hash": "ac82cea48b54c7ab5e5ec9a5fa6d09c8"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\errors.py": {
+    "mtime": 1779265538.3530977,
+    "ast_hash": "94b404b44c67d8c5ba51ab83e11e8693",
+    "semantic_hash": "94b404b44c67d8c5ba51ab83e11e8693"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\service.py": {
+    "mtime": 1779266535.9158003,
+    "ast_hash": "613043f57773d8a903ce21e091d6615f",
+    "semantic_hash": "613043f57773d8a903ce21e091d6615f"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\__init__.py": {
+    "mtime": 1779266545.5430954,
+    "ast_hash": "e68b6399a74bf127704f523c4a24169a",
+    "semantic_hash": "e68b6399a74bf127704f523c4a24169a"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\client\\e125_grpc_client.py": {
+    "mtime": 1779178138.8267243,
+    "ast_hash": "8529ff8066077ab07da29e8495720492",
+    "semantic_hash": "8529ff8066077ab07da29e8495720492"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\client\\e132_grpc_client.py": {
+    "mtime": 1779266468.186724,
+    "ast_hash": "8356c049e87c39d0a0d525b84bdc6c82",
+    "semantic_hash": "8356c049e87c39d0a0d525b84bdc6c82"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\client\\e134_grpc_client.py": {
+    "mtime": 1779177501.0088668,
+    "ast_hash": "ab7849d32ac915ddfe28f24930895056",
+    "semantic_hash": "ab7849d32ac915ddfe28f24930895056"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\config\\defaults.py": {
+    "mtime": 1779265538.3500981,
+    "ast_hash": "ee12c3dfd9b02fd7f645ebc4ddfdaf4e",
+    "semantic_hash": "ee12c3dfd9b02fd7f645ebc4ddfdaf4e"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\consumer\\e134_grpc_receiver.py": {
+    "mtime": 1779265538.3510985,
+    "ast_hash": "bb3d108487cee354b913486ae50f2b97",
+    "semantic_hash": "bb3d108487cee354b913486ae50f2b97"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\consumer\\receiver.py": {
+    "mtime": 1779265538.3520975,
+    "ast_hash": "2d00fd3ad4c0e3ee9d9d141de0a11e7c",
+    "semantic_hash": "2d00fd3ad4c0e3ee9d9d141de0a11e7c"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\governance\\governed_service.py": {
+    "mtime": 1779267205.9284413,
+    "ast_hash": "bf75bd4e9f866b1f9555a7f316437c83",
+    "semantic_hash": "bf75bd4e9f866b1f9555a7f316437c83"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\governance\\__init__.py": {
+    "mtime": 1779265538.354098,
+    "ast_hash": "b9228794c201dbb7601270768a9ba3f5",
+    "semantic_hash": "b9228794c201dbb7601270768a9ba3f5"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\models\\connection.py": {
+    "mtime": 1779242005.6463144,
+    "ast_hash": "32b02a804f71e33939774dbff80bb48c",
+    "semantic_hash": "32b02a804f71e33939774dbff80bb48c"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\models\\metadata.py": {
+    "mtime": 1779178091.0736516,
+    "ast_hash": "25433801e1caa080d6ac7d8492cc41ab",
+    "semantic_hash": "25433801e1caa080d6ac7d8492cc41ab"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\models\\records.py": {
+    "mtime": 1779266219.202734,
+    "ast_hash": "6a347ccdcfad4098f41495d1e4a7e7dc",
+    "semantic_hash": "6a347ccdcfad4098f41495d1e4a7e7dc"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\models\\session.py": {
+    "mtime": 1779266511.094688,
+    "ast_hash": "dcac93dd3ab85e3be239f69055b5078e",
+    "semantic_hash": "dcac93dd3ab85e3be239f69055b5078e"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\models\\wire.py": {
+    "mtime": 1779264510.8463683,
+    "ast_hash": "40331cd938a29368d3e5d824ba3132f2",
+    "semantic_hash": "40331cd938a29368d3e5d824ba3132f2"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\runtime\\connection_registry.py": {
+    "mtime": 1779242041.9022396,
+    "ast_hash": "b93302439a820e832a86e5fdc6482b05",
+    "semantic_hash": "b93302439a820e832a86e5fdc6482b05"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\runtime\\__init__.py": {
+    "mtime": 1779242028.100765,
+    "ast_hash": "d5e0a56d1d02e24022e66f502dde35f1",
+    "semantic_hash": "d5e0a56d1d02e24022e66f502dde35f1"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\store\\persistence.py": {
+    "mtime": 1779265538.3570988,
+    "ast_hash": "7dbea6bce075544f88fc220d907ef5c0",
+    "semantic_hash": "7dbea6bce075544f88fc220d907ef5c0"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\store\\sqlite_persistence.py": {
+    "mtime": 1779265538.3580966,
+    "ast_hash": "270c50f898ff637fcbd67d4667fbf7ac",
+    "semantic_hash": "270c50f898ff637fcbd67d4667fbf7ac"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\transforms\\generated_record.py": {
+    "mtime": 1779265538.3590996,
+    "ast_hash": "493ada0f493d331a3ad0f96ce7729f2d",
+    "semantic_hash": "493ada0f493d331a3ad0f96ce7729f2d"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\eda_sdk\\transforms\\metadata.py": {
+    "mtime": 1779178115.9403265,
+    "ast_hash": "5951ea05ed45c0d0c9a24bee3db9f064",
+    "semantic_hash": "5951ea05ed45c0d0c9a24bee3db9f064"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\web\\controllers.py": {
+    "mtime": 1779265538.3600993,
+    "ast_hash": "59bd193c1d4c4627017f80621643b240",
+    "semantic_hash": "59bd193c1d4c4627017f80621643b240"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\web\\live_bridge.py": {
+    "mtime": 1779243624.3125684,
+    "ast_hash": "8e6252411f87a6f642bed349a820062a",
+    "semantic_hash": "8e6252411f87a6f642bed349a820062a"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\web\\server.py": {
+    "mtime": 1779265538.3630972,
+    "ast_hash": "1af913d784cc36707260b385f014eb62",
+    "semantic_hash": "1af913d784cc36707260b385f014eb62"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\web\\__init__.py": {
+    "mtime": 1779177501.013874,
+    "ast_hash": "3e8dbbb9f317e89ad1e9bb653ef87319",
+    "semantic_hash": "3e8dbbb9f317e89ad1e9bb653ef87319"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\__init__.py": {
+    "mtime": 1779177501.0168707,
+    "ast_hash": "44df52c31f7f6aa3167f83b0f3f22922",
+    "semantic_hash": "44df52c31f7f6aa3167f83b0f3f22922"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\config\\defaults.py": {
+    "mtime": 1779265538.3640988,
+    "ast_hash": "4b74424586c3da872b8496747ca25860",
+    "semantic_hash": "4b74424586c3da872b8496747ca25860"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\config\\profiles.py": {
+    "mtime": 1779248057.602219,
+    "ast_hash": "65e5d25597e0b55b4ea372357c4f444c",
+    "semantic_hash": "65e5d25597e0b55b4ea372357c4f444c"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\model\\equipment.py": {
+    "mtime": 1779265538.365438,
+    "ast_hash": "f45ce6ae9b10e7f708d0268c32cc369c",
+    "semantic_hash": "f45ce6ae9b10e7f708d0268c32cc369c"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\persistence\\ports.py": {
+    "mtime": 1779265538.365438,
+    "ast_hash": "3d4f31c59973dbbf58c1899101e0b8a9",
+    "semantic_hash": "3d4f31c59973dbbf58c1899101e0b8a9"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\persistence\\sqlite_persistence.py": {
+    "mtime": 1779178074.389141,
+    "ast_hash": "36d0952720785aaf040c683b4bac3a11",
+    "semantic_hash": "36d0952720785aaf040c683b4bac3a11"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\scenario\\engine.py": {
+    "mtime": 1779247551.266212,
+    "ast_hash": "e6f5a706c815234746cd72e42784cf59",
+    "semantic_hash": "e6f5a706c815234746cd72e42784cf59"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\scenario\\exceptions_runtime.py": {
+    "mtime": 1779242118.2763164,
+    "ast_hash": "59de2b69a67170b4519dced31bb567fb",
+    "semantic_hash": "59de2b69a67170b4519dced31bb567fb"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\scenario\\manufacturing_context.py": {
+    "mtime": 1779244010.6245463,
+    "ast_hash": "a1d9f9f1590fd8826cf9f1e625b6c091",
+    "semantic_hash": "a1d9f9f1590fd8826cf9f1e625b6c091"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\scenario\\patterns.py": {
+    "mtime": 1779242078.697628,
+    "ast_hash": "7d94e0d3b41b8db8ab739458dee58fd0",
+    "semantic_hash": "7d94e0d3b41b8db8ab739458dee58fd0"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\scenario\\state_machines.py": {
+    "mtime": 1779242102.4642844,
+    "ast_hash": "9f8610cfbc2e29e4ffd7842c582963db",
+    "semantic_hash": "9f8610cfbc2e29e4ffd7842c582963db"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\scenario\\__init__.py": {
+    "mtime": 1779242043.1417453,
+    "ast_hash": "991c9b3c2758ab82e334bde07c8b7e06",
+    "semantic_hash": "991c9b3c2758ab82e334bde07c8b7e06"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\security\\auth.py": {
+    "mtime": 1779265538.3666027,
+    "ast_hash": "da4d469a2c70ee82d94a30b89fe5fa8b",
+    "semantic_hash": "da4d469a2c70ee82d94a30b89fe5fa8b"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\services\\e125_grpc.py": {
+    "mtime": 1779265538.3676186,
+    "ast_hash": "f12d74be3c70a85910e220d5523c2693",
+    "semantic_hash": "f12d74be3c70a85910e220d5523c2693"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\services\\e132_grpc.py": {
+    "mtime": 1779265538.3686168,
+    "ast_hash": "53534b56af750015949885154ac60713",
+    "semantic_hash": "53534b56af750015949885154ac60713"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\services\\e134_grpc.py": {
+    "mtime": 1779265538.3696167,
+    "ast_hash": "dade133d6928c06793f98437c0d5a915",
+    "semantic_hash": "dade133d6928c06793f98437c0d5a915"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\services\\grpc_runtime.py": {
+    "mtime": 1779265538.3706107,
+    "ast_hash": "90cdfa07c1b76f96b139c3dbeb3d894f",
+    "semantic_hash": "90cdfa07c1b76f96b139c3dbeb3d894f"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\services\\phase1.py": {
+    "mtime": 1779265538.371619,
+    "ast_hash": "91273db78e5313b420ec9c7d832a350f",
+    "semantic_hash": "91273db78e5313b420ec9c7d832a350f"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\web\\server.py": {
+    "mtime": 1779265538.3736136,
+    "ast_hash": "ff75bb13902cd3375efbd2bee63663dc",
+    "semantic_hash": "ff75bb13902cd3375efbd2bee63663dc"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\web\\snapshot.py": {
+    "mtime": 1779265538.3746133,
+    "ast_hash": "5ee3b31ce9006f17dfe687e97edb8ddd",
+    "semantic_hash": "5ee3b31ce9006f17dfe687e97edb8ddd"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\web\\__init__.py": {
+    "mtime": 1779177501.0228658,
+    "ast_hash": "6aa345decd4e13df64b38f857caa0fd0",
+    "semantic_hash": "6aa345decd4e13df64b38f857caa0fd0"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_eda_sdk\\test_phase2_metadata.py": {
+    "mtime": 1779178877.1788871,
+    "ast_hash": "60b1cdb48b804f9dad94c2c34ab7886f",
+    "semantic_hash": "60b1cdb48b804f9dad94c2c34ab7886f"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_eda_sdk\\test_phase3_durable.py": {
+    "mtime": 1779181510.526332,
+    "ast_hash": "250e4b63a6babb8fea380f354cac53dc",
+    "semantic_hash": "250e4b63a6babb8fea380f354cac53dc"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_eda_sdk\\test_phase4_runtime.py": {
+    "mtime": 1779265538.3766131,
+    "ast_hash": "696e723c93f0cd43c2184ab66fafe034",
+    "semantic_hash": "696e723c93f0cd43c2184ab66fafe034"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_eda_sdk\\test_phase5_governance.py": {
+    "mtime": 1779248294.7621715,
+    "ast_hash": "34e3f7d827295e63057b165e2dfb8939",
+    "semantic_hash": "34e3f7d827295e63057b165e2dfb8939"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_eda_sdk\\__init__.py": {
+    "mtime": 1779178823.5052116,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_integration\\test_e125_grpc_metadata.py": {
+    "mtime": 1779265538.3776126,
+    "ast_hash": "0414bbce7c12f24a4632920dbeeade15",
+    "semantic_hash": "0414bbce7c12f24a4632920dbeeade15"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_integration\\test_e132_grpc_phase1.py": {
+    "mtime": 1779265538.3776126,
+    "ast_hash": "f94242c7a07a3bc2cbc71f44d48bcb87",
+    "semantic_hash": "f94242c7a07a3bc2cbc71f44d48bcb87"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_integration\\test_e134_grpc_consumer.py": {
+    "mtime": 1779177501.027023,
+    "ast_hash": "3542b7dadf133daafc59fa032a4bb3d0",
+    "semantic_hash": "3542b7dadf133daafc59fa032a4bb3d0"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_integration\\test_phase1_loop.py": {
+    "mtime": 1779265538.3786128,
+    "ast_hash": "223ff92611d51bf4e594125391a466c5",
+    "semantic_hash": "223ff92611d51bf4e594125391a466c5"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_integration\\test_phase2_cross_validation.py": {
+    "mtime": 1779178935.1903894,
+    "ast_hash": "60bd3b272e0942e178926cf30bfc9537",
+    "semantic_hash": "60bd3b272e0942e178926cf30bfc9537"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_integration\\test_phase3_cross_validation.py": {
+    "mtime": 1779181969.4201496,
+    "ast_hash": "107b0041bd41abcaa04c89a096af4b74",
+    "semantic_hash": "107b0041bd41abcaa04c89a096af4b74"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_integration\\test_phase4_cross_validation.py": {
+    "mtime": 1779242933.8603597,
+    "ast_hash": "6280b02515bbf3a88a2a6bd29829716b",
+    "semantic_hash": "6280b02515bbf3a88a2a6bd29829716b"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_integration\\test_phase5_cross_validation.py": {
+    "mtime": 1779248438.6831963,
+    "ast_hash": "910f0614a747bda07cddf1d6b3a78a84",
+    "semantic_hash": "910f0614a747bda07cddf1d6b3a78a84"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_integration\\test_proto_generation.py": {
+    "mtime": 1779177501.0280447,
+    "ast_hash": "da686911af6d24a1c56ef0e827a13918",
+    "semantic_hash": "da686911af6d24a1c56ef0e827a13918"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_mcp_server\\test_phase2_mcp.py": {
+    "mtime": 1779178906.7403371,
+    "ast_hash": "c00f31a2be568982fc25bf27a07b28da",
+    "semantic_hash": "c00f31a2be568982fc25bf27a07b28da"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_mcp_server\\test_phase3_transport.py": {
+    "mtime": 1779181616.202326,
+    "ast_hash": "db93aff985515c85455ca25676633e53",
+    "semantic_hash": "db93aff985515c85455ca25676633e53"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_mcp_server\\test_phase4_notify.py": {
+    "mtime": 1779242355.4028594,
+    "ast_hash": "40869c07925e5b78f2182398fda67b18",
+    "semantic_hash": "40869c07925e5b78f2182398fda67b18"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_mcp_server\\test_phase5_production_boundary.py": {
+    "mtime": 1779248207.3763392,
+    "ast_hash": "1c9e58bad312db523f4260cbda3a1555",
+    "semantic_hash": "1c9e58bad312db523f4260cbda3a1555"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_mcp_server\\__init__.py": {
+    "mtime": 1779178823.8868055,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_simulator\\test_phase2_durable.py": {
+    "mtime": 1779178962.3835652,
+    "ast_hash": "b4060b2c9ac68be6cacc3c674dc01e6d",
+    "semantic_hash": "b4060b2c9ac68be6cacc3c674dc01e6d"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_simulator\\test_phase3_delivery.py": {
+    "mtime": 1779181380.0728555,
+    "ast_hash": "c3ac283fba79c53cea6a379c2626f67d",
+    "semantic_hash": "c3ac283fba79c53cea6a379c2626f67d"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_simulator\\test_phase4_scenarios.py": {
+    "mtime": 1779242372.733407,
+    "ast_hash": "5b022dff64e23e3f8ca6d5ce3ec0c679",
+    "semantic_hash": "5b022dff64e23e3f8ca6d5ce3ec0c679"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_simulator\\test_phase5_readiness.py": {
+    "mtime": 1779248225.4747722,
+    "ast_hash": "2bcd484d85855b87fa53f79eea194917",
+    "semantic_hash": "2bcd484d85855b87fa53f79eea194917"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tests\\test_simulator\\__init__.py": {
+    "mtime": 1779178823.130035,
+    "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
+    "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\tools\\generate_proto.py": {
+    "mtime": 1779177501.0290432,
+    "ast_hash": "a80957307b57f6fa3774e380f7c0b6ec",
+    "semantic_hash": "a80957307b57f6fa3774e380f7c0b6ec"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\CLAUDE.md": {
+    "mtime": 1779184417.8297772,
+    "ast_hash": "7867b3384227bb41d32df67d7f037462",
+    "semantic_hash": "7867b3384227bb41d32df67d7f037462"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\README.md": {
+    "mtime": 1779185448.3231158,
+    "ast_hash": "592904cfa574a3381202d0381a8f31cf",
+    "semantic_hash": "592904cfa574a3381202d0381a8f31cf"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\agent\\docs\\delivery-roadmap.md": {
+    "mtime": 1779091866.9610703,
+    "ast_hash": "c312542714d60fd0bf6620b421a364ab",
+    "semantic_hash": "c312542714d60fd0bf6620b421a364ab"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\agent\\docs\\phase1-smallest-mvp.md": {
+    "mtime": 1779091866.9600713,
+    "ast_hash": "9d3702597a3e0f71555e87feb9abb8bd",
+    "semantic_hash": "9d3702597a3e0f71555e87feb9abb8bd"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\00-overview.md": {
+    "mtime": 1779175923.1431432,
+    "ast_hash": "af36e655a8c1aea645bb93f8f55e2c04",
+    "semantic_hash": "af36e655a8c1aea645bb93f8f55e2c04"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\01-eda-server-simulator.md": {
+    "mtime": 1779169466.3925622,
+    "ast_hash": "4d6b8b9b649ac34d2751ad0f190f17bb",
+    "semantic_hash": "4d6b8b9b649ac34d2751ad0f190f17bb"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\02-eda-sdk.md": {
+    "mtime": 1779169466.39374,
+    "ast_hash": "863d43aa09d75eba854f39eda079c22a",
+    "semantic_hash": "863d43aa09d75eba854f39eda079c22a"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\03-mcp-adapter.md": {
+    "mtime": 1779169466.3951454,
+    "ast_hash": "824f3ca06b733e9bbecf59bd448d2d7f",
+    "semantic_hash": "824f3ca06b733e9bbecf59bd448d2d7f"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\04-ai-agent-framework.md": {
+    "mtime": 1779169466.3951454,
+    "ast_hash": "d69cd06a4edfa680cc7b4479884df840",
+    "semantic_hash": "d69cd06a4edfa680cc7b4479884df840"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\05-runtime-contracts.md": {
+    "mtime": 1779169466.396516,
+    "ast_hash": "e556ecc94e3aeb3a327c22690a18a0fd",
+    "semantic_hash": "e556ecc94e3aeb3a327c22690a18a0fd"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\06-data-contract.md": {
+    "mtime": 1779169466.3975291,
+    "ast_hash": "abd06530d3880fc6847279d28831c3b0",
+    "semantic_hash": "abd06530d3880fc6847279d28831c3b0"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\07-governance-contract.md": {
+    "mtime": 1779169466.3975291,
+    "ast_hash": "9d2ba1d4a35b5e631a906124f93c2d11",
+    "semantic_hash": "9d2ba1d4a35b5e631a906124f93c2d11"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\08-compatibility-profile.md": {
+    "mtime": 1779169466.3985267,
+    "ast_hash": "15f856746b962daffddfb5b87a55d456",
+    "semantic_hash": "15f856746b962daffddfb5b87a55d456"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\09-semi-conformance-matrix.md": {
+    "mtime": 1779169466.3995256,
+    "ast_hash": "a5842f0d6b0873d0eab3273211a3e3db",
+    "semantic_hash": "a5842f0d6b0873d0eab3273211a3e3db"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\10-sdk-contract.md": {
+    "mtime": 1779169466.3995256,
+    "ast_hash": "753c29bffd1e02f794bbf9f2a7399739",
+    "semantic_hash": "753c29bffd1e02f794bbf9f2a7399739"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\11-web-demo-apps.md": {
+    "mtime": 1779171645.9974768,
+    "ast_hash": "219577782eb2def87aed033157d1eb84",
+    "semantic_hash": "219577782eb2def87aed033157d1eb84"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\architecture.md": {
+    "mtime": 1779169466.4015288,
+    "ast_hash": "197e1b531e4f440de1b41348df2c13e3",
+    "semantic_hash": "197e1b531e4f440de1b41348df2c13e3"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\phase1-e2e-validation.md": {
+    "mtime": 1779175923.1441464,
+    "ast_hash": "5fbec93b5bc8068c7c4d5c03f671a7fa",
+    "semantic_hash": "5fbec93b5bc8068c7c4d5c03f671a7fa"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\phase2-cross-validation.md": {
+    "mtime": 1779175923.145144,
+    "ast_hash": "d8cc186f72afa0e5b157b67d17805589",
+    "semantic_hash": "d8cc186f72afa0e5b157b67d17805589"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\phase3-cross-validation.md": {
+    "mtime": 1779175923.145144,
+    "ast_hash": "fdf938537bba5e101c40da1a43005577",
+    "semantic_hash": "fdf938537bba5e101c40da1a43005577"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\phase4-cross-validation.md": {
+    "mtime": 1779175923.146143,
+    "ast_hash": "9345a45f9653492947df81753066f317",
+    "semantic_hash": "9345a45f9653492947df81753066f317"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\docs\\phase5-cross-validation.md": {
+    "mtime": 1779175923.146143,
+    "ast_hash": "9b1e8f16c8a2b3ebe30f2b7d91b4096a",
+    "semantic_hash": "9b1e8f16c8a2b3ebe30f2b7d91b4096a"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\docs\\delivery-roadmap.md": {
+    "mtime": 1779175923.1471424,
+    "ast_hash": "1b69c7ec2db2ae9a29003ebd4c5ecfd5",
+    "semantic_hash": "1b69c7ec2db2ae9a29003ebd4c5ecfd5"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\docs\\phase1-smallest-mvp.md": {
+    "mtime": 1779092680.5162969,
+    "ast_hash": "cfacc18836230ee60c7b904eeeddb086",
+    "semantic_hash": "cfacc18836230ee60c7b904eeeddb086"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\docs\\phase2-operational-tooling.md": {
+    "mtime": 1779175923.1481423,
+    "ast_hash": "8bc745d917dd2608bd9773978abcd98f",
+    "semantic_hash": "8bc745d917dd2608bd9773978abcd98f"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\docs\\phase3-transport-identity-hardening.md": {
+    "mtime": 1779175923.1481423,
+    "ast_hash": "7d5b4076192220c3140ba1825aedbe99",
+    "semantic_hash": "7d5b4076192220c3140ba1825aedbe99"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\docs\\phase4-notify-then-query.md": {
+    "mtime": 1779175923.1491454,
+    "ast_hash": "ed54c744bfa91b9b4cfa2644938633dc",
+    "semantic_hash": "ed54c744bfa91b9b4cfa2644938633dc"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server\\docs\\phase5-production-integration.md": {
+    "mtime": 1779175923.1491454,
+    "ast_hash": "b82c36697b3fb6a7b9baabe04c31d286",
+    "semantic_hash": "b82c36697b3fb6a7b9baabe04c31d286"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\docs\\delivery-roadmap.md": {
+    "mtime": 1779175923.1501458,
+    "ast_hash": "b1ca0cc3da0b5b22c1c1b8b3219f8d26",
+    "semantic_hash": "b1ca0cc3da0b5b22c1c1b8b3219f8d26"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\docs\\phase1-smallest-mvp.md": {
+    "mtime": 1779092680.5162969,
+    "ast_hash": "169d70d841408ceb9c6315b1c2799955",
+    "semantic_hash": "169d70d841408ceb9c6315b1c2799955"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\docs\\phase2-metadata-query-completeness.md": {
+    "mtime": 1779175923.1511488,
+    "ast_hash": "d897a1d2bd087f3609669d2a953f4cc3",
+    "semantic_hash": "d897a1d2bd087f3609669d2a953f4cc3"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\docs\\phase3-durable-persistence.md": {
+    "mtime": 1779175923.1511488,
+    "ast_hash": "b2786443c318daf88f347ba64e3f44b2",
+    "semantic_hash": "b2786443c318daf88f347ba64e3f44b2"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\docs\\phase4-runtime-reliability.md": {
+    "mtime": 1779175923.1521456,
+    "ast_hash": "2eead156e64fafdbdcb8e5e0eac7d6f2",
+    "semantic_hash": "2eead156e64fafdbdcb8e5e0eac7d6f2"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\docs\\phase5-governance-multilanguage.md": {
+    "mtime": 1779175923.1521456,
+    "ast_hash": "e65eb3be16c7ed34278590f89dd73b4a",
+    "semantic_hash": "e65eb3be16c7ed34278590f89dd73b4a"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python\\web\\frontend\\index.html": {
+    "mtime": 1779265538.3620982,
+    "ast_hash": "65d9d3542cfd6d38e0f4ed33e38eefef",
+    "semantic_hash": "65d9d3542cfd6d38e0f4ed33e38eefef"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\docs\\delivery-roadmap.md": {
+    "mtime": 1779175923.1531453,
+    "ast_hash": "b538c918f668f96815c9038babcf6ef3",
+    "semantic_hash": "b538c918f668f96815c9038babcf6ef3"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\docs\\phase1-smallest-mvp.md": {
+    "mtime": 1779092680.5175967,
+    "ast_hash": "e7214c40b332002a4ac58ea9a322a02c",
+    "semantic_hash": "e7214c40b332002a4ac58ea9a322a02c"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\docs\\phase2-durable-baseline.md": {
+    "mtime": 1779175923.1541429,
+    "ast_hash": "b439c1e4597aa7a9f3ca127c961fd311",
+    "semantic_hash": "b439c1e4597aa7a9f3ca127c961fd311"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\docs\\phase3-delivery-reliability.md": {
+    "mtime": 1779175923.1541429,
+    "ast_hash": "342a76a7f7895a6725ec33c39cabae65",
+    "semantic_hash": "342a76a7f7895a6725ec33c39cabae65"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\docs\\phase4-scenario-richness.md": {
+    "mtime": 1779175923.1551442,
+    "ast_hash": "d9da5f51b0b3dc962b32e30bef3dbdad",
+    "semantic_hash": "d9da5f51b0b3dc962b32e30bef3dbdad"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\docs\\phase5-production-readiness.md": {
+    "mtime": 1779175923.1551442,
+    "ast_hash": "83303701053aa6b3787f71e33a497f2d",
+    "semantic_hash": "83303701053aa6b3787f71e33a497f2d"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\scenarios\\alignment_drift.yaml": {
+    "mtime": 1779241989.985407,
+    "ast_hash": "79e2d1c30d62ed2ac35c6a4aca0e04c2",
+    "semantic_hash": "79e2d1c30d62ed2ac35c6a4aca0e04c2"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\scenarios\\bond_force_anomaly.yaml": {
+    "mtime": 1779242019.359287,
+    "ast_hash": "1c91bb3dd41410c9d5edca3ea6cab643",
+    "semantic_hash": "1c91bb3dd41410c9d5edca3ea6cab643"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\scenarios\\high_dcp_load.yaml": {
+    "mtime": 1779242038.8370414,
+    "ast_hash": "0a958bb22e3be3814b498d2dea4c92c6",
+    "semantic_hash": "0a958bb22e3be3814b498d2dea4c92c6"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\scenarios\\multiple_alarms.yaml": {
+    "mtime": 1779242030.4181592,
+    "ast_hash": "0bc064231cdfa322a9170f74817780ec",
+    "semantic_hash": "0bc064231cdfa322a9170f74817780ec"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\scenarios\\normal_operation.yaml": {
+    "mtime": 1779241982.2551475,
+    "ast_hash": "10123173db9b1ae74d798a9252a8b0cf",
+    "semantic_hash": "10123173db9b1ae74d798a9252a8b0cf"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\scenarios\\particle_event.yaml": {
+    "mtime": 1779242007.2929301,
+    "ast_hash": "f8fced5c3f14e98d9f20dd96b7815ab6",
+    "semantic_hash": "f8fced5c3f14e98d9f20dd96b7815ab6"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\simulator\\web\\frontend\\index.html": {
+    "mtime": 1779265538.3736136,
+    "ast_hash": "c9abeb9d265ef4a3b414e2b125a49926",
+    "semantic_hash": "c9abeb9d265ef4a3b414e2b125a49926"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\pdfs\\SEMI-E120-00-1225-EN_2026-05-13.pdf": {
+    "mtime": 1778650444.0,
+    "ast_hash": "c747efbe9f847cd43814f479f79f0987",
+    "semantic_hash": "c747efbe9f847cd43814f479f79f0987"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\pdfs\\SEMI-E120-02-1225-EN_2026-05-13.pdf": {
+    "mtime": 1778650463.0,
+    "ast_hash": "5118cea3a47996fd077aeaec52234831",
+    "semantic_hash": "5118cea3a47996fd077aeaec52234831"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\pdfs\\SEMI-E125-00-1225-EN_2026-05-13.pdf": {
+    "mtime": 1778650487.0,
+    "ast_hash": "8500e224aa1067faee27b3a9461b41c4",
+    "semantic_hash": "8500e224aa1067faee27b3a9461b41c4"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\pdfs\\SEMI-E125-02-1225-EN_2026-05-13.pdf": {
+    "mtime": 1778650497.0,
+    "ast_hash": "c38a3073193823916479bd45c0119b05",
+    "semantic_hash": "c38a3073193823916479bd45c0119b05"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\pdfs\\SEMI-E132-00-1225-EN_2026-05-13.pdf": {
+    "mtime": 1778650555.0,
+    "ast_hash": "5f3ea98ba38688865e501ca0741c2af7",
+    "semantic_hash": "5f3ea98ba38688865e501ca0741c2af7"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\pdfs\\SEMI-E132-02-1225-EN_2026-05-13.pdf": {
+    "mtime": 1778650574.0,
+    "ast_hash": "5d412843051feaa0b732f1d97cc02b98",
+    "semantic_hash": "5d412843051feaa0b732f1d97cc02b98"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\pdfs\\SEMI-E134-00-1225-EN_2026-05-13.pdf": {
+    "mtime": 1778650607.0,
+    "ast_hash": "e6d137f998faedd20de28b1feeddaf35",
+    "semantic_hash": "e6d137f998faedd20de28b1feeddaf35"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\pdfs\\SEMI-E134-02-1225-EN_2026-05-13.pdf": {
+    "mtime": 1778650596.0,
+    "ast_hash": "fa268a938ce862c115698e278cbafd0a",
+    "semantic_hash": "fa268a938ce862c115698e278cbafd0a"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\pdfs\\SEMI-E164-00-0414 (Reapproved 0721)-EN_2026-05-13.pdf": {
+    "mtime": 1778650474.0,
+    "ast_hash": "f9ff8d451a47d2f5764531cf4ca41ac6",
+    "semantic_hash": "f9ff8d451a47d2f5764531cf4ca41ac6"
+  },
+  "D:\\Projects\\SEMI\\eda&ai-proejct\\pdfs\\SEMI-E178-00-1125-EN_2026-05-13.pdf": {
+    "mtime": 1778650428.0,
+    "ast_hash": "8d71736d400f766f4d5cfde92b3e37a6",
+    "semantic_hash": "8d71736d400f766f4d5cfde92b3e37a6"
+  }
+}

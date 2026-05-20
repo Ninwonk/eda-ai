@@ -85,6 +85,7 @@ class ConnectionController:
         password: str,
         consumer_host: str,
         consumer_port: int,
+        compatibility_profile: str = "local_dev",
         request_id: str | None = None,
     ) -> dict[str, Any]:
         from web.server import _sdk_registry  # type: ignore[import]
@@ -92,6 +93,7 @@ class ConnectionController:
         endpoint = f"{grpc_host}:{grpc_port}"
         try:
             sdk = _sdk_registry.get_or_create(endpoint)
+            _sdk_registry.set_compatibility_profile(compatibility_profile)
             # Close existing session before establishing a new one to avoid session leaks
             try:
                 await sdk.disconnect(equipment_name)
@@ -99,7 +101,15 @@ class ConnectionController:
                 pass
             await sdk.connect(equipment_name, principal_id, password)
             connections = await sdk.list_connections()
-            return make_ok({"connected": True, "connections": connections}, request_id)
+            return make_ok(
+                {
+                    "connected": True,
+                    "connections": connections,
+                    "compatibility_profile": compatibility_profile,
+                    "governance_boundary": "GovernedEdaService",
+                },
+                request_id,
+            )
         except Exception as exc:
             logger.exception("connect failed for equipment_name=%s", equipment_name)
             return make_error("CONNECT_FAILED", _friendly_error(exc), request_id)
@@ -544,7 +554,7 @@ class MetadataController:
         try:
             params = await sdk.get_parameters_metadata(equipment_name)
             return make_ok(
-                [{"parameter_id": p.parameter_id, "name": p.name, "unit_id": p.unit_id, "type_id": p.type_id, "description": p.description} for p in params],
+                [{"parameter_id": p.parameter_id, "name": p.parameter_id, "unit_id": p.unit_id, "type_id": p.type_name, "description": p.description} for p in params],
                 request_id,
             )
         except Exception as exc:
@@ -570,7 +580,7 @@ class MetadataController:
         try:
             types = await sdk.get_type_definitions(equipment_name)
             return make_ok(
-                [{"type_id": t.type_id, "category": t.category, "description": t.description} for t in types],
+                [{"type_id": t.type_id, "category": t.base_type, "description": t.description} for t in types],
                 request_id,
             )
         except Exception as exc:

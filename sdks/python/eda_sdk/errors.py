@@ -61,3 +61,51 @@ class EdaMutationOutcomeUnknownError(RuntimeError):
             f"Outcome of '{operation}' on equipment '{equipment_name}' is unknown; "
             "use reconcile() to verify actual equipment state."
         )
+
+
+class EdaPolicyDeniedError(PermissionError):
+    """Raised when governance policy denies an SDK operation."""
+
+    error_code = "policy_denied"
+
+    def __init__(self, operation: str, reason: str, correlation_id: str | None = None) -> None:
+        self.operation = operation
+        self.reason = reason
+        self.correlation_id = correlation_id
+        super().__init__(f"Operation '{operation}' denied by governance policy: {reason}")
+
+
+class EdaApprovalRequiredError(PermissionError):
+    """Raised when an SDK operation requires approval but no valid approval was supplied."""
+
+    error_code = "approval_required"
+
+    def __init__(self, operation: str, correlation_id: str, risk_summary: dict[str, object]) -> None:
+        self.operation = operation
+        self.correlation_id = correlation_id
+        self.risk_summary = risk_summary
+        super().__init__(
+            f"Operation '{operation}' requires approval; correlation_id={correlation_id}"
+        )
+
+
+class EdaRateLimitedError(RuntimeError):
+    """Raised when governance rate limits reject an SDK operation."""
+
+    error_code = "rate_limited"
+
+    def __init__(self, operation: str, retry_after_seconds: float | None = None) -> None:
+        self.operation = operation
+        self.retry_after_seconds = retry_after_seconds
+        suffix = (
+            f"; retry after {retry_after_seconds:.1f}s"
+            if retry_after_seconds is not None
+            else ""
+        )
+        super().__init__(f"Operation '{operation}' exceeded governance rate limits{suffix}")
+
+
+class EdaGovernanceConfigurationError(RuntimeError):
+    """Raised when governance is configured inconsistently."""
+
+    error_code = "governance_config"

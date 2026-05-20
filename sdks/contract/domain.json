@@ -1,0 +1,25 @@
+{
+  "data_record": {
+    "attributes": {
+      "source": "fixture"
+    },
+    "equipment_name": "EQ-A",
+    "equipment_time": "2026-01-01T00:00:00+00:00",
+    "parameter_name": "BondForce",
+    "plan_id": "plan-001",
+    "quality": "good",
+    "record_id": "rec-001",
+    "sequence": 1,
+    "value": 42.0
+  },
+  "plan_definition": {
+    "equipment_name": "EQ-A",
+    "parameters": [
+      "BondForce",
+      "ChuckTemp"
+    ],
+    "plan_id": "plan-001",
+    "plan_name": "BaselineDcp",
+    "sampling_interval_seconds": 1.0
+  }
+}

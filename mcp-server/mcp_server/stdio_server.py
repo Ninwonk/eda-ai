@@ -10,6 +10,7 @@ from typing import Any
 from eda_sdk.service import EdaService
 from mcp_server.adapter import EdaMcpAdapter, McpAdapterError
 from mcp_server.config import DEFAULT_CONFIG, OPERATOR_CONFIG
+from mcp_server.identity import anonymous_identity
 from simulator import Phase1Simulator
 from simulator.services.grpc_runtime import Phase1GrpcServer
 
@@ -46,9 +47,23 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "eda_discover_interfaces": "Discover the E125/E132/E134 gRPC interface endpoints for the equipment.",
     # Phase 2 metadata
     "eda_get_equipment_structure": "Return the SEMI E125 equipment hierarchy (equipment/module/subsystem nodes).",
-    "eda_get_parameters": "Return all parameter definitions (ID, type, unit, description) for the equipment.",
-    "eda_get_events": "Return all simple event definitions for the equipment.",
-    "eda_get_exceptions_metadata": "Return all exception (alarm) definitions with severity for the equipment.",
+    "eda_get_node_descriptions": "Return descriptive text for specific equipment hierarchy nodes by node ID.",
+    "eda_get_parameters": (
+        "Return all parameter definitions (ID, type, unit, description) for the equipment. "
+        "The locator field declares the intended filter scope but locator-based filtering is "
+        "not yet applied server-side; all parameters are returned."
+    ),
+    "eda_get_state_machines": "Return all E125 state machine definitions (states, transitions) for the equipment.",
+    "eda_get_events": (
+        "Return all simple event definitions for the equipment. "
+        "The locator field declares the intended filter scope but locator-based filtering is "
+        "not yet applied server-side; all events are returned."
+    ),
+    "eda_get_exceptions": (
+        "Return all exception (alarm) definitions with severity for the equipment. "
+        "The locator field declares the intended filter scope but locator-based filtering is "
+        "not yet applied server-side; all exceptions are returned."
+    ),
     "eda_get_type_definitions": "Return SEMI scalar/complex type definitions used by this equipment.",
     "eda_get_units": "Return all unit definitions (ID, symbol, description) used by this equipment.",
     "eda_get_metadata_revision": "Return the latest E125 metadata revision and confidence status.",
@@ -183,19 +198,54 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {"equipment_name": _EQ_PARAM},
         "additionalProperties": False,
     },
+    "eda_get_node_descriptions": {
+        "type": "object",
+        "properties": {
+            "equipment_name": _EQ_PARAM,
+            "node_ids": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "List of node IDs to describe. Empty returns all nodes.",
+            },
+        },
+        "additionalProperties": False,
+    },
     "eda_get_parameters": {
+        "type": "object",
+        "properties": {
+            "equipment_name": _EQ_PARAM,
+            "locator": {
+                "type": "string",
+                "description": "Intended E125 locator path (not yet applied server-side).",
+            },
+        },
+        "additionalProperties": False,
+    },
+    "eda_get_state_machines": {
         "type": "object",
         "properties": {"equipment_name": _EQ_PARAM},
         "additionalProperties": False,
     },
     "eda_get_events": {
         "type": "object",
-        "properties": {"equipment_name": _EQ_PARAM},
+        "properties": {
+            "equipment_name": _EQ_PARAM,
+            "locator": {
+                "type": "string",
+                "description": "Intended E125 locator path (not yet applied server-side).",
+            },
+        },
         "additionalProperties": False,
     },
-    "eda_get_exceptions_metadata": {
+    "eda_get_exceptions": {
         "type": "object",
-        "properties": {"equipment_name": _EQ_PARAM},
+        "properties": {
+            "equipment_name": _EQ_PARAM,
+            "locator": {
+                "type": "string",
+                "description": "Intended E125 locator path (not yet applied server-side).",
+            },
+        },
         "additionalProperties": False,
     },
     "eda_get_type_definitions": {
@@ -320,6 +370,9 @@ class MinimalMcpStdioServer:
         self._adapter = adapter
         self._tools: dict[str, JsonRpcTool] = adapter.tool_registry()
 
+    def _refresh_tools(self) -> None:
+        self._tools = self._adapter.tool_registry()
+
     async def handle(self, request: dict[str, Any]) -> dict[str, Any] | None:
         method = request.get("method")
         request_id = request.get("id")
@@ -357,7 +410,8 @@ class MinimalMcpStdioServer:
                 arguments = params.get("arguments") or {}
                 if name not in self._tools:
                     return self._error(request_id, -32602, f"unknown tool: {name}")
-                result = await self._tools[name](**arguments)
+                identity = anonymous_identity(name)
+                result = await self._adapter.call_tool_with_audit(name, identity=identity, **arguments)
                 return self._response(
                     request_id,
                     {

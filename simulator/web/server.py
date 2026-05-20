@@ -55,6 +55,21 @@ def _build_app(snapshot: RuntimeSnapshotService) -> FastAPI:
         data = await snapshot.get_summary()
         return _ok(data)
 
+    @app.get("/api/phase5/status")
+    async def phase5_status() -> JSONResponse:
+        summary = await snapshot.get_summary()
+        scenario = summary.get("scenario_status") or {}
+        return _ok(
+            {
+                "readiness": "ready",
+                "diagnostics_api": True,
+                "compatibility_profile": scenario.get("profile", "simulator_extended"),
+                "governance_boundary": "simulator diagnostics only",
+                "query_bounds": {"default_limit": 100, "max_debug_limit": 100},
+                "standard_api": False,
+            }
+        )
+
     @app.get("/api/model/tree")
     async def model_tree() -> JSONResponse:
         return _ok(snapshot.get_model_tree())
@@ -98,6 +113,26 @@ def _build_app(snapshot: RuntimeSnapshotService) -> FastAPI:
     @app.get("/api/debug/delivery")
     async def debug_delivery() -> JSONResponse:
         return _ok(snapshot.get_delivery_metrics())
+
+    @app.get("/api/runtime/readiness")
+    async def runtime_readiness() -> JSONResponse:
+        return _ok(await snapshot.get_readiness())
+
+    @app.get("/api/runtime/metrics")
+    async def runtime_metrics() -> JSONResponse:
+        return _ok(await snapshot.get_metrics())
+
+    @app.get("/api/runtime/conformance-evidence")
+    async def runtime_conformance_evidence() -> JSONResponse:
+        return _ok(await snapshot.get_conformance_evidence())
+
+    @app.get("/api/runtime/compatibility-profile")
+    async def runtime_compatibility_profile() -> JSONResponse:
+        return _ok(snapshot.get_compatibility_profile())
+
+    @app.get("/api/debug/security")
+    async def debug_security() -> JSONResponse:
+        return _ok(snapshot.get_security_diagnostics())
 
     # ------------------------------------------------------------------ #
     # Phase 4: Scenario control endpoints

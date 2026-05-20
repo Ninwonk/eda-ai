@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import queue
 import sys
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -131,6 +134,36 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
         except PermissionError as exc:
             context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
 
+    # ------------------------------------------------------------------
+    # Stub RPCs — not yet fully implemented
+    # ------------------------------------------------------------------
+
+    def DataCollectionUsageStream(self, request_iterator, context):
+        """Server-side streaming data collection — not yet implemented."""
+        context.abort(grpc.StatusCode.UNIMPLEMENTED, "DataCollectionUsageStream not implemented")
+
+    def DataCollectionNotificationUsageStream(self, request_iterator, context):
+        """Notification usage stream — not yet implemented."""
+        context.abort(grpc.StatusCode.UNIMPLEMENTED, "DataCollectionNotificationUsageStream not implemented")
+
+    def GetCurrentDateTime(self, request, context):
+        """Return equipment wall-clock time."""
+        timestamp = Timestamp()
+        timestamp.GetCurrentTime()
+        return e134_pb2.GetCurrentDateTimeResponseType(current_date_time=timestamp)
+
+    def GetCurrentPerformanceStatus(self, request, context):
+        """Return current performance status — stub."""
+        context.abort(grpc.StatusCode.UNIMPLEMENTED, "GetCurrentPerformanceStatus not implemented")
+
+    def GetObjTypeInstanceIds(self, request, context):
+        """Return object type instance IDs — stub."""
+        context.abort(grpc.StatusCode.UNIMPLEMENTED, "GetObjTypeInstanceIds not implemented")
+
+    def GetObjTypeAttributes(self, request, context):
+        """Return object type attributes — stub."""
+        context.abort(grpc.StatusCode.UNIMPLEMENTED, "GetObjTypeAttributes not implemented")
+
     def _require_session(self, context) -> str:
         session_id = _metadata_value(context.invocation_metadata(), "session-id")
         if not session_id:
@@ -139,22 +172,70 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
 
 
 class E134ConsumerPushClient:
+    """Push-side client that maintains a persistent gRPC stream with reconnect/backoff."""
+
+    _SENTINEL = object()
+
     def __init__(self, endpoint: str) -> None:
         self._endpoint = endpoint
         self._channel = grpc.insecure_channel(endpoint)
         self._stub = e134_grpc.E134DataCollectionConsumerStub(self._channel)
+        self._queue: queue.Queue = queue.Queue(maxsize=500)
+        self._closed = False
+        self._thread = threading.Thread(
+            target=self._stream_loop, daemon=True, name="e134-consumer-push"
+        )
+        self._thread.start()
+
+    def _request_generator(self):
+        """Yield ConsumerDataCollectionUsageStreamRequest items from the queue."""
+        while not self._closed:
+            try:
+                item = self._queue.get(timeout=1.0)
+            except queue.Empty:
+                continue
+            if item is self._SENTINEL:
+                return
+            record: GeneratedRecord = item
+            if record.kind != "notification":
+                yield _new_data_request(record)
+
+    def _run_stream(self) -> None:
+        for _ in self._stub.ConsumerDataCollectionUsageStream(self._request_generator()):
+            pass
+
+    def _stream_loop(self) -> None:
+        backoff = 1.0
+        max_backoff = 30.0
+        while not self._closed:
+            try:
+                self._run_stream()
+                backoff = 1.0
+            except grpc.RpcError:
+                if self._closed:
+                    return
+                time.sleep(min(backoff, max_backoff))
+                backoff = min(backoff * 2, max_backoff)
+            except Exception:
+                if self._closed:
+                    return
+                time.sleep(min(backoff, max_backoff))
+                backoff = min(backoff * 2, max_backoff)
 
     async def push(self, record: GeneratedRecord) -> None:
-        if record.kind == "notification":
+        if self._closed:
             return
-        request = _new_data_request(record)
-        loop = asyncio.get_event_loop()
-        await loop.run_in_executor(
-            None,
-            lambda: list(self._stub.ConsumerDataCollectionUsageStream(iter([request]))),
-        )
+        try:
+            self._queue.put_nowait(record)
+        except queue.Full:
+            pass  # drop on overflow; buffered replay handles reconnect scenarios
 
     def close(self) -> None:
+        self._closed = True
+        try:
+            self._queue.put_nowait(self._SENTINEL)
+        except queue.Full:
+            pass
         self._channel.close()
 
 

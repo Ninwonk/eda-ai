@@ -24,11 +24,26 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
         self._run_coro = run_coro
 
     def GetEquipmentInformation(self, request, context):
-        challenge = self._simulator.get_or_create_challenge(request.client_id)
+        principal_id = request.client_id
+        salt = self._simulator.get_principal_salt(principal_id)
+        challenge = self._simulator.get_or_create_challenge(principal_id)
         return e132_pb2.GetEquipmentInformationResponseType(
-            salt=b"phase1",
+            salt=salt,
             challenge_token=challenge,
         )
+
+    def ChangeACLPassword(self, request, context):
+        try:
+            self._run_coro(
+                self._simulator.change_acl_password_hash(
+                    request.client_id,
+                    request.salt,
+                    request.acl_password_hash,
+                )
+            )
+            return e132_pb2.ChangeACLPasswordResponseType()
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
 
     def IsEquipmentServerAlive(self, request, context):
         return e132_pb2.IsEquipmentServerAliveResponseType(
@@ -66,6 +81,12 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
             context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
             return
 
+        # Cancel any pending grace-period close for reconnection
+        try:
+            self._run_coro(self._simulator.cancel_pending_disconnect(session_id))
+        except Exception:
+            pass
+
         done = threading.Event()
 
         def _drain_requests():
@@ -79,23 +100,48 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
             session_established_notification=e132_pb2.SessionEstablishedNotificationType(from_frozen=False)
         )
 
-        while not done.wait(timeout=30):
-            if not context.is_active():
-                return
+        try:
+            while not done.wait(timeout=30):
+                if not context.is_active():
+                    return
+                try:
+                    self._simulator.get_session(session_id)
+                except PermissionError:
+                    return
+                yield e132_pb2.SessionUsageStreamResponse(
+                    session_ping_query_to_receiver=e132_pb2.SessionPingQueryType()
+                )
+        finally:
+            # Schedule a grace-period close instead of immediately destroying the session.
+            # If the client reconnects within the grace period the pending close is cancelled.
+            # If CloseSession was already called the session is gone and this is a no-op.
             try:
-                self._simulator.get_session(session_id)
-            except PermissionError:
-                return
-            yield e132_pb2.SessionUsageStreamResponse(
-                session_ping_query_to_receiver=e132_pb2.SessionPingQueryType()
-            )
+                self._run_coro(self._simulator.mark_session_disconnected(session_id, grace_seconds=30.0))
+            except Exception:
+                pass
 
 
 class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):
-    def __init__(self, simulator: Phase1Simulator) -> None:
+    def __init__(self, simulator: Phase1Simulator, run_coro: Callable) -> None:
         self._simulator = simulator
+        self._run_coro = run_coro
+
+    def _check_security_read(self, context) -> bool:
+        """Validate session-id and security.read privilege. Returns True on success."""
+        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        if not session_id:
+            context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
+            return False
+        try:
+            self._simulator._require_session(session_id, "security.read")
+            return True
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+            return False
 
     def GetDefinedPrivileges(self, request, context):
+        if not self._check_security_read(context):
+            return e132_pb2.GetDefinedPrivilegesResponseType()
         return e132_pb2.GetDefinedPrivilegesResponseType(
             privileges=[
                 e132_pb2.DefinedPrivilegeType(privilege_id=privilege, description=f"Phase 1 privilege {privilege}")
@@ -104,6 +150,8 @@ class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):
         )
 
     def GetACL(self, request, context):
+        if not self._check_security_read(context):
+            return e132_pb2.GetACLResponseType()
         acl_entries = []
         for principal in self._simulator.list_acl():
             acl_entries.append(
@@ -119,6 +167,8 @@ class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):
         return e132_pb2.GetACLResponseType(acl_entries=acl_entries)
 
     def GetActiveSessions(self, request, context):
+        if not self._check_security_read(context):
+            return e132_pb2.GetActiveSessionsResponseType()
         return e132_pb2.GetActiveSessionsResponseType(
             active_sessions=[
                 e132_pb2.ActiveSessionType(
@@ -181,7 +231,7 @@ class E132InterfaceDiscoveryServicer(e132_grpc.E132InterfaceDiscoveryServicer):
 
 def add_e132_servicers(server: grpc.Server, simulator: Phase1Simulator, endpoint: str, run_coro: Callable) -> None:
     e132_grpc.add_E132SessionManagementServicer_to_server(E132SessionManagementServicer(simulator, run_coro), server)
-    e132_grpc.add_E132SecurityAdminServicer_to_server(E132SecurityAdminServicer(simulator), server)
+    e132_grpc.add_E132SecurityAdminServicer_to_server(E132SecurityAdminServicer(simulator, run_coro), server)
     e132_grpc.add_E132InterfaceDiscoveryServicer_to_server(E132InterfaceDiscoveryServicer(simulator, endpoint), server)
 
 
@@ -207,4 +257,11 @@ def _endpoint_from_http_endpoint(endpoint: e132_pb2.HttpEndPointType) -> str | N
         return f"{port.target_address}:{port.port_number}"
     if endpoint.url:
         return endpoint.url.removeprefix("http://").removeprefix("https://")
+    return None
+
+
+def _metadata_value(metadata, key: str) -> str | None:
+    for item in metadata:
+        if item.key == key:
+            return item.value
     return None

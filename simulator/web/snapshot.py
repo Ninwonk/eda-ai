@@ -48,6 +48,8 @@ class RuntimeSnapshotService:
                 "total": len(records),
             },
             "scenario_status": self.get_scenario_status(),
+            "readiness": await self._sim.get_readiness(),
+            "compatibility_profile": self._sim.get_compatibility_profile_diagnostics(),
         }
 
     # ------------------------------------------------------------------
@@ -207,6 +209,21 @@ class RuntimeSnapshotService:
                 "buffer_depths": {},
             }
         return metrics
+
+    async def get_readiness(self) -> dict[str, Any]:
+        return await self._sim.get_readiness()
+
+    async def get_metrics(self) -> dict[str, Any]:
+        return await self._sim.get_metrics()
+
+    async def get_conformance_evidence(self) -> dict[str, Any]:
+        return await self._sim.get_conformance_evidence()
+
+    def get_compatibility_profile(self) -> dict[str, Any]:
+        return self._sim.get_compatibility_profile_diagnostics()
+
+    def get_security_diagnostics(self) -> dict[str, Any]:
+        return self._sim.get_security_diagnostics()
 
     def get_dcps(self) -> list[dict[str, Any]]:
         result = []
