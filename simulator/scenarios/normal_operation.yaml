@@ -1,0 +1,58 @@
+scenario_id: "scenario-001"
+name: "NormalOperation"
+duration_seconds: 300
+seed: 42
+initial_state:
+  equipment_state: "STANDBY"
+  manufacturing_context:
+    lot_id: "LOT-001"
+    carrier_id: "CARRIER-001"
+    recipe_id: "RECIPE-STANDARD"
+    job_id: "JOB-001"
+    step_id: "STEP-BOND"
+parameters:
+  BondForce:
+    pattern: "sinusoidal"
+    nominal: 120.0
+    amplitude: 2.4
+    period_ticks: 20
+  HeadTemperature:
+    pattern: "sinusoidal"
+    nominal: 42.0
+    amplitude: 0.84
+    period_ticks: 30
+  AlignmentAccuracy:
+    pattern: "random_walk"
+    nominal: 0.8
+    step_size: 0.02
+    seed: 42
+  ParticleCount_Surface:
+    pattern: "static"
+    value: 3.0
+timeline:
+  - at_second: 0
+    action: "state_transition"
+    state_machine: "ControlState"
+    transition: 1
+    from_state: "STANDBY"
+    to_state: "PROCESSING"
+  - at_second: 30
+    action: "emit_event"
+    event_name: "CycleCompleted"
+  - at_second: 60
+    action: "state_transition"
+    state_machine: "ProcessingState"
+    transition: 1
+    from_state: "IDLE"
+    to_state: "PROCESSING"
+  - at_second: 150
+    action: "emit_event"
+    event_name: "CycleCompleted"
+  - at_second: 270
+    action: "state_transition"
+    state_machine: "ControlState"
+    transition: 2
+    from_state: "PROCESSING"
+    to_state: "STANDBY"
+tags: ["normal", "baseline"]
+profile: "simulator_extended"

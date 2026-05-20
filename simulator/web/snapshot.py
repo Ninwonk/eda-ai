@@ -47,6 +47,7 @@ class RuntimeSnapshotService:
                 "notification": counts.get("notification", 0),
                 "total": len(records),
             },
+            "scenario_status": self.get_scenario_status(),
         }
 
     # ------------------------------------------------------------------
@@ -75,23 +76,65 @@ class RuntimeSnapshotService:
         }
 
     # ------------------------------------------------------------------
+    # Phase 4: Scenario status and list
+    # ------------------------------------------------------------------
+
+    def get_scenario_status(self) -> dict[str, Any]:
+        """Return current scenario runtime status (Phase 4 diagnostic)."""
+        return self._sim.get_scenario_status()
+
+    def get_scenario_list(self) -> list[dict[str, Any]]:
+        """Return all loaded scenario definitions."""
+        engine = self._sim._scenario_engine
+        definitions = engine.list_definitions()
+        return [
+            {
+                "scenario_id": d.scenario_id,
+                "name": d.name,
+                "tags": d.tags,
+                "profile": d.profile,
+                "duration_seconds": d.duration_seconds,
+                "seed": d.seed,
+                "parameter_count": len(d.parameter_configs),
+                "exception_count": len(d.exception_configs),
+                "timeline_action_count": len(d.timeline),
+            }
+            for d in definitions
+        ]
+
+    def get_current_exceptions(self) -> list[dict[str, Any]]:
+        """Return the currently set exceptions from the active scenario engine."""
+        engine = self._sim._scenario_engine
+        return engine.get_current_exceptions()
+
+    # ------------------------------------------------------------------
     # Current parameter values (nominal + small simulated drift)
     # ------------------------------------------------------------------
 
     def get_current_parameters(self) -> list[dict[str, Any]]:
         now_ts = datetime.now(UTC).timestamp()
+        engine = self._sim._scenario_engine
+        active_scenario = engine.get_active_scenario()
         result = []
         for i, p in enumerate(self._sim.model.parameters):
-            # Deterministic per-parameter oscillation so different params drift differently
-            drift = math.sin(now_ts / 7.0 + i * 1.3) * max(p.nominal * 0.02, 0.1)
-            current_value = round(p.nominal + drift, 4)
+            quality = "good"
+            # Phase 4: use scenario-driven value when a scenario is active
+            scenario_value: float | None = None
+            if active_scenario is not None:
+                scenario_value = active_scenario.get_parameter_value(p.name)
+                quality = "scenario"
+            if scenario_value is not None:
+                current_value = round(scenario_value, 4)
+            else:
+                drift = math.sin(now_ts / 7.0 + i * 1.3) * max(p.nominal * 0.02, 0.1)
+                current_value = round(p.nominal + drift, 4)
             result.append(
                 {
                     "name": p.name,
                     "unit": p.unit,
                     "nominal": p.nominal,
                     "current_value": current_value,
-                    "quality": "good",
+                    "quality": quality,
                     "sampled_at": datetime.now(UTC).isoformat(),
                 }
             )

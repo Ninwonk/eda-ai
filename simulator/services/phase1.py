@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 
 from simulator.config.defaults import (
     DEFAULT_EQUIPMENT_NAME,
@@ -24,6 +25,7 @@ from simulator.persistence.ports import (
     SessionSnapshot,
     SimulatorPersistencePort,
 )
+from simulator.scenario.engine import ScenarioEngine, ScenarioRuntime
 from simulator.security.auth import AuthService, PrincipalRecord
 
 
@@ -72,6 +74,7 @@ class Phase1Simulator:
         equipment_model: EquipmentModel | None = None,
         persistence: SimulatorPersistencePort | None = None,
         principals: list[PrincipalRecord] | None = None,
+        scenario_engine: ScenarioEngine | None = None,
     ) -> None:
         self.model = equipment_model or default_equipment_model()
         self.persistence = persistence or InMemorySimulatorPersistence()
@@ -95,6 +98,9 @@ class Phase1Simulator:
         self._delivery_buffers: dict[str, list[GeneratedRecord]] = {}
         self._buffering_consumers: set[str] = set()
         self._max_buffer_size: int = 500
+        # Phase 4: scenario engine (lazy init if None)
+        self._scenario_engine: ScenarioEngine = scenario_engine or ScenarioEngine()
+        self._scenario_tick_task: asyncio.Task[None] | None = None
 
     async def register_consumer(
         self,
@@ -344,6 +350,11 @@ class Phase1Simulator:
 
     async def get_current_set_exceptions(self, session_id: str) -> list[dict[str, str]]:
         self._require_session(session_id, "data.read_current")
+        # Phase 4: delegate to scenario engine's exception runtime when a scenario is active
+        active_scenario = self._scenario_engine.get_active_scenario()
+        if active_scenario is not None:
+            return self._scenario_engine.get_current_exceptions()
+        # Fallback to legacy hard-coded exception when no scenario is running
         return [{"exception_name": "HeadTemperatureHigh", "severity": "warning", "state": "set"}]
 
     async def list_defined_plans(self, session_id: str) -> list[str]:
@@ -359,6 +370,9 @@ class Phase1Simulator:
         self._generator_tasks.clear()
         for task in tasks:
             task.cancel()
+        if self._scenario_tick_task is not None:
+            self._scenario_tick_task.cancel()
+            self._scenario_tick_task = None
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -382,9 +396,47 @@ class Phase1Simulator:
             while True:
                 await asyncio.sleep(plan.sampling_interval_seconds)
                 tick += 1
+
+                # Phase 4: collect emitted scenario events/exceptions (advance happens once per tick)
+                scenario_emitted: list[dict] = []
+                first_param = plan.parameters[0] if plan.parameters else None
+                if first_param is not None:
+                    result = self._scenario_engine.apply_to_plan_generator(
+                        first_param, tick, plan.sampling_interval_seconds
+                    )
+                    scenario_emitted = result.get("emitted", [])
+
+                # Publish data records (scenario-driven values if available, else sinusoidal fallback)
                 for parameter_name in plan.parameters:
                     await self._publish(self._make_data_record(plan, parameter_name, tick))
-                if "CycleCompleted" in plan.events:
+
+                # Publish scenario-emitted events and exceptions
+                mfg_attrs = self._scenario_engine.get_mfg_attributes()
+                for emitted in scenario_emitted:
+                    kind = emitted.get("kind", "event")
+                    name = emitted.get("name", "")
+                    value = emitted.get("value", None)
+                    attrs: dict[str, object] = {
+                        "plan_name": plan.plan_name,
+                        **mfg_attrs,
+                        **emitted.get("attributes", {}),
+                    }
+                    await self._publish(
+                        GeneratedRecord(
+                            kind=kind,
+                            equipment_name=plan.equipment_name,
+                            plan_id=plan.plan_id,
+                            name=name,
+                            value=value,
+                            equipment_time=self._now(),
+                            sequence=self._next_sequence(),
+                            attributes=attrs,
+                        )
+                    )
+
+                # Legacy CycleCompleted event when no scenario is running (backward compat)
+                active_scenario = self._scenario_engine.get_active_scenario()
+                if active_scenario is None and "CycleCompleted" in plan.events:
                     await self._publish(
                         GeneratedRecord(
                             kind="event",
@@ -397,7 +449,9 @@ class Phase1Simulator:
                             attributes={"description": "Phase 1 simulated cycle completed"},
                         )
                     )
-                if "HeadTemperatureHigh" in plan.exceptions:
+
+                # Legacy HeadTemperatureHigh exception when no scenario is running
+                if active_scenario is None and "HeadTemperatureHigh" in plan.exceptions:
                     if tick == 1 or tick % 5 == 0:
                         await self._publish(
                             GeneratedRecord(
@@ -428,8 +482,20 @@ class Phase1Simulator:
             raise
 
     def _make_data_record(self, plan: PlanRecord, parameter_name: str, tick: int) -> GeneratedRecord:
-        nominal = {parameter.name: parameter.nominal for parameter in self.model.parameters}[parameter_name]
-        value = nominal + math.sin(tick / 2.0) * max(nominal * 0.02, 0.1)
+        nominal_map = {parameter.name: parameter.nominal for parameter in self.model.parameters}
+        nominal = nominal_map.get(parameter_name, 1.0)
+
+        # Phase 4: use scenario-driven value if available
+        scenario_value = self._scenario_engine.get_active_scenario() and self._scenario_engine.get_active_scenario().get_parameter_value(parameter_name)  # type: ignore[union-attr]
+        if scenario_value is not None:
+            value = scenario_value
+        else:
+            value = nominal + math.sin(tick / 2.0) * max(nominal * 0.02, 0.1)
+
+        # Build attributes with manufacturing context
+        mfg_attrs = self._scenario_engine.get_mfg_attributes()
+        attrs: dict[str, object] = {"plan_name": plan.plan_name, **mfg_attrs}
+
         return GeneratedRecord(
             kind="data",
             equipment_name=plan.equipment_name,
@@ -438,8 +504,91 @@ class Phase1Simulator:
             value=round(value, 4),
             equipment_time=self._now(),
             sequence=self._next_sequence(),
-            attributes={"plan_name": plan.plan_name},
+            attributes=attrs,
         )
+
+    # ------------------------------------------------------------------
+    # Phase 4: scenario control methods
+    # ------------------------------------------------------------------
+
+    async def _scenario_tick_loop(self, sampling_interval: float = 1.0) -> None:
+        """Independent tick loop that advances the active scenario every second.
+
+        Runs regardless of whether any DCP plan is active, so scenarios tick
+        even when no SDK client is connected.
+        """
+        while True:
+            await asyncio.sleep(sampling_interval)
+            emitted = self._scenario_engine.advance_tick(sampling_interval)
+            if not emitted:
+                # Check if scenario ended naturally
+                if self._scenario_engine.get_active_scenario() is None:
+                    break
+                continue
+            mfg_attrs = self._scenario_engine.get_mfg_attributes()
+            # Use any active plan_id for context, or empty string if no plans
+            plan_id = next(iter(self._plans), "")
+            for record_dict in emitted:
+                kind = record_dict.get("kind", "event")
+                name = record_dict.get("name", "")
+                value = record_dict.get("value", None)
+                attrs: dict[str, object] = {
+                    "plan_id": plan_id,
+                    **mfg_attrs,
+                    **record_dict.get("attributes", {}),
+                }
+                await self._publish(
+                    GeneratedRecord(
+                        kind=kind,
+                        equipment_name=self.model.equipment_name,
+                        plan_id=plan_id,
+                        name=name,
+                        value=value,
+                        equipment_time=self._now(),
+                        sequence=self._next_sequence(),
+                        attributes=attrs,
+                    )
+                )
+
+    def start_scenario(self, scenario_id: str, seed: int | None = None) -> dict[str, object]:
+        """Start a named scenario.  Returns scenario status dict."""
+        # Cancel any previous tick task
+        if self._scenario_tick_task is not None:
+            self._scenario_tick_task.cancel()
+            self._scenario_tick_task = None
+        self._scenario_engine.start_scenario(scenario_id, seed=seed)
+        # Start the independent tick loop
+        self._scenario_tick_task = asyncio.create_task(self._scenario_tick_loop())
+        return self._scenario_engine.get_scenario_status()
+
+    def stop_scenario(self, scenario_id: str | None = None) -> None:
+        """Stop the active scenario."""
+        self._scenario_engine.stop_scenario(scenario_id)
+        if self._scenario_tick_task is not None:
+            self._scenario_tick_task.cancel()
+            self._scenario_tick_task = None
+
+    def get_scenario_status(self) -> dict[str, object]:
+        """Return current scenario status (Phase 4 diagnostic)."""
+        return self._scenario_engine.get_scenario_status()
+
+    def load_scenario(self, path: str | Path) -> dict[str, object]:
+        """Load a scenario definition from a YAML/JSON file."""
+        defn = self._scenario_engine.load_scenario(path)
+        return {
+            "scenario_id": defn.scenario_id,
+            "name": defn.name,
+            "tags": defn.tags,
+            "profile": defn.profile,
+        }
+
+    def load_scenarios_from_directory(self, directory: str | Path) -> list[dict[str, object]]:
+        """Load all scenarios from a directory."""
+        defns = self._scenario_engine.load_scenarios_from_directory(directory)
+        return [
+            {"scenario_id": d.scenario_id, "name": d.name, "tags": d.tags, "profile": d.profile}
+            for d in defns
+        ]
 
     async def _publish(self, record: GeneratedRecord) -> None:
         if "record_id" not in record.attributes:

@@ -1,0 +1,64 @@
+scenario_id: "scenario-003"
+name: "ParticleEvent"
+duration_seconds: 300
+seed: 456
+initial_state:
+  equipment_state: "PROCESSING"
+  manufacturing_context:
+    lot_id: "LOT-PARTICLE-001"
+    carrier_id: "CARRIER-003"
+    recipe_id: "RECIPE-STANDARD"
+    job_id: "JOB-PARTICLE-001"
+    wafer_id: "WAFER-003"
+    step_id: "STEP-INSPECT"
+parameters:
+  BondForce:
+    pattern: "sinusoidal"
+    nominal: 120.0
+    amplitude: 2.4
+    period_ticks: 20
+  HeadTemperature:
+    pattern: "sinusoidal"
+    nominal: 42.0
+    amplitude: 0.84
+    period_ticks: 30
+  AlignmentAccuracy:
+    pattern: "random_walk"
+    nominal: 0.8
+    step_size: 0.02
+    seed: 456
+  ParticleCount_Surface:
+    pattern: "step"
+    nominal: 3.0
+    step_at_tick: 60
+    step_value: 45.0
+    recovery_at_tick: 150
+    recovery_value: 3.0
+exceptions:
+  ParticleCountHigh:
+    severity: "alarm"
+    threshold_parameter: "ParticleCount_Surface"
+    set_threshold: 30.0
+    clear_threshold: 10.0
+timeline:
+  - at_second: 0
+    action: "state_transition"
+    state_machine: "ControlState"
+    transition: 1
+    from_state: "STANDBY"
+    to_state: "PROCESSING"
+  - at_second: 60
+    action: "set_exception"
+    exception_name: "ParticleCountHigh"
+    severity: "alarm"
+  - at_second: 60
+    action: "emit_event"
+    event_name: "ParticleContaminationDetected"
+  - at_second: 150
+    action: "clear_exception"
+    exception_name: "ParticleCountHigh"
+  - at_second: 160
+    action: "emit_event"
+    event_name: "CycleCompleted"
+tags: ["alarm", "particle", "contamination"]
+profile: "simulator_extended"

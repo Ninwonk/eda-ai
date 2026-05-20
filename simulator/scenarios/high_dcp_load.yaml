@@ -1,0 +1,57 @@
+scenario_id: "scenario-006"
+name: "HighDcpLoad"
+duration_seconds: 300
+seed: 2002
+initial_state:
+  equipment_state: "PROCESSING"
+  manufacturing_context:
+    lot_id: "LOT-LOAD-001"
+    carrier_id: "CARRIER-006"
+    recipe_id: "RECIPE-HIGH-FREQ"
+    job_id: "JOB-LOAD-001"
+    step_id: "STEP-BOND"
+parameters:
+  BondForce:
+    pattern: "sinusoidal"
+    nominal: 120.0
+    amplitude: 2.4
+    period_ticks: 10
+  HeadTemperature:
+    pattern: "sinusoidal"
+    nominal: 42.0
+    amplitude: 0.84
+    period_ticks: 15
+  AlignmentAccuracy:
+    pattern: "random_walk"
+    nominal: 0.8
+    step_size: 0.01
+    seed: 2002
+  ParticleCount_Surface:
+    pattern: "random_walk"
+    nominal: 3.0
+    step_size: 0.5
+    seed: 3003
+timeline:
+  - at_second: 0
+    action: "state_transition"
+    state_machine: "ControlState"
+    transition: 1
+    from_state: "STANDBY"
+    to_state: "PROCESSING"
+  - at_second: 50
+    action: "emit_event"
+    event_name: "CycleCompleted"
+  - at_second: 100
+    action: "emit_event"
+    event_name: "CycleCompleted"
+  - at_second: 150
+    action: "emit_event"
+    event_name: "CycleCompleted"
+  - at_second: 270
+    action: "state_transition"
+    state_machine: "ControlState"
+    transition: 2
+    from_state: "PROCESSING"
+    to_state: "STANDBY"
+tags: ["performance", "high-load", "dcp"]
+profile: "simulator_extended"

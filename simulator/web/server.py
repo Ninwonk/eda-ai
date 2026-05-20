@@ -14,6 +14,7 @@ from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.requests import Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from simulator.services.phase1 import Phase1Simulator
@@ -99,6 +100,72 @@ def _build_app(snapshot: RuntimeSnapshotService) -> FastAPI:
         return _ok(snapshot.get_delivery_metrics())
 
     # ------------------------------------------------------------------ #
+    # Phase 4: Scenario control endpoints
+    # ------------------------------------------------------------------ #
+
+    @app.get("/api/scenario/status")
+    async def scenario_status() -> JSONResponse:
+        """Return the current scenario runtime status."""
+        return _ok(snapshot.get_scenario_status())
+
+    @app.get("/api/scenario/list")
+    async def scenario_list() -> JSONResponse:
+        """Return all loaded scenario definitions."""
+        return _ok(snapshot.get_scenario_list())
+
+    @app.post("/api/scenario/start")
+    async def scenario_start(request: Request) -> JSONResponse:
+        """Start a scenario by scenario_id. Body: {scenario_id: str, seed?: int}"""
+        rid = str(uuid.uuid4())
+        try:
+            body = await request.json()
+            scenario_id = str(body.get("scenario_id", ""))
+            seed = body.get("seed", None)
+            if seed is not None:
+                seed = int(seed)
+            if not scenario_id:
+                return JSONResponse(
+                    {"request_id": rid, "status": "error", "error": "scenario_id is required"},
+                    status_code=400,
+                )
+            status = snapshot._sim.start_scenario(scenario_id, seed=seed)
+            return _ok(status, request_id=rid)
+        except KeyError as exc:
+            return JSONResponse(
+                {"request_id": rid, "status": "error", "error": str(exc)},
+                status_code=404,
+            )
+        except Exception as exc:
+            return JSONResponse(
+                {"request_id": rid, "status": "error", "error": str(exc)},
+                status_code=500,
+            )
+
+    @app.post("/api/scenario/stop")
+    async def scenario_stop(request: Request) -> JSONResponse:
+        """Stop the active scenario. Body: {scenario_id?: str}"""
+        rid = str(uuid.uuid4())
+        try:
+            body: dict[str, Any] = {}
+            try:
+                body = await request.json()
+            except Exception:
+                pass
+            scenario_id = body.get("scenario_id", None)
+            snapshot._sim.stop_scenario(scenario_id)
+            return _ok({"stopped": True}, request_id=rid)
+        except Exception as exc:
+            return JSONResponse(
+                {"request_id": rid, "status": "error", "error": str(exc)},
+                status_code=500,
+            )
+
+    @app.get("/api/runtime/exceptions/current")
+    async def runtime_exceptions_current() -> JSONResponse:
+        """Return the currently set exceptions from the active scenario engine."""
+        return _ok(snapshot.get_current_exceptions())
+
+    # ------------------------------------------------------------------ #
     # WebSocket – real-time snapshot push every 2 seconds
     # ------------------------------------------------------------------ #
 
@@ -109,6 +176,7 @@ def _build_app(snapshot: RuntimeSnapshotService) -> FastAPI:
         try:
             while True:
                 seq += 1
+                # get_summary() already includes scenario_status
                 payload = await snapshot.get_summary()
                 msg = {
                     "type": "snapshot",

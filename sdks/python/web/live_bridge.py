@@ -39,6 +39,9 @@ class LiveUpdateBridge:
         sdk = self._get_sdk()
         connections: list[Any] = []
         consumer_status: dict[str, Any] = {}
+        runtime_statuses: list[dict[str, Any]] = []
+        stream_statuses: list[dict[str, Any]] = []
+        clock_drifts: list[dict[str, Any]] = []
         if sdk is not None:
             try:
                 connections = await sdk.list_connections()
@@ -50,7 +53,51 @@ class LiveUpdateBridge:
                 consumer_status = record_to_dict(sdk.get_consumer_status())
             except Exception:
                 pass
-        return {"connections": connections, "consumer_status": consumer_status}
+            # Phase 4: runtime status per equipment
+            try:
+                from eda_sdk.models.connection import ConnectionState
+
+                result = await sdk.get_runtime_status()
+                items = result if isinstance(result, list) else [result]
+                for rs in items:
+                    runtime_statuses.append({
+                        "equipment_name": rs.equipment_name,
+                        "state": rs.state.value if isinstance(rs.state, ConnectionState) else str(rs.state),
+                        "session_id": rs.session_id,
+                        "connected_at": rs.connected_at,
+                        "degraded_at": rs.degraded_at,
+                        "last_error": rs.last_error,
+                        "local_only": rs.local_only,
+                    })
+            except Exception:
+                pass
+            # Phase 4: stream status per equipment
+            try:
+                import dataclasses
+
+                stream_result = await sdk.get_stream_status()
+                stream_items = stream_result if isinstance(stream_result, list) else [stream_result]
+                for ss in stream_items:
+                    stream_statuses.append(dataclasses.asdict(ss))
+            except Exception:
+                pass
+            # Phase 4: clock drift summary per equipment
+            try:
+                import dataclasses as _dc
+
+                drift_result = await sdk.get_clock_drift()
+                drift_items = drift_result if isinstance(drift_result, list) else [drift_result]
+                for cd in drift_items:
+                    clock_drifts.append(_dc.asdict(cd))
+            except Exception:
+                pass
+        return {
+            "connections": connections,
+            "consumer_status": consumer_status,
+            "runtime_statuses": runtime_statuses,
+            "stream_statuses": stream_statuses,
+            "clock_drifts": clock_drifts,
+        }
 
     async def _push_loop(self) -> None:
         while self._clients:

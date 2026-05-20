@@ -29,7 +29,7 @@ class TransportConfig:
 @dataclass
 class McpServerConfig:
     enabled_tool_groups: list[str] = field(
-        default_factory=lambda: ["read_queries", "connection", "metadata", "dcp_read"]
+        default_factory=lambda: ["read_queries", "connection", "metadata", "dcp_read", "notifications"]
     )
     operator_profile_required_for_writes: bool = True
     query_defaults: QueryDefaults = field(default_factory=QueryDefaults)
@@ -42,6 +42,6 @@ class McpServerConfig:
 DEFAULT_CONFIG = McpServerConfig()
 
 OPERATOR_CONFIG = McpServerConfig(
-    enabled_tool_groups=["read_queries", "connection", "metadata", "dcp_read", "dcp_write"],
+    enabled_tool_groups=["read_queries", "connection", "metadata", "dcp_read", "dcp_write", "notifications"],
     operator_profile_active=True,
 )

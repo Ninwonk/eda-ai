@@ -1,0 +1,68 @@
+scenario_id: "scenario-004"
+name: "BondForceAnomaly"
+duration_seconds: 300
+seed: 789
+initial_state:
+  equipment_state: "PROCESSING"
+  manufacturing_context:
+    lot_id: "LOT-FORCE-001"
+    carrier_id: "CARRIER-004"
+    recipe_id: "RECIPE-HIGH-FORCE"
+    job_id: "JOB-FORCE-001"
+    wafer_id: "WAFER-004"
+    substrate_id: "SUBSTRATE-001"
+    step_id: "STEP-BOND"
+parameters:
+  BondForce:
+    pattern: "drift"
+    nominal: 120.0
+    drift_rate_per_tick: 0.8
+    threshold: 145.0
+    exception_name: "BondForceHigh"
+  HeadTemperature:
+    pattern: "sinusoidal"
+    nominal: 42.0
+    amplitude: 0.84
+    period_ticks: 30
+  AlignmentAccuracy:
+    pattern: "random_walk"
+    nominal: 0.8
+    step_size: 0.02
+    seed: 789
+  ParticleCount_Surface:
+    pattern: "static"
+    value: 3.0
+exceptions:
+  BondForceHigh:
+    severity: "alarm"
+    threshold_parameter: "BondForce"
+    set_threshold: 145.0
+    clear_threshold: 130.0
+timeline:
+  - at_second: 0
+    action: "state_transition"
+    state_machine: "ControlState"
+    transition: 1
+    from_state: "STANDBY"
+    to_state: "PROCESSING"
+  - at_second: 80
+    action: "set_exception"
+    exception_name: "BondForceHigh"
+    severity: "alarm"
+  - at_second: 80
+    action: "emit_event"
+    event_name: "BondForceDeviationDetected"
+  - at_second: 180
+    action: "clear_exception"
+    exception_name: "BondForceHigh"
+  - at_second: 190
+    action: "emit_event"
+    event_name: "CycleCompleted"
+  - at_second: 270
+    action: "state_transition"
+    state_machine: "ControlState"
+    transition: 2
+    from_state: "PROCESSING"
+    to_state: "STANDBY"
+tags: ["alarm", "bond-force", "anomaly"]
+profile: "simulator_extended"

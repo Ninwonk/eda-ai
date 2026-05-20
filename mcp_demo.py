@@ -1,10 +1,11 @@
 """
-MCP Phase 1 Demo — interactive web playground.
+MCP Phase 4 Demo — interactive web playground with Notify-Then-Query workflow.
 
 Starts:
   - Phase1Simulator (in-process)
   - Phase1GrpcServer on port 50051
   - EdaService SDK connected to the simulator
+  - NotificationManager with background notification simulator
   - FastAPI MCP Playground on http://127.0.0.1:53080
 
 Usage:
@@ -13,9 +14,10 @@ Usage:
 from __future__ import annotations
 
 import asyncio
-import json
+import random
 import sys
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Make sure sdks/python and mcp-server are importable when running from project root
@@ -32,6 +34,7 @@ from pydantic import BaseModel
 
 from eda_sdk.service import EdaService
 from mcp_server.adapter import EdaMcpAdapter, McpAdapterError
+from mcp_server.notification_manager import NotificationManager, NotificationPayload
 from mcp_server.stdio_server import TOOL_DESCRIPTIONS, TOOL_SCHEMAS
 from simulator import Phase1Simulator
 from simulator.services.grpc_runtime import Phase1GrpcServer
@@ -41,6 +44,7 @@ from simulator.services.grpc_runtime import Phase1GrpcServer
 # ---------------------------------------------------------------------------
 
 _adapter: EdaMcpAdapter | None = None
+_nm: NotificationManager | None = None
 _loop: asyncio.AbstractEventLoop | None = None
 
 
@@ -48,6 +52,58 @@ def _get_adapter() -> EdaMcpAdapter:
     if _adapter is None:
         raise RuntimeError("MCP adapter not initialised")
     return _adapter
+
+
+def _get_nm() -> NotificationManager:
+    if _nm is None:
+        raise RuntimeError("NotificationManager not initialised")
+    return _nm
+
+
+# ---------------------------------------------------------------------------
+# Notification simulator background task
+# ---------------------------------------------------------------------------
+
+async def _notification_simulator(nm: NotificationManager) -> None:
+    """Periodically publish simulated notifications every 5 seconds."""
+    while True:
+        await asyncio.sleep(5)
+        now = datetime.now(UTC).isoformat()
+        # Always publish a data notification
+        await nm.publish(NotificationPayload(
+            equipment_name="HB-C2W-9000-A",
+            record_class="data",
+            resource_uri="eda://HB-C2W-9000-A/data/current",
+            time_basis="equipment_time",
+            start_time=now,
+            end_time=now,
+            count_hint=4,
+            quality_hints=["simulated"],
+        ))
+        # Occasionally publish an event notification (~40% chance)
+        if random.random() < 0.4:
+            await nm.publish(NotificationPayload(
+                equipment_name="HB-C2W-9000-A",
+                record_class="event",
+                resource_uri="eda://HB-C2W-9000-A/events/current",
+                time_basis="equipment_time",
+                start_time=now,
+                end_time=now,
+                count_hint=1,
+                quality_hints=["simulated"],
+            ))
+        # Occasionally publish an exception notification (~25% chance)
+        if random.random() < 0.25:
+            await nm.publish(NotificationPayload(
+                equipment_name="HB-C2W-9000-A",
+                record_class="exception",
+                resource_uri="eda://HB-C2W-9000-A/exceptions/current",
+                time_basis="equipment_time",
+                start_time=now,
+                end_time=now,
+                count_hint=1,
+                quality_hints=["simulated"],
+            ))
 
 
 # ---------------------------------------------------------------------------
@@ -90,6 +146,92 @@ async def call_tool(req: ToolCallRequest) -> dict[str, Any]:
         return {"result": None, "isError": True, "error": f"{type(exc).__name__}: {exc}"}
 
 
+@app.get("/api/notifications/subscribe")
+async def subscribe_notifications(client_id: str, record_classes: str = "") -> dict[str, Any]:
+    """Subscribe a client to notifications for the given record classes."""
+    nm = _get_nm()
+    classes = [c.strip() for c in record_classes.split(",") if c.strip()] if record_classes else []
+    loop = _loop
+    if loop is None:
+        raise HTTPException(status_code=503, detail="event loop not ready")
+    result_holder: list[str] = []
+    event = threading.Event()
+
+    def _do_subscribe() -> None:
+        sub_id = nm.subscribe(
+            client_id=client_id,
+            equipment_name=None,
+            record_classes=classes,
+        )
+        result_holder.append(sub_id)
+        event.set()
+
+    loop.call_soon_threadsafe(_do_subscribe)
+    event.wait(timeout=5)
+    if not result_holder:
+        raise HTTPException(status_code=503, detail="subscribe timed out")
+    return {
+        "subscription_id": result_holder[0],
+        "client_id": client_id,
+        "record_classes": classes,
+    }
+
+
+@app.get("/api/notifications/poll")
+async def poll_notifications(client_id: str, max_count: int = 10) -> dict[str, Any]:
+    """Poll pending notifications for the given client."""
+    import concurrent.futures as _cf
+    nm = _get_nm()
+    loop = _loop
+    if loop is None:
+        raise HTTPException(status_code=503, detail="event loop not ready")
+    future = asyncio.run_coroutine_threadsafe(
+        nm.get_pending_notifications(client_id, max_count), loop
+    )
+    try:
+        notifications = future.result(timeout=5)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {"notifications": notifications, "count": len(notifications)}
+
+
+@app.delete("/api/notifications/unsubscribe/{subscription_id}")
+async def unsubscribe_notifications(subscription_id: str) -> dict[str, Any]:
+    """Cancel a notification subscription."""
+    nm = _get_nm()
+    loop = _loop
+    if loop is None:
+        raise HTTPException(status_code=503, detail="event loop not ready")
+    done = threading.Event()
+
+    def _do_unsubscribe() -> None:
+        nm.unsubscribe(subscription_id)
+        done.set()
+
+    loop.call_soon_threadsafe(_do_unsubscribe)
+    done.wait(timeout=5)
+    return {"unsubscribed": True, "subscription_id": subscription_id}
+
+
+@app.get("/api/notifications/stats")
+async def notification_stats() -> dict[str, Any]:
+    """Return subscription stats from the NotificationManager."""
+    nm = _get_nm()
+    loop = _loop
+    if loop is None:
+        return {"error": "event loop not ready"}
+    result_holder: list[dict] = []
+    done = threading.Event()
+
+    def _do_stats() -> None:
+        result_holder.append(nm.get_subscription_stats())
+        done.set()
+
+    loop.call_soon_threadsafe(_do_stats)
+    done.wait(timeout=5)
+    return result_holder[0] if result_holder else {}
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index() -> str:
     return _FRONTEND_HTML
@@ -99,14 +241,14 @@ async def index() -> str:
 # Bootstrap
 # ---------------------------------------------------------------------------
 
-def _bootstrap() -> tuple[Phase1Simulator, Phase1GrpcServer, EdaService]: # type: ignore
-    """Start simulator + gRPC server + SDK. Run in a dedicated asyncio thread."""
-    global _adapter, _loop
+def _bootstrap() -> None:
+    """Start simulator + gRPC server + SDK + NotificationManager. Run in a dedicated asyncio thread."""
+    global _adapter, _nm, _loop
 
     _loop = asyncio.new_event_loop()
 
     async def _run() -> None:
-        global _adapter
+        global _adapter, _nm
         simulator = Phase1Simulator()
         grpc_server = Phase1GrpcServer(simulator, port=50051)
         grpc_server.start()
@@ -115,9 +257,18 @@ def _bootstrap() -> tuple[Phase1Simulator, Phase1GrpcServer, EdaService]: # type
             e134_endpoint=grpc_server.endpoint,
         )
         await sdk.start_phase1_default_collection(sampling_interval_seconds=1.0)
-        _adapter = EdaMcpAdapter(sdk)
+
+        # Phase 4: create NotificationManager and wire it to the adapter
+        notification_manager = NotificationManager(min_coalesce_interval=0.5)
+        _nm = notification_manager
+        _adapter = EdaMcpAdapter(sdk, notification_manager=notification_manager)
+
+        # Start background notification simulator
+        asyncio.create_task(_notification_simulator(notification_manager))
+
         print(f"[mcp_demo] Simulator gRPC running on {grpc_server.endpoint}")
         print("[mcp_demo] SDK connected and collecting data")
+        print("[mcp_demo] NotificationManager ready (publishing every 5s)")
         print("[mcp_demo] MCP adapter ready — open http://127.0.0.1:53080")
 
         # keep the loop alive so the SDK Consumer keeps receiving
@@ -142,7 +293,7 @@ def _bootstrap() -> tuple[Phase1Simulator, Phase1GrpcServer, EdaService]: # type
 
 
 # ---------------------------------------------------------------------------
-# Frontend HTML
+# Frontend HTML — Phase 4 Notify-Then-Query
 # ---------------------------------------------------------------------------
 
 _FRONTEND_HTML = """\
@@ -151,70 +302,182 @@ _FRONTEND_HTML = """\
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>EDA MCP Playground — Phase 1</title>
+<title>EDA MCP Playground — Phase 4</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
-  body{font-family:'Segoe UI',system-ui,sans-serif;background:#0d1117;color:#c9d1d9;min-height:100vh}
-  header{background:#161b22;border-bottom:1px solid #30363d;padding:16px 24px;display:flex;align-items:center;gap:12px}
-  header h1{font-size:1.1rem;font-weight:600;color:#58a6ff}
-  header .badge{font-size:.7rem;background:#1f6feb33;border:1px solid #1f6feb;color:#58a6ff;padding:2px 8px;border-radius:10px}
-  .warn-banner{background:rgba(255,152,0,.1);border:1px solid rgba(255,152,0,.4);color:#ffcc02;padding:10px 24px;font-size:.82rem;line-height:1.5}
-  .layout{display:flex;height:calc(100vh - 90px)}
-  .sidebar{width:260px;border-right:1px solid #30363d;background:#161b22;overflow-y:auto;flex-shrink:0}
-  .sidebar-title{padding:12px 16px;font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:#8b949e;border-bottom:1px solid #30363d}
-  .tool-item{padding:10px 16px;cursor:pointer;border-bottom:1px solid #21262d;transition:background .15s}
+  body{font-family:'Segoe UI',system-ui,sans-serif;background:#0d1117;color:#c9d1d9;min-height:100vh;display:flex;flex-direction:column}
+  header{background:#161b22;border-bottom:1px solid #30363d;padding:14px 20px;display:flex;align-items:center;gap:10px;flex-shrink:0}
+  header h1{font-size:1.05rem;font-weight:600;color:#58a6ff}
+  .badge{font-size:.68rem;background:#1f6feb33;border:1px solid #1f6feb;color:#58a6ff;padding:2px 7px;border-radius:10px}
+  .badge-phase4{background:#6e40c933;border-color:#6e40c9;color:#a78bfa}
+  .warn-banner{background:rgba(255,152,0,.08);border-bottom:1px solid rgba(255,152,0,.3);color:#ffcc02;padding:8px 20px;font-size:.8rem;flex-shrink:0}
+  /* Three-column layout */
+  .layout{display:flex;flex:1;min-height:0;overflow:hidden}
+  /* Sidebar */
+  .sidebar{width:220px;border-right:1px solid #30363d;background:#161b22;overflow-y:auto;flex-shrink:0;display:flex;flex-direction:column}
+  .sidebar-title{padding:10px 14px;font-size:.68rem;text-transform:uppercase;letter-spacing:.08em;color:#8b949e;border-bottom:1px solid #30363d;flex-shrink:0}
+  .group-label{padding:8px 14px 4px;font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;color:#6e7681}
+  .tool-item{padding:8px 14px;cursor:pointer;border-bottom:1px solid #21262d;transition:background .12s}
   .tool-item:hover{background:#1f2937}
-  .tool-item.active{background:#1f6feb22;border-left:3px solid #58a6ff}
-  .tool-item .name{font-size:.85rem;color:#c9d1d9;font-weight:500}
-  .tool-item .desc{font-size:.73rem;color:#8b949e;margin-top:3px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .main{flex:1;display:flex;flex-direction:column;overflow:hidden}
-  .pane{flex:1;padding:20px;overflow-y:auto}
-  .pane h2{font-size:1rem;color:#58a6ff;margin-bottom:4px}
-  .pane .tool-desc{color:#8b949e;font-size:.83rem;margin-bottom:16px;line-height:1.5}
-  .form-group{margin-bottom:12px}
-  .form-group label{display:block;font-size:.78rem;color:#8b949e;margin-bottom:4px}
-  .form-group input,.form-group textarea{width:100%;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;padding:7px 10px;font-size:.85rem;font-family:inherit}
-  .form-group input:focus,.form-group textarea:focus{outline:none;border-color:#58a6ff}
-  .form-group textarea{height:80px;resize:vertical}
-  .form-group .hint{font-size:.72rem;color:#6e7681;margin-top:3px}
-  .btn{background:#238636;border:1px solid #2ea043;color:#fff;border-radius:6px;padding:8px 20px;font-size:.85rem;cursor:pointer;font-weight:600}
+  .tool-item.active{background:#1f6feb1a;border-left:3px solid #58a6ff}
+  .tool-item.active-notif{background:#6e40c91a;border-left:3px solid #a78bfa}
+  .tool-item .name{font-size:.8rem;color:#c9d1d9;font-weight:500}
+  .tool-item .desc{font-size:.7rem;color:#8b949e;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* Tool pane */
+  .tool-pane{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden;border-right:1px solid #30363d}
+  .pane{flex:1;padding:18px;overflow-y:auto}
+  .pane h2{font-size:.95rem;color:#58a6ff;margin-bottom:4px}
+  .pane h2.notif-h2{color:#a78bfa}
+  .pane .tool-desc{color:#8b949e;font-size:.8rem;margin-bottom:14px;line-height:1.5}
+  .form-group{margin-bottom:10px}
+  .form-group label{display:block;font-size:.75rem;color:#8b949e;margin-bottom:3px}
+  .form-group input,.form-group textarea,.form-group select{width:100%;background:#0d1117;border:1px solid #30363d;border-radius:5px;color:#c9d1d9;padding:6px 9px;font-size:.82rem;font-family:inherit}
+  .form-group input:focus,.form-group textarea:focus,.form-group select:focus{outline:none;border-color:#58a6ff}
+  .form-group textarea{height:72px;resize:vertical}
+  .form-group .hint{font-size:.69rem;color:#6e7681;margin-top:2px}
+  .btn{background:#238636;border:1px solid #2ea043;color:#fff;border-radius:5px;padding:7px 18px;font-size:.82rem;cursor:pointer;font-weight:600;transition:background .12s}
   .btn:hover{background:#2ea043}
   .btn:disabled{opacity:.5;cursor:not-allowed}
-  .divider{border:none;border-top:1px solid #30363d;margin:16px 0}
-  .result-box{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:14px;margin-top:12px}
-  .result-box .result-label{font-size:.72rem;text-transform:uppercase;letter-spacing:.07em;color:#8b949e;margin-bottom:8px}
-  .result-box pre{font-size:.78rem;line-height:1.6;white-space:pre-wrap;word-break:break-word;font-family:'Cascadia Code','Fira Code',monospace;color:#c9d1d9}
+  .btn-purple{background:#6e40c9;border-color:#8b5cf6}
+  .btn-purple:hover{background:#7c3aed}
+  .btn-red{background:#b91c1c;border-color:#ef4444}
+  .btn-red:hover{background:#dc2626}
+  .btn-sm{padding:4px 10px;font-size:.75rem}
+  .result-box{background:#161b22;border:1px solid #30363d;border-radius:5px;padding:12px;margin-top:10px}
+  .result-box .result-label{font-size:.69rem;text-transform:uppercase;letter-spacing:.07em;color:#8b949e;margin-bottom:6px}
+  .result-box pre{font-size:.75rem;line-height:1.55;white-space:pre-wrap;word-break:break-word;font-family:'Cascadia Code','Fira Code',monospace;color:#c9d1d9}
   .result-box.error{border-color:#f85149;background:rgba(248,81,73,.06)}
   .result-box.error pre{color:#f85149}
   .result-box.success{border-color:#2ea04333}
-  .empty{color:#8b949e;font-size:.88rem;padding:40px;text-align:center}
-  .tag{display:inline-block;background:#1f6feb22;border:1px solid #1f6feb55;color:#79c0ff;border-radius:4px;font-size:.7rem;padding:1px 6px;margin-right:4px;font-family:monospace}
-  @media(max-width:640px){.layout{flex-direction:column}.sidebar{width:100%;height:200px}}
+  .tag{display:inline-block;background:#1f6feb22;border:1px solid #1f6feb55;color:#79c0ff;border-radius:3px;font-size:.68rem;padding:1px 5px;margin-right:3px;font-family:monospace}
+  .empty{color:#8b949e;font-size:.85rem;padding:32px;text-align:center}
+  /* Notification center (right panel) */
+  .notif-panel{width:340px;flex-shrink:0;display:flex;flex-direction:column;background:#0d1117;overflow:hidden}
+  .notif-header{background:#161b22;border-bottom:1px solid #30363d;padding:10px 14px;flex-shrink:0}
+  .notif-header-row{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .notif-header h3{font-size:.88rem;font-weight:600;color:#a78bfa;flex:1}
+  .sub-status{font-size:.7rem;padding:2px 8px;border-radius:10px;font-weight:600}
+  .sub-status.subscribed{background:#1a472a;color:#4ade80;border:1px solid #166534}
+  .sub-status.unsubscribed{background:#1f2937;color:#6e7681;border:1px solid #374151}
+  .notif-controls{display:flex;gap:6px;flex-wrap:wrap}
+  .notif-controls input,.notif-controls select{flex:1;min-width:80px;background:#0d1117;border:1px solid #30363d;border-radius:4px;color:#c9d1d9;padding:5px 7px;font-size:.78rem}
+  .notif-controls select[multiple]{height:60px}
+  .notif-feed{flex:1;overflow-y:auto;padding:10px}
+  .notif-empty{color:#6e7681;font-size:.8rem;text-align:center;padding:24px 8px}
+  /* Notification cards */
+  .notif-card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:10px 12px;margin-bottom:8px;animation:fadeIn .3s ease;position:relative}
+  .notif-card:hover{border-color:#58a6ff44}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+  .notif-card-top{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+  .rc-badge{display:inline-block;border-radius:3px;font-size:.65rem;font-weight:700;padding:2px 6px;text-transform:uppercase;letter-spacing:.05em}
+  .rc-data{background:#1d4ed822;border:1px solid #2563eb55;color:#60a5fa}
+  .rc-event{background:#14532d22;border:1px solid #16a34a55;color:#4ade80}
+  .rc-exception{background:#7f1d1d22;border:1px solid #dc262655;color:#f87171}
+  .rc-notification{background:#4c1d9522;border:1px solid #7c3aed55;color:#a78bfa}
+  .rc-other{background:#1f2937;border:1px solid #374151;color:#9ca3af}
+  .merged-badge{background:#92400e22;border:1px solid #d9770655;color:#fbbf24;margin-left:4px}
+  .notif-eq{font-size:.75rem;color:#8b949e;font-family:monospace}
+  .notif-meta{font-size:.72rem;color:#6e7681;margin-bottom:6px;line-height:1.5}
+  .notif-meta span{margin-right:10px}
+  .notif-hints{display:flex;flex-wrap:wrap;gap:3px;margin-bottom:8px}
+  .notif-hint{font-size:.65rem;background:#1f2937;border:1px solid #374151;color:#9ca3af;border-radius:3px;padding:1px 5px}
+  .notif-hint.coalesced{background:#92400e22;border-color:#d9770655;color:#fbbf24}
+  .query-btn{background:#1f6feb22;border:1px solid #1f6feb55;color:#58a6ff;border-radius:4px;padding:3px 9px;font-size:.72rem;cursor:pointer;transition:background .12s}
+  .query-btn:hover{background:#1f6feb44}
+  .notif-time{font-size:.67rem;color:#4b5563;position:absolute;top:8px;right:10px}
+  /* Stats bar */
+  .stats-bar{background:#161b22;border-top:1px solid #30363d;padding:6px 12px;font-size:.7rem;color:#6e7681;flex-shrink:0;display:flex;gap:14px;align-items:center}
+  .stats-bar span{white-space:nowrap}
+  .stats-dot{width:7px;height:7px;border-radius:50%;display:inline-block;margin-right:4px;vertical-align:middle}
+  .dot-green{background:#4ade80}
+  .dot-gray{background:#4b5563}
+  @media(max-width:900px){.notif-panel{width:280px}}
+  @media(max-width:640px){.layout{flex-direction:column}.sidebar{width:100%;height:180px;flex-direction:row;overflow-x:auto}.notif-panel{width:100%;height:280px}}
 </style>
 </head>
 <body>
 <header>
   <h1>EDA MCP Playground</h1>
-  <span class="badge">Phase 1</span>
+  <span class="badge badge-phase4">Phase 4</span>
+  <span class="badge">Notify-Then-Query</span>
 </header>
 <div class="warn-banner">
-  ⚠ <strong>In-memory mode (Phase 1):</strong> All simulator state and SDK history are held in process memory. Restarting the server clears all data.
+  In-memory mode: simulator state and SDK history are held in process memory.
+  Notifications are published every 5 s by a background task.
 </div>
 <div class="layout">
+  <!-- Sidebar: tool list grouped -->
   <div class="sidebar">
     <div class="sidebar-title">Tools</div>
     <div id="tool-list"></div>
   </div>
-  <div class="main">
+
+  <!-- Centre: tool call pane -->
+  <div class="tool-pane">
     <div class="pane" id="pane">
-      <div class="empty">← Select a tool from the list to call it.</div>
+      <div class="empty">Select a tool from the sidebar to call it.</div>
+    </div>
+  </div>
+
+  <!-- Right: Notification Centre -->
+  <div class="notif-panel">
+    <div class="notif-header">
+      <div class="notif-header-row">
+        <h3>Notification Centre</h3>
+        <span class="sub-status unsubscribed" id="sub-status-badge">Unsubscribed</span>
+      </div>
+      <div class="notif-controls">
+        <input id="notif-client-id" placeholder="client_id" value="demo-client" title="Client ID">
+        <select id="notif-classes" multiple title="Record classes to subscribe">
+          <option value="data" selected>data</option>
+          <option value="event" selected>event</option>
+          <option value="exception" selected>exception</option>
+          <option value="notification">notification</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:6px;margin-top:6px">
+        <button class="btn btn-purple btn-sm" onclick="subscribe()">Subscribe</button>
+        <button class="btn btn-red btn-sm" onclick="unsubscribe()">Unsubscribe</button>
+        <button class="btn btn-sm" style="background:#1f2937;border-color:#374151" onclick="clearFeed()">Clear</button>
+      </div>
+    </div>
+
+    <div class="notif-feed" id="notif-feed">
+      <div class="notif-empty" id="notif-empty">Subscribe to start receiving notifications.</div>
+    </div>
+
+    <div class="stats-bar" id="stats-bar">
+      <span><span class="stats-dot dot-gray" id="stats-dot"></span><span id="stats-sub-count">0</span> subscriptions</span>
+      <span id="stats-queue">queue: 0</span>
+      <span id="stats-total">received: 0</span>
     </div>
   </div>
 </div>
+
 <script>
 const $ = id => document.getElementById(id);
 let tools = [];
 let activeTool = null;
+let subscriptionId = null;
+let pollTimer = null;
+let totalReceived = 0;
+
+// --- Tool groups for sidebar display ---
+const TOOL_GROUPS = {
+  'Query': ['eda_list_connections','eda_get_consumer_status','eda_query_collected_data',
+            'eda_query_events','eda_query_exceptions','eda_query_notifications'],
+  'Connection': ['eda_connect','eda_disconnect','eda_health_check',
+                 'eda_get_equipment_info','eda_discover_interfaces'],
+  'Metadata': ['eda_get_equipment_structure','eda_get_parameters','eda_get_events',
+               'eda_get_exceptions_metadata','eda_get_type_definitions',
+               'eda_get_units','eda_get_metadata_revision'],
+  'DCP Read': ['eda_list_defined_plans','eda_list_active_plans',
+               'eda_get_plan_definition','eda_get_current_performance_status'],
+  'DCP Write': ['eda_define_collection_plan','eda_activate_plan',
+                'eda_deactivate_plan','eda_delete_plan'],
+  'Notifications': ['eda_subscribe_notifications','eda_get_notifications',
+                    'eda_unsubscribe_notifications'],
+};
 
 async function loadTools() {
   const res = await fetch('/api/tools/list');
@@ -226,27 +489,55 @@ async function loadTools() {
 
 function renderToolList() {
   const list = $('tool-list');
-  list.innerHTML = tools.map(t => `
-    <div class="tool-item" id="ti-${t.name}" onclick="selectTool('${t.name}')">
-      <div class="name">${t.name}</div>
-      <div class="desc">${t.description.slice(0,60)}…</div>
-    </div>`).join('');
+  let html = '';
+  const placed = new Set();
+  for (const [group, names] of Object.entries(TOOL_GROUPS)) {
+    const inGroup = tools.filter(t => names.includes(t.name));
+    if (!inGroup.length) continue;
+    html += `<div class="group-label">${group}</div>`;
+    for (const t of inGroup) {
+      placed.add(t.name);
+      const isNotif = group === 'Notifications';
+      html += `<div class="tool-item" id="ti-${t.name}" onclick="selectTool('${t.name}')">
+        <div class="name">${t.name.replace('eda_','')}</div>
+        <div class="desc">${esc(t.description.slice(0,55))}…</div>
+      </div>`;
+    }
+  }
+  // ungrouped
+  const ungrouped = tools.filter(t => !placed.has(t.name));
+  if (ungrouped.length) {
+    html += `<div class="group-label">Other</div>`;
+    for (const t of ungrouped) {
+      html += `<div class="tool-item" id="ti-${t.name}" onclick="selectTool('${t.name}')">
+        <div class="name">${t.name}</div>
+        <div class="desc">${esc(t.description.slice(0,55))}…</div>
+      </div>`;
+    }
+  }
+  list.innerHTML = html;
 }
 
 function selectTool(name) {
   activeTool = tools.find(t => t.name === name);
-  document.querySelectorAll('.tool-item').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.tool-item').forEach(el => {
+    el.classList.remove('active','active-notif');
+  });
   const el = document.getElementById('ti-' + name);
-  if (el) el.classList.add('active');
+  if (el) {
+    const isNotif = ['eda_subscribe_notifications','eda_get_notifications','eda_unsubscribe_notifications'].includes(name);
+    el.classList.add(isNotif ? 'active-notif' : 'active');
+  }
   renderPane();
 }
 
 function renderPane() {
   if (!activeTool) return;
   const t = activeTool;
+  const isNotif = ['eda_subscribe_notifications','eda_get_notifications','eda_unsubscribe_notifications'].includes(t.name);
   const props = t.inputSchema.properties || {};
   const fields = Object.entries(props).map(([key, schema]) => {
-    const hint = schema.description ? `<div class="hint">${schema.description}</div>` : '';
+    const hint = schema.description ? `<div class="hint">${esc(schema.description)}</div>` : '';
     if (schema.type === 'array') {
       return `<div class="form-group">
         <label>${key} <span class="tag">array</span></label>
@@ -256,16 +547,16 @@ function renderPane() {
     }
     return `<div class="form-group">
       <label>${key} <span class="tag">${schema.type||'any'}</span></label>
-      <input id="arg-${key}" type="text" placeholder="${schema.description||''}">
+      <input id="arg-${key}" type="text" placeholder="${esc(schema.description||'')}">
       ${hint}
     </div>`;
   });
-
+  const h2class = isNotif ? 'notif-h2' : '';
   $('pane').innerHTML = `
-    <h2>${t.name}</h2>
-    <div class="tool-desc">${t.description}</div>
-    ${fields.length ? fields.join('') : '<p style="color:#8b949e;font-size:.83rem;margin-bottom:12px">No parameters required.</p>'}
-    <button class="btn" id="call-btn" onclick="callTool()">Call Tool</button>
+    <h2 class="${h2class}">${esc(t.name)}</h2>
+    <div class="tool-desc">${esc(t.description)}</div>
+    ${fields.length ? fields.join('') : '<p style="color:#8b949e;font-size:.8rem;margin-bottom:10px">No parameters required.</p>'}
+    <button class="btn${isNotif?' btn-purple':''}" id="call-btn" onclick="callTool()">Call Tool</button>
     <div id="result"></div>`;
 }
 
@@ -274,7 +565,6 @@ async function callTool() {
   const btn = $('call-btn');
   btn.disabled = true;
   btn.textContent = 'Calling…';
-
   const props = activeTool.inputSchema.properties || {};
   const args = {};
   for (const [key, schema] of Object.entries(props)) {
@@ -283,11 +573,12 @@ async function callTool() {
     if (schema.type === 'array') {
       try { args[key] = JSON.parse(el.value.trim()); }
       catch { args[key] = el.value.trim().split(',').map(s=>s.trim()).filter(Boolean); }
+    } else if (schema.type === 'integer' || schema.type === 'number') {
+      args[key] = Number(el.value.trim());
     } else {
       args[key] = el.value.trim();
     }
   }
-
   try {
     const res = await fetch('/api/tools/call', {
       method: 'POST',
@@ -299,23 +590,218 @@ async function callTool() {
     box.className = 'result-box ' + (data.isError ? 'error' : 'success');
     const label = data.isError ? 'Error' : 'Result';
     const content = data.isError ? data.error : JSON.stringify(data.result, null, 2);
-    box.innerHTML = `<div class="result-label">${label}</div><pre>${escHtml(content)}</pre>`;
+    box.innerHTML = `<div class="result-label">${label}</div><pre>${esc(content)}</pre>`;
     const resultDiv = $('result');
     resultDiv.innerHTML = '';
     resultDiv.appendChild(box);
   } catch (e) {
-    $('result').innerHTML = `<div class="result-box error"><pre>${escHtml(String(e))}</pre></div>`;
+    $('result').innerHTML = `<div class="result-box error"><pre>${esc(String(e))}</pre></div>`;
   } finally {
     btn.disabled = false;
     btn.textContent = 'Call Tool';
   }
 }
 
-function escHtml(s) {
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+// ---------------------------------------------------------------------------
+// Notification Centre
+// ---------------------------------------------------------------------------
+
+async function subscribe() {
+  const clientId = $('notif-client-id').value.trim() || 'demo-client';
+  const sel = $('notif-classes');
+  const classes = Array.from(sel.selectedOptions).map(o => o.value);
+  try {
+    const params = new URLSearchParams({client_id: clientId, record_classes: classes.join(',')});
+    const res = await fetch('/api/notifications/subscribe?' + params);
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    subscriptionId = data.subscription_id;
+    updateSubStatus(true);
+    startPolling(clientId);
+    showToast('Subscribed — polling every 3 s', 'success');
+  } catch (e) {
+    showToast('Subscribe failed: ' + e, 'error');
+  }
 }
 
+async function unsubscribe() {
+  if (!subscriptionId) { showToast('Not subscribed', 'warn'); return; }
+  try {
+    await fetch('/api/notifications/unsubscribe/' + subscriptionId, {method:'DELETE'});
+    subscriptionId = null;
+    stopPolling();
+    updateSubStatus(false);
+    showToast('Unsubscribed', 'warn');
+  } catch(e) {
+    showToast('Unsubscribe failed: ' + e, 'error');
+  }
+}
+
+function startPolling(clientId) {
+  stopPolling();
+  pollTimer = setInterval(() => pollNotifications(clientId), 3000);
+}
+
+function stopPolling() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+async function pollNotifications(clientId) {
+  try {
+    const params = new URLSearchParams({client_id: clientId, max_count: 20});
+    const res = await fetch('/api/notifications/poll?' + params);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.notifications && data.notifications.length > 0) {
+      data.notifications.forEach(n => appendNotifCard(n));
+    }
+    await refreshStats();
+  } catch {}
+}
+
+async function refreshStats() {
+  try {
+    const res = await fetch('/api/notifications/stats');
+    const data = await res.json();
+    const subCount = data.subscription_count || 0;
+    const queueSizes = data.queue_sizes || {};
+    const totalQ = Object.values(queueSizes).reduce((a,b) => a + b, 0);
+    $('stats-sub-count').textContent = subCount;
+    $('stats-queue').textContent = 'queue: ' + totalQ;
+    $('stats-total').textContent = 'received: ' + totalReceived;
+    const dot = $('stats-dot');
+    dot.className = 'stats-dot ' + (subscriptionId ? 'dot-green' : 'dot-gray');
+  } catch {}
+}
+
+function updateSubStatus(subscribed) {
+  const badge = $('sub-status-badge');
+  if (subscribed) {
+    badge.textContent = 'Subscribed';
+    badge.className = 'sub-status subscribed';
+  } else {
+    badge.textContent = 'Unsubscribed';
+    badge.className = 'sub-status unsubscribed';
+  }
+}
+
+function rcBadgeClass(rc) {
+  switch(rc) {
+    case 'data': return 'rc-badge rc-data';
+    case 'event': return 'rc-badge rc-event';
+    case 'exception': return 'rc-badge rc-exception';
+    case 'notification': return 'rc-badge rc-notification';
+    default: return 'rc-badge rc-other';
+  }
+}
+
+function appendNotifCard(n) {
+  totalReceived++;
+  $('notif-empty').style.display = 'none';
+  const feed = $('notif-feed');
+
+  // Detect coalesced hints
+  const coalesced = (n.quality_hints || []).filter(h => h.startsWith('coalesced:'));
+  const otherHints = (n.quality_hints || []).filter(h => !h.startsWith('coalesced:'));
+
+  const hintsHtml = [
+    ...otherHints.map(h => `<span class="notif-hint">${esc(h)}</span>`),
+    ...coalesced.map(h => `<span class="notif-hint coalesced">${esc(h)}</span>`)
+  ].join('');
+
+  const timeStr = new Date().toLocaleTimeString();
+  const queryLabel = queryLabelFor(n.record_class);
+
+  const card = document.createElement('div');
+  card.className = 'notif-card';
+  card.innerHTML = `
+    <div class="notif-time">${timeStr}</div>
+    <div class="notif-card-top">
+      <span class="${rcBadgeClass(n.record_class)}">${esc(n.record_class)}</span>
+      ${coalesced.length ? '<span class="rc-badge merged-badge">merged</span>' : ''}
+      <span class="notif-eq">${esc(n.equipment_name)}</span>
+    </div>
+    <div class="notif-meta">
+      <span>count_hint: <strong>${n.count_hint}</strong></span>
+      <span>basis: ${esc(n.time_basis)}</span>
+    </div>
+    <div class="notif-hints">${hintsHtml}</div>
+    <button class="query-btn" onclick="queryFromNotif(${esc(JSON.stringify(n))})">
+      ${queryLabel}
+    </button>`;
+
+  // Prepend newest at top
+  feed.insertBefore(card, feed.firstChild);
+
+  // Keep at most 30 cards
+  const cards = feed.querySelectorAll('.notif-card');
+  if (cards.length > 30) cards[cards.length-1].remove();
+}
+
+function queryLabelFor(rc) {
+  switch(rc) {
+    case 'data': return 'Query Data';
+    case 'event': return 'Query Events';
+    case 'exception': return 'Query Exceptions';
+    default: return 'Query Notifications';
+  }
+}
+
+function queryFromNotif(n) {
+  // Map record_class -> tool name
+  const toolMap = {
+    data: 'eda_query_collected_data',
+    event: 'eda_query_events',
+    exception: 'eda_query_exceptions',
+    notification: 'eda_query_notifications',
+  };
+  const toolName = toolMap[n.record_class] || 'eda_query_notifications';
+  selectTool(toolName);
+
+  // Pre-fill equipment_name
+  setTimeout(() => {
+    const eqEl = document.getElementById('arg-equipment_name');
+    if (eqEl) eqEl.value = n.equipment_name || '';
+    // Pre-fill time range from notification
+    const stEl = document.getElementById('arg-start_time');
+    if (stEl && n.start_time) stEl.value = n.start_time;
+    const etEl = document.getElementById('arg-end_time');
+    if (etEl && n.end_time) etEl.value = n.end_time;
+    // Scroll pane to top
+    const pane = $('pane');
+    if (pane) pane.scrollTop = 0;
+  }, 50);
+}
+
+function clearFeed() {
+  const feed = $('notif-feed');
+  feed.querySelectorAll('.notif-card').forEach(c => c.remove());
+  $('notif-empty').style.display = '';
+  totalReceived = 0;
+  $('stats-total').textContent = 'received: 0';
+}
+
+// Simple toast
+function showToast(msg, type) {
+  const existing = document.getElementById('toast');
+  if (existing) existing.remove();
+  const t = document.createElement('div');
+  t.id = 'toast';
+  const color = type === 'success' ? '#4ade80' : type === 'error' ? '#f87171' : '#fbbf24';
+  t.style.cssText = `position:fixed;bottom:20px;right:20px;background:#161b22;border:1px solid ${color};color:${color};padding:8px 16px;border-radius:6px;font-size:.8rem;z-index:999;animation:fadeIn .2s ease`;
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3000);
+}
+
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// Boot
 loadTools();
+refreshStats();
+setInterval(refreshStats, 10000);
 </script>
 </body>
 </html>

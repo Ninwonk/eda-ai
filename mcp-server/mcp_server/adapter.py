@@ -16,6 +16,7 @@ from eda_sdk.models.records import (
 from eda_sdk.service import EdaService
 
 from mcp_server.config import DEFAULT_CONFIG, McpServerConfig
+from mcp_server.notification_manager import NotificationManager, NotificationPayload
 
 try:
     from eda_sdk.governance.governed_service import (
@@ -54,6 +55,11 @@ _TOOL_GROUPS: dict[str, list[str]] = {
         "eda_query_events",
         "eda_query_exceptions",
         "eda_query_notifications",
+    ],
+    "notifications": [
+        "eda_subscribe_notifications",
+        "eda_get_notifications",
+        "eda_unsubscribe_notifications",
     ],
     "connection": [
         "eda_connect",
@@ -113,6 +119,7 @@ class EdaMcpAdapter:
         self,
         sdk: EdaService,
         config: McpServerConfig | None = None,
+        notification_manager: NotificationManager | None = None,
     ) -> None:
         self._config = config or DEFAULT_CONFIG
         # If sdk is already a GovernedEdaService use it directly;
@@ -134,6 +141,9 @@ class EdaMcpAdapter:
             self._sdk = sdk  # type: ignore[assignment]
 
         self._audit_log: list[AuditEvent] = []
+        self._notification_manager = notification_manager or NotificationManager()
+        # Track whether SDK is in recovery/degraded mode
+        self._sdk_in_recovery: bool = False
 
     # ------------------------------------------------------------------
     # Audit helpers
@@ -777,6 +787,108 @@ class EdaMcpAdapter:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
     # ------------------------------------------------------------------
+    # Notification helpers
+    # ------------------------------------------------------------------
+
+    @property
+    def notification_manager(self) -> NotificationManager:
+        return self._notification_manager
+
+    async def _maybe_publish_notification(
+        self,
+        equipment_name: str | None,
+        record_class: str,
+        records: list[Any],
+    ) -> None:
+        """Publish a lightweight notification hint after data is ingested/queried.
+
+        This never blocks SDK ingestion — errors are silently suppressed.
+        """
+        if not records:
+            return
+        eq_name = equipment_name or "unknown"
+        now_str = datetime.now(UTC).isoformat()
+        try:
+            payload = NotificationPayload(
+                equipment_name=eq_name,
+                record_class=record_class,
+                resource_uri=f"eda://{eq_name}/{record_class}s/current",
+                time_basis="received_at",
+                start_time=now_str,
+                end_time=now_str,
+                count_hint=len(records),
+                quality_hints=["simulated"],
+            )
+            await self._notification_manager.publish(payload)
+        except Exception:
+            pass  # Notification delivery must never block or raise
+
+    # ------------------------------------------------------------------
+    # Phase 4 notification tool group
+    # ------------------------------------------------------------------
+
+    async def eda_subscribe_notifications(
+        self,
+        client_id: str,
+        equipment_name: str | None = None,
+        record_classes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Subscribe to lightweight EDA notifications. Returns subscription_id."""
+        cid = _new_correlation_id()
+        try:
+            sub_id = self._notification_manager.subscribe(
+                client_id=client_id,
+                equipment_name=equipment_name,
+                record_classes=record_classes or [],
+            )
+            return {
+                "subscription_id": sub_id,
+                "client_id": client_id,
+                "equipment_name": equipment_name,
+                "record_classes": record_classes or [],
+                "correlation_id": cid,
+            }
+        except Exception as exc:
+            raise McpAdapterError(f"subscribe failed: {type(exc).__name__}", "internal_error") from exc
+
+    async def eda_get_notifications(
+        self,
+        client_id: str,
+        max_count: int = 10,
+    ) -> dict[str, Any]:
+        """Retrieve pending notifications for a client. Never returns full record payloads."""
+        cid = _new_correlation_id()
+        try:
+            notifications = await self._notification_manager.get_pending_notifications(
+                client_id=client_id,
+                max_count=max_count,
+            )
+            return {
+                "client_id": client_id,
+                "notifications": notifications,
+                "count": len(notifications),
+                "correlation_id": cid,
+            }
+        except Exception as exc:
+            raise McpAdapterError(f"get_notifications failed: {type(exc).__name__}", "internal_error") from exc
+
+    async def eda_unsubscribe_notifications(
+        self,
+        subscription_id: str,
+    ) -> dict[str, Any]:
+        """Cancel a notification subscription."""
+        cid = _new_correlation_id()
+        try:
+            self._notification_manager.unsubscribe(subscription_id)
+            return {
+                "success": True,
+                "subscription_id": subscription_id,
+                "correlation_id": cid,
+            }
+        except Exception as exc:
+            raise McpAdapterError(f"unsubscribe failed: {type(exc).__name__}", "internal_error") from exc
+
+    # ------------------------------------------------------------------
     # Tool registry
     # ------------------------------------------------------------------
 
@@ -813,6 +925,10 @@ class EdaMcpAdapter:
             "eda_activate_plan": self.eda_activate_plan,
             "eda_deactivate_plan": self.eda_deactivate_plan,
             "eda_delete_plan": self.eda_delete_plan,
+            # notifications (Phase 4)
+            "eda_subscribe_notifications": self.eda_subscribe_notifications,
+            "eda_get_notifications": self.eda_get_notifications,
+            "eda_unsubscribe_notifications": self.eda_unsubscribe_notifications,
         }
 
         enabled: set[str] = set()

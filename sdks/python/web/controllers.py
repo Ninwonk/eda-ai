@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import uuid
 from typing import Any
@@ -9,6 +10,13 @@ from typing import Any
 import grpc
 
 from eda_sdk.governance.governed_service import ApprovalRequired
+from eda_sdk.models.connection import (
+    ClockDriftInfo,
+    ConnectionState,
+    PlanStateProjection,
+    RuntimeStatus,
+    StreamStatus,
+)
 from eda_sdk.models.records import (
     DataQuery,
     EventQuery,
@@ -139,6 +147,113 @@ class ConnectionController:
         except Exception as exc:
             logger.exception("get_consumer_status failed for equipment_name=%s", equipment_name)
             return make_error("CONSUMER_STATUS_FAILED", _friendly_error(exc), request_id)
+
+    # ------------------------------------------------------------------
+    # Phase 4: Runtime status methods
+    # ------------------------------------------------------------------
+
+    async def get_runtime_status(self, equipment_name: str, request_id: str | None = None) -> dict[str, Any]:
+        sdk = self._get_sdk()
+        if sdk is None:
+            return make_error("NOT_CONNECTED", "No active SDK instance", request_id)
+        try:
+            result = await sdk.get_runtime_status(equipment_name)
+            if isinstance(result, list):
+                data = [_runtime_status_to_dict(r) for r in result]
+            else:
+                data = _runtime_status_to_dict(result)
+            return make_ok(data, request_id)
+        except Exception as exc:
+            logger.exception("get_runtime_status failed for equipment_name=%s", equipment_name)
+            return make_error("RUNTIME_STATUS_FAILED", _friendly_error(exc), request_id)
+
+    async def get_plan_projections(self, equipment_name: str, request_id: str | None = None) -> dict[str, Any]:
+        sdk = self._get_sdk()
+        if sdk is None:
+            return make_error("NOT_CONNECTED", "No active SDK instance", request_id)
+        try:
+            result = await sdk.get_plan_projection(equipment_name)
+            if isinstance(result, list):
+                data = [_plan_projection_to_dict(p) for p in result]
+            else:
+                data = [_plan_projection_to_dict(result)]
+            return make_ok(data, request_id)
+        except Exception as exc:
+            logger.exception("get_plan_projections failed for equipment_name=%s", equipment_name)
+            return make_error("PLAN_PROJECTIONS_FAILED", _friendly_error(exc), request_id)
+
+    async def get_stream_status(self, equipment_name: str, request_id: str | None = None) -> dict[str, Any]:
+        sdk = self._get_sdk()
+        if sdk is None:
+            return make_error("NOT_CONNECTED", "No active SDK instance", request_id)
+        try:
+            result = await sdk.get_stream_status(equipment_name)
+            if isinstance(result, list):
+                data = [dataclasses.asdict(r) for r in result]
+            else:
+                data = dataclasses.asdict(result)
+            return make_ok(data, request_id)
+        except Exception as exc:
+            logger.exception("get_stream_status failed for equipment_name=%s", equipment_name)
+            return make_error("STREAM_STATUS_FAILED", _friendly_error(exc), request_id)
+
+    async def get_clock_drift(self, equipment_name: str, request_id: str | None = None) -> dict[str, Any]:
+        sdk = self._get_sdk()
+        if sdk is None:
+            return make_error("NOT_CONNECTED", "No active SDK instance", request_id)
+        try:
+            result = await sdk.get_clock_drift(equipment_name)
+            if isinstance(result, list):
+                data = [dataclasses.asdict(r) for r in result]
+            else:
+                data = dataclasses.asdict(result)
+            return make_ok(data, request_id)
+        except Exception as exc:
+            logger.exception("get_clock_drift failed for equipment_name=%s", equipment_name)
+            return make_error("CLOCK_DRIFT_FAILED", _friendly_error(exc), request_id)
+
+    async def reconcile(self, equipment_name: str, scope: str | None = None, request_id: str | None = None) -> dict[str, Any]:
+        sdk = self._get_sdk()
+        if sdk is None:
+            return make_error("NOT_CONNECTED", "No active SDK instance", request_id)
+        try:
+            result = await sdk.reconcile(equipment_name, scope=scope)
+            return make_ok(result, request_id)
+        except Exception as exc:
+            logger.exception("reconcile failed for equipment_name=%s", equipment_name)
+            return make_error("RECONCILE_FAILED", _friendly_error(exc), request_id)
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 serialization helpers
+# ---------------------------------------------------------------------------
+
+def _runtime_status_to_dict(rs: RuntimeStatus) -> dict[str, Any]:
+    """Serialize RuntimeStatus to a JSON-safe dict (enum → string value)."""
+    return {
+        "equipment_name": rs.equipment_name,
+        "state": rs.state.value if isinstance(rs.state, ConnectionState) else str(rs.state),
+        "session_id": rs.session_id,
+        "connected_at": rs.connected_at,
+        "degraded_at": rs.degraded_at,
+        "last_error": rs.last_error,
+        "local_only": rs.local_only,
+    }
+
+
+def _plan_projection_to_dict(pp: PlanStateProjection) -> dict[str, Any]:
+    """Serialize PlanStateProjection to a JSON-safe dict."""
+    return {
+        "plan_id": pp.plan_id,
+        "projected_state": pp.projected_state,
+        "definition_revision": pp.definition_revision,
+        "source": pp.source,
+        "source_event_id": pp.source_event_id,
+        "sequence_number": pp.sequence_number,
+        "equipment_time": pp.equipment_time,
+        "observed_at": pp.observed_at,
+        "confidence": pp.confidence,
+    }
 
 
 class DcpController:

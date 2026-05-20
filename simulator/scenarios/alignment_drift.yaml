@@ -1,0 +1,64 @@
+scenario_id: "scenario-002"
+name: "AlignmentDrift"
+duration_seconds: 300
+seed: 123
+initial_state:
+  equipment_state: "PROCESSING"
+  manufacturing_context:
+    lot_id: "LOT-DRIFT-001"
+    carrier_id: "CARRIER-002"
+    recipe_id: "RECIPE-PRECISION"
+    job_id: "JOB-DRIFT-001"
+    wafer_id: "WAFER-001"
+    step_id: "STEP-ALIGN"
+parameters:
+  BondForce:
+    pattern: "sinusoidal"
+    nominal: 120.0
+    amplitude: 2.4
+    period_ticks: 20
+  HeadTemperature:
+    pattern: "sinusoidal"
+    nominal: 42.0
+    amplitude: 0.84
+    period_ticks: 30
+  AlignmentAccuracy:
+    pattern: "drift"
+    nominal: 0.8
+    drift_rate_per_tick: 0.05
+    threshold: 2.0
+    exception_name: "AlignmentDrift"
+  ParticleCount_Surface:
+    pattern: "static"
+    value: 3.0
+exceptions:
+  AlignmentDrift:
+    severity: "warning"
+    threshold_parameter: "AlignmentAccuracy"
+    set_threshold: 2.0
+    clear_threshold: 1.5
+timeline:
+  - at_second: 0
+    action: "state_transition"
+    state_machine: "ControlState"
+    transition: 1
+    from_state: "STANDBY"
+    to_state: "PROCESSING"
+  - at_second: 60
+    action: "emit_event"
+    event_name: "CycleCompleted"
+  - at_second: 120
+    action: "set_exception"
+    exception_name: "AlignmentDrift"
+    severity: "warning"
+  - at_second: 200
+    action: "clear_exception"
+    exception_name: "AlignmentDrift"
+  - at_second: 270
+    action: "state_transition"
+    state_machine: "ControlState"
+    transition: 2
+    from_state: "PROCESSING"
+    to_state: "STANDBY"
+tags: ["alarm", "drift", "alignment"]
+profile: "simulator_extended"

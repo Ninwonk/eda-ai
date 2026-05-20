@@ -92,6 +92,12 @@ _OPERATION_CLASSIFICATION: dict[str, OperationClass] = {
     "activate_plan": OperationClass.DATA_COLLECTION_WRITE,
     "deactivate_plan": OperationClass.DATA_COLLECTION_WRITE,
     "delete_plan": OperationClass.DATA_COLLECTION_WRITE,
+    # Phase 4
+    "get_runtime_status": OperationClass.DIAGNOSTIC,
+    "get_plan_projection": OperationClass.DIAGNOSTIC,
+    "reconcile": OperationClass.DIAGNOSTIC,
+    "get_stream_status": OperationClass.DIAGNOSTIC,
+    "get_clock_drift": OperationClass.DIAGNOSTIC,
 }
 
 
@@ -608,6 +614,25 @@ class GovernedEdaService:
         except Exception as exc:
             self._emit_audit(cid, op, op_class, "sdk_error", None, {"error": str(exc)})
             raise
+
+    # ------------------------------------------------------------------
+    # Phase 4: Runtime status pass-throughs
+    # ------------------------------------------------------------------
+
+    async def get_runtime_status(self, equipment_name: str | None = None) -> Any:
+        return await self._sdk.get_runtime_status(equipment_name)
+
+    async def get_plan_projection(self, equipment_name: str, plan_id: str | None = None) -> Any:
+        return await self._sdk.get_plan_projection(equipment_name, plan_id)
+
+    async def reconcile(self, equipment_name: str, scope: str | None = None) -> Any:
+        return await self._sdk.reconcile(equipment_name, scope)
+
+    async def get_stream_status(self, equipment_name: str | None = None) -> Any:
+        return await self._sdk.get_stream_status(equipment_name)
+
+    async def get_clock_drift(self, equipment_name: str | None = None) -> Any:
+        return await self._sdk.get_clock_drift(equipment_name)
 
     async def start_phase1_default_collection(
         self,

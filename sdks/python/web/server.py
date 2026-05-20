@@ -89,6 +89,11 @@ class DefineDcpRequest(BaseModel):
     request_id: str = ""
 
 
+class ReconcileRequest(BaseModel):
+    scope: str | None = None
+    request_id: str = ""
+
+
 # ---------------------------------------------------------------------------
 # FastAPI app factory
 # ---------------------------------------------------------------------------
@@ -271,6 +276,36 @@ def create_app() -> FastAPI:
         approved = body.get("approved", True)
         original_args = body.get("args", {})
         result = await dcp_ctrl.approve_dcp_write(token, approved, original_args, str(uuid.uuid4()))
+        status_code = 200 if result["status"] == "ok" else 400
+        return JSONResponse(result, status_code=status_code)
+
+    # ------------------------------------------------------------------
+    # Phase 4: Runtime status endpoints
+    # ------------------------------------------------------------------
+
+    @app.get("/api/connections/{equipment_name}/runtime/status")
+    async def get_runtime_status(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await conn_ctrl.get_runtime_status(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    @app.get("/api/connections/{equipment_name}/runtime/projections")
+    async def get_plan_projections(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await conn_ctrl.get_plan_projections(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    @app.get("/api/connections/{equipment_name}/runtime/stream")
+    async def get_stream_status(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await conn_ctrl.get_stream_status(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    @app.get("/api/connections/{equipment_name}/runtime/clock-drift")
+    async def get_clock_drift(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await conn_ctrl.get_clock_drift(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    @app.post("/api/connections/{equipment_name}/runtime/reconcile")
+    async def reconcile(equipment_name: str, body: ReconcileRequest) -> JSONResponse:
+        result = await conn_ctrl.reconcile(equipment_name, body.scope, body.request_id or str(uuid.uuid4()))
         status_code = 200 if result["status"] == "ok" else 400
         return JSONResponse(result, status_code=status_code)
 

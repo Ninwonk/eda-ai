@@ -62,6 +62,18 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "eda_activate_plan": "Activate an existing plan by ID. Requires operator profile.",
     "eda_deactivate_plan": "Deactivate an active plan by ID. Requires operator profile.",
     "eda_delete_plan": "Delete a plan by ID (deactivates first if active). Requires operator profile.",
+    # Phase 4 notifications
+    "eda_subscribe_notifications": (
+        "Subscribe to lightweight EDA record-availability notifications. "
+        "Returns a subscription_id. Notifications contain only hints (count, time window, resource URI) — "
+        "never full record payloads. Use eda_get_notifications to poll pending hints."
+    ),
+    "eda_get_notifications": (
+        "Retrieve pending lightweight notifications for a given client_id. "
+        "Each notification tells you what kind of data is available and how to query it. "
+        "Clients must query the actual data using eda_query_* tools."
+    ),
+    "eda_unsubscribe_notifications": "Cancel a notification subscription by subscription_id.",
 }
 
 # ---------------------------------------------------------------------------
@@ -265,6 +277,41 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["plan_id"],
         "additionalProperties": False,
     },
+    # Phase 4 notifications
+    "eda_subscribe_notifications": {
+        "type": "object",
+        "properties": {
+            "client_id": {"type": "string", "description": "Unique client identifier for notification delivery."},
+            "equipment_name": _EQ_PARAM,
+            "record_classes": {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                    "enum": ["data", "event", "exception", "notification", "consumer_status", "metadata", "plan_state"],
+                },
+                "description": "Record classes to receive notifications for. Empty = all classes.",
+            },
+        },
+        "required": ["client_id"],
+        "additionalProperties": False,
+    },
+    "eda_get_notifications": {
+        "type": "object",
+        "properties": {
+            "client_id": {"type": "string", "description": "Client ID used when subscribing."},
+            "max_count": {"type": "integer", "description": "Maximum number of notifications to return (default 10)."},
+        },
+        "required": ["client_id"],
+        "additionalProperties": False,
+    },
+    "eda_unsubscribe_notifications": {
+        "type": "object",
+        "properties": {
+            "subscription_id": {"type": "string", "description": "Subscription ID returned by eda_subscribe_notifications."},
+        },
+        "required": ["subscription_id"],
+        "additionalProperties": False,
+    },
 }
 
 
@@ -336,7 +383,13 @@ class MinimalMcpStdioServer:
 
 async def run_stdio() -> None:
     operator_profile = os.environ.get("EDA_MCP_OPERATOR_PROFILE", "").lower() in ("1", "true", "yes")
-    config = OPERATOR_CONFIG if operator_profile else DEFAULT_CONFIG
+    base_config = OPERATOR_CONFIG if operator_profile else DEFAULT_CONFIG
+    # Phase 4: enable notifications tool group
+    from dataclasses import replace as _dc_replace
+    config = _dc_replace(
+        base_config,
+        enabled_tool_groups=list(base_config.enabled_tool_groups) + ["notifications"],
+    )
 
     simulator = Phase1Simulator()
     grpc_server = Phase1GrpcServer(simulator)

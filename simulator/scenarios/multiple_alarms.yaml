@@ -1,0 +1,102 @@
+scenario_id: "scenario-005"
+name: "MultipleAlarms"
+duration_seconds: 300
+seed: 1001
+initial_state:
+  equipment_state: "PROCESSING"
+  manufacturing_context:
+    lot_id: "LOT-ALARM-001"
+    carrier_id: "CARRIER-005"
+    recipe_id: "RECIPE-STRESS"
+    job_id: "JOB-ALARM-001"
+    step_id: "STEP-BOND"
+parameters:
+  BondForce:
+    pattern: "drift"
+    nominal: 120.0
+    drift_rate_per_tick: 0.5
+    threshold: 145.0
+    exception_name: "BondForceHigh"
+  HeadTemperature:
+    pattern: "drift"
+    nominal: 42.0
+    drift_rate_per_tick: 0.3
+    threshold: 55.0
+    exception_name: "HeadTemperatureHigh"
+  AlignmentAccuracy:
+    pattern: "drift"
+    nominal: 0.8
+    drift_rate_per_tick: 0.04
+    threshold: 2.0
+    exception_name: "AlignmentDrift"
+  ParticleCount_Surface:
+    pattern: "step"
+    nominal: 3.0
+    step_at_tick: 80
+    step_value: 45.0
+    recovery_at_tick: 200
+    recovery_value: 3.0
+exceptions:
+  HeadTemperatureHigh:
+    severity: "warning"
+    threshold_parameter: "HeadTemperature"
+    set_threshold: 55.0
+    clear_threshold: 48.0
+  BondForceHigh:
+    severity: "alarm"
+    threshold_parameter: "BondForce"
+    set_threshold: 145.0
+    clear_threshold: 130.0
+  AlignmentDrift:
+    severity: "warning"
+    threshold_parameter: "AlignmentAccuracy"
+    set_threshold: 2.0
+    clear_threshold: 1.5
+  ParticleCountHigh:
+    severity: "alarm"
+    threshold_parameter: "ParticleCount_Surface"
+    set_threshold: 30.0
+    clear_threshold: 10.0
+timeline:
+  - at_second: 0
+    action: "state_transition"
+    state_machine: "ControlState"
+    transition: 1
+    from_state: "STANDBY"
+    to_state: "PROCESSING"
+  - at_second: 40
+    action: "set_exception"
+    exception_name: "HeadTemperatureHigh"
+    severity: "warning"
+  - at_second: 60
+    action: "set_exception"
+    exception_name: "AlignmentDrift"
+    severity: "warning"
+  - at_second: 80
+    action: "set_exception"
+    exception_name: "ParticleCountHigh"
+    severity: "alarm"
+  - at_second: 100
+    action: "set_exception"
+    exception_name: "BondForceHigh"
+    severity: "alarm"
+  - at_second: 150
+    action: "clear_exception"
+    exception_name: "HeadTemperatureHigh"
+  - at_second: 170
+    action: "clear_exception"
+    exception_name: "AlignmentDrift"
+  - at_second: 200
+    action: "clear_exception"
+    exception_name: "ParticleCountHigh"
+  - at_second: 220
+    action: "clear_exception"
+    exception_name: "BondForceHigh"
+  - at_second: 270
+    action: "state_transition"
+    state_machine: "ControlState"
+    transition: 2
+    from_state: "PROCESSING"
+    to_state: "STANDBY"
+tags: ["alarm", "stress", "multiple"]
+profile: "simulator_extended"

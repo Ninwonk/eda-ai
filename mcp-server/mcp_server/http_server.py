@@ -11,11 +11,12 @@ from fastapi.responses import JSONResponse
 from mcp_server.adapter import EdaMcpAdapter, McpAdapterError
 from mcp_server.config import McpServerConfig
 from mcp_server.identity import extract_identity_from_headers
+from mcp_server.notification_manager import NotificationPayload
 from mcp_server.rate_limiter import RateLimiter
 
 
 def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
-    app = FastAPI(title="EDA MCP HTTP Server", version="3.0.0")
+    app = FastAPI(title="EDA MCP HTTP Server", version="4.0.0")
     rate_limiter = RateLimiter(
         requests_per_minute=config.rate_limit.requests_per_minute,
         burst_size=config.rate_limit.burst_size,
@@ -69,6 +70,82 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
                 ]
             }
         )
+
+    # ------------------------------------------------------------------
+    # Phase 4: Notification endpoints
+    # ------------------------------------------------------------------
+
+    @app.post("/mcp/subscribe")
+    async def mcp_subscribe(request: Request) -> JSONResponse:
+        """Create a notification subscription (governed read operation)."""
+        headers = dict(request.headers)
+        identity = extract_identity_from_headers(headers, trusted_proxy=config.transport.trusted_proxy)
+
+        if not rate_limiter.check(identity.client_id):
+            adapter._record_audit("eda_subscribe_notifications", "rate_limited", identity)
+            return JSONResponse(
+                {"error": "rate_limited", "retry_after_seconds": 1},
+                status_code=429,
+            )
+
+        body = await request.json()
+        client_id = body.get("client_id") or identity.client_id
+        equipment_name: str | None = body.get("equipment_name")
+        record_classes: list[str] = body.get("record_classes") or []
+
+        try:
+            result = await adapter.eda_subscribe_notifications(
+                client_id=client_id,
+                equipment_name=equipment_name,
+                record_classes=record_classes,
+            )
+            return JSONResponse({"status": "ok", "result": result, "correlation_id": identity.correlation_id})
+        except McpAdapterError as e:
+            return JSONResponse({"error": e.kind, "message": str(e)}, status_code=400)
+        except Exception as e:
+            return JSONResponse({"error": "internal_error", "message": type(e).__name__}, status_code=500)
+
+    @app.get("/mcp/notifications/{client_id}")
+    async def mcp_get_notifications(client_id: str, request: Request, max_count: int = 10) -> JSONResponse:
+        """Get pending notifications for a client."""
+        headers = dict(request.headers)
+        identity = extract_identity_from_headers(headers, trusted_proxy=config.transport.trusted_proxy)
+
+        if not rate_limiter.check(identity.client_id):
+            adapter._record_audit("eda_get_notifications", "rate_limited", identity)
+            return JSONResponse(
+                {"error": "rate_limited", "retry_after_seconds": 1},
+                status_code=429,
+            )
+
+        try:
+            result = await adapter.eda_get_notifications(client_id=client_id, max_count=max_count)
+            return JSONResponse({"status": "ok", "result": result, "correlation_id": identity.correlation_id})
+        except McpAdapterError as e:
+            return JSONResponse({"error": e.kind, "message": str(e)}, status_code=400)
+        except Exception as e:
+            return JSONResponse({"error": "internal_error", "message": type(e).__name__}, status_code=500)
+
+    @app.delete("/mcp/subscribe/{subscription_id}")
+    async def mcp_unsubscribe(subscription_id: str, request: Request) -> JSONResponse:
+        """Cancel a notification subscription."""
+        headers = dict(request.headers)
+        identity = extract_identity_from_headers(headers, trusted_proxy=config.transport.trusted_proxy)
+
+        if not rate_limiter.check(identity.client_id):
+            adapter._record_audit("eda_unsubscribe_notifications", "rate_limited", identity)
+            return JSONResponse(
+                {"error": "rate_limited", "retry_after_seconds": 1},
+                status_code=429,
+            )
+
+        try:
+            result = await adapter.eda_unsubscribe_notifications(subscription_id=subscription_id)
+            return JSONResponse({"status": "ok", "result": result, "correlation_id": identity.correlation_id})
+        except McpAdapterError as e:
+            return JSONResponse({"error": e.kind, "message": str(e)}, status_code=400)
+        except Exception as e:
+            return JSONResponse({"error": "internal_error", "message": type(e).__name__}, status_code=500)
 
     return app
 

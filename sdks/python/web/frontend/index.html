@@ -572,6 +572,136 @@
   @media (max-width: 900px) {
     .two-col, .stream-container { grid-template-columns: 1fr; }
   }
+
+  /* Phase 4: ConnectionState color-coded badges */
+  .state-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    border: 1px solid transparent;
+  }
+
+  .state-badge::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+
+  .state-ESTABLISHED { background: rgba(0,230,118,0.15); border-color: rgba(0,230,118,0.4); color: #69f0ae; }
+  .state-ESTABLISHED::before { background: #00e676; box-shadow: 0 0 6px #00e676; }
+
+  .state-CONNECTING { background: rgba(255,193,7,0.15); border-color: rgba(255,193,7,0.4); color: #ffd54f; animation: pulse 1.2s infinite; }
+  .state-CONNECTING::before { background: #ffc107; }
+
+  .state-RECONCILING { background: rgba(0,180,216,0.15); border-color: rgba(0,180,216,0.4); color: #80d8ff; animation: pulse 1.2s infinite; }
+  .state-RECONCILING::before { background: #00b4d8; box-shadow: 0 0 6px #00b4d8; }
+
+  .state-DEGRADED_READ_ONLY { background: rgba(255,152,0,0.15); border-color: rgba(255,152,0,0.5); color: #ffb74d; }
+  .state-DEGRADED_READ_ONLY::before { background: #ff9800; box-shadow: 0 0 6px #ff9800; }
+
+  .state-DISCONNECTED { background: rgba(244,67,54,0.15); border-color: rgba(244,67,54,0.4); color: #ef9a9a; }
+  .state-DISCONNECTED::before { background: #f44336; }
+
+  .state-CLOSING { background: rgba(120,120,120,0.15); border-color: rgba(120,120,120,0.4); color: #bdbdbd; }
+  .state-CLOSING::before { background: #9e9e9e; }
+
+  .state-CLOSED { background: rgba(80,80,80,0.15); border-color: rgba(80,80,80,0.4); color: #9e9e9e; }
+  .state-CLOSED::before { background: #616161; }
+
+  /* Phase 4: Degraded mode banner */
+  .degraded-banner {
+    display: none;
+    background: rgba(255,152,0,0.12);
+    border: 1px solid rgba(255,152,0,0.5);
+    border-radius: 0;
+    color: #ffb74d;
+    padding: 8px 20px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+
+  .degraded-banner.show { display: block; }
+
+  /* Phase 4: Confidence progress bar */
+  .confidence-bar-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 120px;
+  }
+
+  .confidence-bar {
+    flex: 1;
+    height: 6px;
+    background: rgba(255,255,255,0.1);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+
+  .confidence-fill {
+    height: 100%;
+    border-radius: 3px;
+    transition: width 0.4s;
+  }
+
+  .confidence-fill.conf-high { background: var(--accent-green); }
+  .confidence-fill.conf-mid { background: #ffd54f; }
+  .confidence-fill.conf-low { background: var(--accent-red); }
+
+  .confidence-pct {
+    font-size: 11px;
+    font-family: monospace;
+    color: var(--text-secondary);
+    min-width: 32px;
+    text-align: right;
+  }
+
+  /* Phase 4: Runtime status grid */
+  .runtime-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+
+  .runtime-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+  }
+
+  .runtime-card-eq {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    letter-spacing: 0.8px;
+    margin-bottom: 8px;
+    text-transform: uppercase;
+    font-family: monospace;
+  }
+
+  /* Phase 4: Clock drift warning */
+  .drift-warn { color: var(--accent-orange); font-weight: 700; }
+  .drift-ok { color: var(--accent-green); }
+
+  /* Phase 4: Disabled overlay for degraded writes */
+  .degraded-disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    position: relative;
+  }
 </style>
 </head>
 <body>
@@ -581,7 +711,7 @@
     <div class="logo">E</div>
     <div>
       <h1>EDA SDK Demo</h1>
-      <span>SEMI E125/E132/E134 Operator Console - Phase 3</span>
+      <span>SEMI E125/E132/E134 Operator Console - Phase 4</span>
     </div>
   </div>
   <div class="header-status">
@@ -593,6 +723,11 @@
   </div>
 </div>
 
+<!-- Phase 4: Degraded mode banner -->
+<div class="degraded-banner" id="degradedBanner">
+  &#9888; DEGRADED READ-ONLY MODE &mdash; local_only: live equipment writes blocked. Use Reconcile to restore.
+</div>
+
 <div class="tabs">
   <div class="tab active" onclick="switchTab('connection')">Connection</div>
   <div class="tab" onclick="switchTab('dcps')">DCPs</div>
@@ -600,6 +735,7 @@
   <div class="tab" onclick="switchTab('live')">Live Stream</div>
   <div class="tab" onclick="switchTab('history')">History</div>
   <div class="tab" onclick="switchTab('status')">Status</div>
+  <div class="tab" onclick="switchTab('runtime')">Runtime &#11088;</div>
 </div>
 
 <div class="content">
@@ -607,7 +743,7 @@
   <!-- Connection Tab -->
   <div class="panel active" id="panel-connection">
     <div style="background:rgba(0,180,216,0.08);border:1px solid rgba(0,180,216,0.3);color:#80d8ff;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:12px;">
-      <strong>&#10003; Phase 3: Governance Routing + Durable Persistence:</strong> DCP writes are routed through GovernedEdaService with approval flow support. SDK exposes full E125 metadata. Governance layer enforces query bounds and approval flows for DCP writes.
+      <strong>&#10003; Phase 4: Runtime State Machine + DCP Projection:</strong> ConnectionState tracking (ESTABLISHED / DEGRADED_READ_ONLY / RECONCILING …), DCP plan projections with confidence scores, Consumer stream health, clock drift diagnostics, and reconcile trigger. See the <strong>Runtime</strong> tab for details.
     </div>
     <div class="card">
       <div class="card-title">Equipment Connection</div>
@@ -869,6 +1005,52 @@
     </div>
   </div>
 
+  <!-- Phase 4: Runtime Status Tab -->
+  <div class="panel" id="panel-runtime">
+    <div style="background:rgba(0,180,216,0.08);border:1px solid rgba(0,180,216,0.3);color:#80d8ff;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:16px;">
+      <strong>&#10003; Phase 4 &mdash; Runtime Reliability:</strong> Connection state machine, DCP projection confidence, Consumer stream health, and clock drift diagnostics. Click <em>Refresh</em> to reload or <em>Reconcile</em> to re-sync with equipment.
+    </div>
+
+    <!-- Connection State Cards -->
+    <div class="card">
+      <div class="card-title">Connection State</div>
+      <div id="runtimeStateGrid" class="runtime-grid">
+        <div class="empty-state" style="height:80px"><span>Not connected</span></div>
+      </div>
+    </div>
+
+    <!-- DCP Plan Projections -->
+    <div class="card">
+      <div class="card-title">DCP Plan Projections</div>
+      <div id="runtimeProjections">
+        <div class="empty-state" style="height:100px"><div class="empty-icon">&#9636;</div><span>No projections</span></div>
+      </div>
+    </div>
+
+    <!-- Stream Status + Clock Drift side by side -->
+    <div class="two-col">
+      <div class="card">
+        <div class="card-title">Consumer Stream Status</div>
+        <div id="runtimeStream">
+          <div class="empty-state" style="height:80px"><span>No stream data</span></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">Clock Drift</div>
+        <div id="runtimeClockDrift">
+          <div class="empty-state" style="height:80px"><span>No samples yet</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Actions -->
+    <div style="display:flex;gap:10px;align-items:center;margin-top:4px">
+      <button class="btn btn-primary btn-sm" onclick="refreshRuntime()">Refresh Runtime</button>
+      <button class="btn btn-warning btn-sm" id="btnReconcile" onclick="doReconcile()">Reconcile</button>
+      <span id="runtimeMsg" style="font-size:12px;color:var(--text-muted)"></span>
+    </div>
+  </div>
+
   <!-- Status Tab -->
   <div class="panel" id="panel-status">
     <div style="background:rgba(0,180,216,0.08);border:1px solid rgba(0,180,216,0.3);color:#80d8ff;padding:8px 14px;border-radius:5px;font-size:12px;margin-bottom:16px;">
@@ -939,6 +1121,9 @@ const state = {
   liveDataRows: [],
   liveEvtRows: [],
   LIVE_MAX: 50,
+  // Phase 4
+  connectionState: null,  // latest ConnectionState string for current equipment
+  isDegraded: false,
 };
 
 // ============================================================
@@ -946,7 +1131,7 @@ const state = {
 // ============================================================
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach((t, i) => {
-    const names = ['connection','dcps','metadata','live','history','status'];
+    const names = ['connection','dcps','metadata','live','history','status','runtime'];
     t.classList.toggle('active', names[i] === name);
   });
   document.querySelectorAll('.panel').forEach(p => {
@@ -955,6 +1140,7 @@ function switchTab(name) {
   if (name === 'dcps' && state.connected) refreshDcps();
   if (name === 'metadata' && state.connected) loadMetadataTab();
   if (name === 'status' && state.connected) refreshStatus();
+  if (name === 'runtime' && state.connected) refreshRuntime();
 }
 
 // ============================================================
@@ -991,7 +1177,7 @@ function initWebSocket() {
 }
 
 function handleStatusUpdate(payload) {
-  const { connections, consumer_status } = payload;
+  const { connections, consumer_status, runtime_statuses, stream_statuses, clock_drifts } = payload;
 
   // Update header badge
   const anyConnected = connections && connections.some(c => c.connected);
@@ -1005,6 +1191,40 @@ function handleStatusUpdate(payload) {
       badge.textContent = 'DISCONNECTED';
       badge.className = 'conn-badge disconnected';
     }
+  }
+
+  // Phase 4: update connection state from runtime_statuses
+  if (runtime_statuses && runtime_statuses.length > 0) {
+    const eq = state.connectedEquipment;
+    const rs = eq
+      ? runtime_statuses.find(r => r.equipment_name === eq) || runtime_statuses[0]
+      : runtime_statuses[0];
+    if (rs) {
+      state.connectionState = rs.state;
+      state.isDegraded = rs.local_only === true;
+      // Update header badge with state
+      updateHeaderBadgeWithState(rs.state, anyConnected);
+      // Show/hide degraded banner
+      const banner = document.getElementById('degradedBanner');
+      if (banner) banner.classList.toggle('show', state.isDegraded);
+      // Update DCP write buttons if degraded
+      updateDegradedUi(state.isDegraded);
+    }
+    // Update runtime tab if visible
+    if (document.getElementById('panel-runtime').classList.contains('active')) {
+      renderRuntimeStateCards(runtime_statuses);
+    } else {
+      // Still update the cards so they're fresh when user opens tab
+      renderRuntimeStateCards(runtime_statuses);
+    }
+  }
+
+  if (stream_statuses && stream_statuses.length > 0) {
+    renderStreamStatusCards(stream_statuses);
+  }
+
+  if (clock_drifts && clock_drifts.length > 0) {
+    renderClockDriftCards(clock_drifts);
   }
 
   // Live stream stats
@@ -1024,6 +1244,43 @@ function handleStatusUpdate(payload) {
   }
 
   if (connections) renderConnSummary(connections);
+}
+
+// Phase 4: update the header connection badge with actual ConnectionState
+function updateHeaderBadgeWithState(connState, anyConnected) {
+  const badge = document.getElementById('connBadge');
+  if (!connState) return;
+  const stateLabels = {
+    'ESTABLISHED': { text: 'ESTABLISHED', cls: 'connected' },
+    'CONNECTING': { text: 'CONNECTING', cls: 'connecting' },
+    'RECONCILING': { text: 'RECONCILING', cls: 'connecting' },
+    'DEGRADED_READ_ONLY': { text: 'DEGRADED', cls: 'connecting' },
+    'DISCONNECTED': { text: 'DISCONNECTED', cls: 'disconnected' },
+    'CLOSING': { text: 'CLOSING', cls: 'disconnected' },
+    'CLOSED': { text: 'CLOSED', cls: 'disconnected' },
+  };
+  const info = stateLabels[connState];
+  if (info) {
+    badge.textContent = info.text;
+    badge.className = 'conn-badge ' + info.cls;
+  }
+}
+
+// Phase 4: grey out DCP write buttons when in DEGRADED_READ_ONLY
+function updateDegradedUi(isDegraded) {
+  const dcpWriteBtns = document.querySelectorAll('#panel-dcps .btn-primary, #panel-dcps .btn-success, #panel-dcps .btn-danger, #panel-dcps .btn-warning');
+  dcpWriteBtns.forEach(btn => {
+    if (isDegraded) {
+      btn.disabled = true;
+      btn.title = 'Writes blocked in DEGRADED_READ_ONLY mode. Reconcile to restore.';
+    } else {
+      // Re-enable only if not already specifically disabled for another reason
+      if (btn.id !== 'btnDisconnect') {
+        btn.disabled = false;
+        btn.title = '';
+      }
+    }
+  });
 }
 
 function renderConsumerStatus(cs) {
@@ -1071,6 +1328,223 @@ function renderConnSummary(connections) {
 }
 
 // ============================================================
+// Phase 4: Runtime Tab
+// ============================================================
+
+function stateColor(s) {
+  const map = {
+    'ESTABLISHED': 'state-ESTABLISHED',
+    'CONNECTING': 'state-CONNECTING',
+    'RECONCILING': 'state-RECONCILING',
+    'DEGRADED_READ_ONLY': 'state-DEGRADED_READ_ONLY',
+    'DISCONNECTED': 'state-DISCONNECTED',
+    'CLOSING': 'state-CLOSING',
+    'CLOSED': 'state-CLOSED',
+  };
+  return map[s] || 'state-DISCONNECTED';
+}
+
+function renderStateBadge(s) {
+  return `<span class="state-badge ${stateColor(s)}">${s}</span>`;
+}
+
+function renderConfidenceBar(conf) {
+  const pct = Math.round((conf || 0) * 100);
+  let cls = 'conf-high';
+  if (conf < 0.5) cls = 'conf-low';
+  else if (conf < 0.8) cls = 'conf-mid';
+  return `
+    <div class="confidence-bar-wrap">
+      <div class="confidence-bar"><div class="confidence-fill ${cls}" style="width:${pct}%"></div></div>
+      <span class="confidence-pct">${pct}%</span>
+    </div>
+  `;
+}
+
+function renderRuntimeStateCards(rsList) {
+  const div = document.getElementById('runtimeStateGrid');
+  if (!rsList || rsList.length === 0) {
+    div.innerHTML = '<div class="empty-state" style="height:80px"><span>Not connected</span></div>';
+    return;
+  }
+  div.innerHTML = rsList.map(rs => `
+    <div class="runtime-card">
+      <div class="runtime-card-eq">${rs.equipment_name}</div>
+      <div style="margin-bottom:8px">${renderStateBadge(rs.state)}</div>
+      <div class="conn-info-grid">
+        <div class="info-item"><div class="info-label">Session ID</div><div class="info-value" style="font-size:11px">${rs.session_id || '–'}</div></div>
+        <div class="info-item"><div class="info-label">Connected At</div><div class="info-value" style="font-size:11px">${fmtTime(rs.connected_at)}</div></div>
+        ${rs.degraded_at ? `<div class="info-item"><div class="info-label">Degraded At</div><div class="info-value" style="font-size:11px;color:var(--accent-orange)">${fmtTime(rs.degraded_at)}</div></div>` : ''}
+        ${rs.last_error ? `<div class="info-item" style="grid-column:1/-1"><div class="info-label">Last Error</div><div class="info-value" style="font-size:11px;color:var(--accent-red);word-break:break-all">${rs.last_error}</div></div>` : ''}
+        <div class="info-item"><div class="info-label">Local Only</div><div class="info-value">${rs.local_only ? '<span class="badge badge-warning">YES</span>' : '<span class="badge badge-inactive">NO</span>'}</div></div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function renderProjectionTable(projList) {
+  const div = document.getElementById('runtimeProjections');
+  if (!projList || projList.length === 0) {
+    div.innerHTML = '<div class="empty-state" style="height:80px"><div class="empty-icon">&#9636;</div><span>No plan projections available</span></div>';
+    return;
+  }
+  const stateColor = s => {
+    if (s === 'ACTIVE') return 'color:var(--accent-green)';
+    if (s === 'DEFINED') return 'color:var(--accent-blue)';
+    if (s === 'DEACTIVATED') return 'color:var(--text-muted)';
+    return 'color:var(--accent-red)';
+  };
+  div.innerHTML = `
+    <div class="table-wrapper">
+      <table class="data-table">
+        <thead><tr><th>Plan ID</th><th>Projected State</th><th>Confidence</th><th>Source</th><th>Observed At</th></tr></thead>
+        <tbody>
+          ${projList.map(p => `
+            <tr>
+              <td class="param-cell">${p.plan_id}</td>
+              <td style="${stateColor(p.projected_state)};font-weight:600">${p.projected_state}</td>
+              <td>${renderConfidenceBar(p.confidence)}</td>
+              <td style="color:var(--text-secondary)">${p.source}</td>
+              <td class="time-cell">${fmtTime(p.observed_at)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderStreamStatusCards(ssList) {
+  const div = document.getElementById('runtimeStream');
+  if (!ssList || ssList.length === 0) {
+    div.innerHTML = '<div class="empty-state" style="height:80px"><span>No stream data</span></div>';
+    return;
+  }
+  const streamColor = s => {
+    if (s === 'healthy') return 'var(--accent-green)';
+    if (s === 'degraded') return 'var(--accent-orange)';
+    if (s === 'replaying') return 'var(--accent-blue)';
+    if (s === 'stopped') return 'var(--text-muted)';
+    return 'var(--text-secondary)';
+  };
+  div.innerHTML = ssList.map(ss => `
+    <div style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border)">
+      <div style="font-size:11px;font-weight:700;color:var(--text-secondary);margin-bottom:6px;text-transform:uppercase;font-family:monospace">${ss.equipment_name}</div>
+      <div class="conn-info-grid">
+        <div class="info-item"><div class="info-label">Stream State</div><div class="info-value" style="color:${streamColor(ss.stream_state)};font-weight:700">${ss.stream_state}</div></div>
+        <div class="info-item"><div class="info-label">Last Message</div><div class="info-value" style="font-size:11px">${fmtTime(ss.last_message_at)}</div></div>
+        <div class="info-item"><div class="info-label">Gap Detected</div><div class="info-value">${ss.gap_detected ? '<span class="badge badge-error">YES</span>' : '<span class="badge badge-inactive">NO</span>'}</div></div>
+        <div class="info-item"><div class="info-label">Replay Count</div><div class="info-value">${ss.replay_count}</div></div>
+        <div class="info-item"><div class="info-label">Dropped</div><div class="info-value">${ss.dropped_count}</div></div>
+        <div class="info-item"><div class="info-label">Last Seq#</div><div class="info-value">${ss.last_sequence_number !== null ? ss.last_sequence_number : '–'}</div></div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function renderClockDriftCards(cdList) {
+  const div = document.getElementById('runtimeClockDrift');
+  if (!cdList || cdList.length === 0) {
+    div.innerHTML = '<div class="empty-state" style="height:80px"><span>No samples yet</span></div>';
+    return;
+  }
+  div.innerHTML = cdList.map(cd => {
+    const threshold = cd.warning_threshold_seconds || 5.0;
+    const isWarn = Math.abs(cd.drift_seconds) > threshold;
+    const driftClass = isWarn ? 'drift-warn' : 'drift-ok';
+    return `
+      <div style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border)">
+        <div style="font-size:11px;font-weight:700;color:var(--text-secondary);margin-bottom:6px;text-transform:uppercase;font-family:monospace">${cd.equipment_name}</div>
+        <div class="conn-info-grid">
+          <div class="info-item"><div class="info-label">Avg Drift</div><div class="info-value ${driftClass}">${cd.drift_seconds.toFixed(3)}s${isWarn ? ' &#9888;' : ''}</div></div>
+          <div class="info-item"><div class="info-label">Max Drift</div><div class="info-value" style="color:var(--text-secondary)">${cd.max_drift_seconds.toFixed(3)}s</div></div>
+          <div class="info-item"><div class="info-label">Samples</div><div class="info-value">${cd.sample_count}</div></div>
+          <div class="info-item"><div class="info-label">Threshold</div><div class="info-value" style="color:var(--text-muted)">${threshold}s</div></div>
+        </div>
+        ${isWarn ? `<div style="font-size:11px;color:var(--accent-orange);margin-top:8px;font-weight:600">&#9888; Clock drift exceeds warning threshold (${threshold}s)</div>` : ''}
+      </div>
+    `;
+  }).join('');
+}
+
+async function refreshRuntime() {
+  const eq = state.connectedEquipment || document.getElementById('fEquipmentName').value.trim() || 'HB-C2W-9000-A';
+  const enc = encodeURIComponent(eq);
+  const msgEl = document.getElementById('runtimeMsg');
+  if (msgEl) msgEl.textContent = 'Refreshing…';
+
+  try {
+    const [statusResp, projResp, streamResp, driftResp] = await Promise.all([
+      apiFetch(`/api/connections/${enc}/runtime/status`),
+      apiFetch(`/api/connections/${enc}/runtime/projections`),
+      apiFetch(`/api/connections/${enc}/runtime/stream`),
+      apiFetch(`/api/connections/${enc}/runtime/clock-drift`),
+    ]);
+
+    if (statusResp.status === 'ok') {
+      const rsList = Array.isArray(statusResp.data) ? statusResp.data : [statusResp.data];
+      renderRuntimeStateCards(rsList);
+      // Update degraded state from fresh fetch
+      const rs = rsList.find(r => r.equipment_name === eq) || rsList[0];
+      if (rs) {
+        state.connectionState = rs.state;
+        state.isDegraded = rs.local_only === true;
+        const banner = document.getElementById('degradedBanner');
+        if (banner) banner.classList.toggle('show', state.isDegraded);
+        updateDegradedUi(state.isDegraded);
+      }
+    }
+
+    if (projResp.status === 'ok') {
+      const projList = Array.isArray(projResp.data) ? projResp.data : [projResp.data];
+      renderProjectionTable(projList);
+    }
+
+    if (streamResp.status === 'ok') {
+      const ssList = Array.isArray(streamResp.data) ? streamResp.data : [streamResp.data];
+      renderStreamStatusCards(ssList);
+    }
+
+    if (driftResp.status === 'ok') {
+      const cdList = Array.isArray(driftResp.data) ? driftResp.data : [driftResp.data];
+      renderClockDriftCards(cdList);
+    }
+
+    if (msgEl) msgEl.textContent = 'Updated at ' + new Date().toLocaleTimeString();
+  } catch (e) {
+    if (msgEl) msgEl.textContent = 'Refresh error: ' + e.message;
+  }
+}
+
+async function doReconcile() {
+  const eq = state.connectedEquipment || document.getElementById('fEquipmentName').value.trim() || 'HB-C2W-9000-A';
+  const enc = encodeURIComponent(eq);
+  const btn = document.getElementById('btnReconcile');
+  const msgEl = document.getElementById('runtimeMsg');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Reconciling…'; }
+  if (msgEl) msgEl.textContent = 'Reconciling with equipment…';
+  try {
+    const resp = await apiFetch(`/api/connections/${enc}/runtime/reconcile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: null }),
+    });
+    if (resp.status === 'ok') {
+      const d = resp.data;
+      const changes = d.changes && d.changes.length > 0 ? d.changes.join(', ') : 'none';
+      if (msgEl) msgEl.textContent = `Reconciled at ${fmtTime(d.reconciled_at)} — changes: ${changes}`;
+      await refreshRuntime();
+    } else {
+      if (msgEl) msgEl.textContent = 'Reconcile failed: ' + (resp.error?.message || 'unknown');
+    }
+  } catch (e) {
+    if (msgEl) msgEl.textContent = 'Network error: ' + e.message;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Reconcile'; }
+  }
+}
+
+// ============================================================
 // Connection
 // ============================================================
 async function doConnect() {
@@ -1111,6 +1585,8 @@ async function doConnect() {
       showAlert('connAlert', 'success', `Connected to ${equipment_name} via ${grpc_host}:${grpc_port}`);
       renderConnectionList(resp.data.connections || []);
       showSessionInfo(resp.data.connections || []);
+      // Phase 4: fetch runtime status after connect
+      refreshRuntime().catch(() => {});
     } else {
       document.getElementById('connBadge').textContent = 'ERROR';
       document.getElementById('connBadge').className = 'conn-badge error';
@@ -1700,6 +2176,8 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('btnConnect').textContent = 'Reconnect';
         renderConnectionList(resp.data);
         showSessionInfo(active);
+        // Phase 4: load initial runtime status
+        refreshRuntime().catch(() => {});
       }
     }
   }).catch(() => {});
