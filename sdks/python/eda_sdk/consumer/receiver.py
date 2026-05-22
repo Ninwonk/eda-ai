@@ -29,6 +29,7 @@ class EdaConsumer:
         self._service: EdaService | None = None
         # Per-equipment record counts: equipment_name -> {field -> count}
         self._per_equipment: dict[str, dict[str, int]] = {}
+        self._plan_parameters: dict[tuple[str, str], tuple[str, ...]] = {}
 
     def attach_service(self, service: EdaService) -> None:
         """Attach the owning EdaService so the consumer can feed Phase 4 telemetry."""
@@ -40,6 +41,15 @@ class EdaConsumer:
         self.equipment_name = equipment_name
         if equipment_name not in self._per_equipment:
             self._per_equipment[equipment_name] = dict(_ZERO_COUNTS)
+
+    def remember_plan_parameters(
+        self, equipment_name: str, plan_id: str | None, parameters: tuple[str, ...]
+    ) -> None:
+        if plan_id:
+            self._plan_parameters[(equipment_name, plan_id)] = parameters
+
+    def plan_parameters(self, equipment_name: str, plan_id: str) -> tuple[str, ...]:
+        return self._plan_parameters.get((equipment_name, plan_id), ())
 
     async def receive(self, record: GeneratedRecord) -> None:
         received_at = datetime.now(UTC)

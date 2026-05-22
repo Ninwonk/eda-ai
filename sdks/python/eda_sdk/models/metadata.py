@@ -13,6 +13,20 @@ class EquipmentNode:
     node_type: str  # "equipment" | "module" | "subsystem" | "unit"
     parent_id: str | None
     uid: str | None
+    children: list["EquipmentNode"] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class InterfaceInfo:
+    name: str
+    interface_type: str = ""
+    version: str | None = None
+    endpoint: str | None = None
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, str):
+            return self.name == other
+        return super().__eq__(other)
 
 
 @dataclass(frozen=True)

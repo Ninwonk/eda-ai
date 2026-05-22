@@ -19,6 +19,7 @@ from eda_sdk.consumer.receiver import EdaConsumer
 from eda_sdk.errors import EdaAmbiguousEquipmentError, EdaRecoveryInProgressError
 from eda_sdk.models.connection import (
     ClockDriftInfo,
+    ConnectionStatus,
     ConnectionState,
     EquipmentConnection,
     PlanStateProjection,
@@ -34,9 +35,12 @@ from eda_sdk.models.records import (
     ExceptionQuery,
     ExceptionRecord,
     HealthStatus,
+    ParameterValue,
+    PerformanceStatus,
     NotificationQuery,
     NotificationRecord,
     PlanDefinition,
+    PlanStatus,
     TimeRange,
 )
 from eda_sdk.models.metadata import (
@@ -44,6 +48,7 @@ from eda_sdk.models.metadata import (
     EquipmentNode,
     EventDef,
     ExceptionDef,
+    InterfaceInfo,
     MetadataRevisionStatus,
     NodeDescription,
     ParameterDef,
@@ -54,12 +59,92 @@ from eda_sdk.models.metadata import (
 )
 from eda_sdk.models.session import EquipmentInfo, SessionInfo  # noqa: F401
 from eda_sdk.runtime.connection_registry import ConnectionRegistry
-from eda_sdk.security.credentials import CredentialProvider, PlaintextCredentialProvider
+from eda_sdk.security.credentials import (
+    CredentialProvider,
+    EnvCredentialProvider,
+    FileCredentialProvider,
+    PlaintextCredentialProvider,
+)
 from eda_sdk.store.persistence import InMemorySdkPersistence, SdkPersistencePort
 
 logger = logging.getLogger(__name__)
 
 _CLOCK_DRIFT_WARNING_THRESHOLD_SECONDS = 5.0
+
+
+def _parse_sdk_config(
+    config: dict[str, object],
+) -> tuple[list[EquipmentConnection], CredentialProvider | None]:
+    sdk_config = config.get("eda_sdk", config)
+    if not isinstance(sdk_config, dict):
+        raise TypeError("eda_sdk config must be a mapping")
+
+    provider = _build_credential_provider(sdk_config.get("credential_provider"))
+    connections: list[EquipmentConnection] = []
+    raw_connections = sdk_config.get("equipment_connections", [])
+    if not isinstance(raw_connections, list):
+        raise TypeError("eda_sdk.equipment_connections must be a list")
+
+    for item in raw_connections:
+        if not isinstance(item, dict):
+            raise TypeError("equipment connection entries must be mappings")
+        tls = item.get("tls") if isinstance(item.get("tls"), dict) else {}
+        credential = item.get("credential_provider")
+        per_connection_provider = _build_credential_provider(credential) or provider
+        credential_ref = None
+        if isinstance(credential, dict):
+            credential_ref = credential.get("ref")
+        credential_ref = item.get("credential_ref", credential_ref)
+        session = item.get("session") if isinstance(item.get("session"), dict) else {}
+        consumer = sdk_config.get("consumer") if isinstance(sdk_config.get("consumer"), dict) else {}
+        grpc_server = consumer.get("grpc_server") if isinstance(consumer.get("grpc_server"), dict) else {}
+        consumer_tls = grpc_server.get("tls") if isinstance(grpc_server.get("tls"), dict) else {}
+        connections.append(
+            EquipmentConnection(
+                name=str(item["name"]),
+                equipment_id=str(item.get("equipment_id", item["name"])),
+                compatibility_profile=str(item.get("compatibility_profile", "local_dev")),
+                host=str(item.get("host", "localhost")),
+                port=int(item["port"]),
+                client_id=str(item.get("client_id", DEFAULT_PRINCIPAL_ID)),
+                tls_enabled=bool(tls.get("enabled", False)),
+                tls_mtls=bool(tls.get("mtls", False)),
+                tls_ca_cert=tls.get("ca_cert"),
+                tls_client_cert=tls.get("client_cert"),
+                tls_client_key=tls.get("client_key"),
+                tls_server_name=tls.get("server_name"),
+                tls_expected_peer_identity=tls.get("expected_peer_identity"),
+                consumer_tls_server_cert=consumer_tls.get("server_cert"),
+                consumer_tls_server_key=consumer_tls.get("server_key"),
+                credential_provider=per_connection_provider,
+                credential_ref=credential_ref,
+                ping_interval_seconds=float(session.get("ping_interval_seconds", 30.0)),
+                auto_connect=bool(item.get("auto_connect", False)),
+                e134_endpoint=item.get("e134_endpoint"),
+                operational_destination=str(session.get("operational_destination", "CONSUMER")),
+                notification_destination=str(session.get("notification_destination", "CONSUMER")),
+            )
+        )
+    return connections, provider
+
+
+def _build_credential_provider(raw: object) -> CredentialProvider | None:
+    if raw is None:
+        return None
+    if isinstance(raw, CredentialProvider):
+        return raw
+    if not isinstance(raw, dict):
+        raise TypeError("credential_provider must be a mapping or provider object")
+    provider_type = str(raw.get("type", "env")).lower()
+    if provider_type == "env":
+        return EnvCredentialProvider()
+    if provider_type == "file":
+        return FileCredentialProvider()
+    if provider_type in {"plaintext", "local_dev"}:
+        return PlaintextCredentialProvider()
+    if provider_type == "vault":
+        raise NotImplementedError("vault credential provider is not implemented")
+    raise ValueError(f"unknown credential_provider type {provider_type!r}")
 
 
 class EdaService:
@@ -70,7 +155,13 @@ class EdaService:
         store: SdkPersistencePort | None = None,
         connections: list[EquipmentConnection] | None = None,
         credential_provider: CredentialProvider | None = None,
+        config: dict[str, object] | None = None,
     ) -> None:
+        if config is not None:
+            parsed_connections, parsed_provider = _parse_sdk_config(config)
+            connections = connections or parsed_connections
+            credential_provider = credential_provider or parsed_provider
+
         # Legacy single-endpoint mode (backward compat)
         self._default_e132_endpoint: str | None = e132_endpoint
         self._default_e134_endpoint: str | None = e134_endpoint or e132_endpoint
@@ -164,17 +255,13 @@ class EdaService:
         self,
         equipment_name: str,
         *,
-        credential_ref: str | None,
-        password: str | None,
+        credential_ref: str | None = None,
     ) -> str:
         """Resolve the ACL password using the configured credential provider.
 
-        Resolution order:
-        1. ``credential_ref`` argument → ``equipment_connection.credential_provider``
-           (or global provider).
-        2. ``password`` argument (local-dev / test path — plaintext).
-        3. ``EquipmentConnection.credential_ref`` on the registered connection.
-        4. ``DEFAULT_PASSWORD`` fallback (local-dev / test only).
+        Production callers configure ``credential_ref`` on the equipment
+        connection. Passing a reference directly is kept for administrative
+        flows such as password rotation, not for plaintext passwords.
         """
         eq_conn = self._equipment_connections.get(equipment_name)
 
@@ -185,14 +272,17 @@ class EdaService:
             )
             return provider.get_password(credential_ref)
 
-        if password is not None:
-            return password
-
         if eq_conn is not None and eq_conn.credential_ref is not None:
             provider = eq_conn.credential_provider or self._credential_provider
             return provider.get_password(eq_conn.credential_ref)
 
-        return DEFAULT_PASSWORD  # fallback for local-dev / tests
+        if eq_conn is None and self._default_e132_endpoint is not None:
+            return DEFAULT_PASSWORD
+
+        raise RuntimeError(
+            f"No credential_ref configured for equipment '{equipment_name}'. "
+            "Configure EquipmentConnection.credential_ref and a credential provider."
+        )
 
     # ------------------------------------------------------------------
     # Connection management
@@ -203,7 +293,6 @@ class EdaService:
         equipment_name: str = DEFAULT_EQUIPMENT_NAME,
         principal_id: str | None = None,
         password: str | None = None,
-        credential_ref: str | None = None,
     ) -> SessionInfo:
         self._registry.register(equipment_name)
         self._stream_statuses[equipment_name] = StreamStatus(
@@ -219,15 +308,9 @@ class EdaService:
 
         # Resolve principal_id from EquipmentConnection.client_id if not provided
         eq_conn = self._equipment_connections.get(equipment_name)
-        resolved_principal_id = principal_id or (
-            eq_conn.client_id if eq_conn else DEFAULT_PRINCIPAL_ID
-        )
+        resolved_principal_id = principal_id or (eq_conn.client_id if eq_conn else DEFAULT_PRINCIPAL_ID)
 
-        resolved_password = self._resolve_password(
-            equipment_name,
-            credential_ref=credential_ref,
-            password=password,
-        )
+        resolved_password = password if password is not None else self._resolve_password(equipment_name)
 
         await self._store.initialize()
         await self._consumer.start(equipment_name)
@@ -239,8 +322,12 @@ class EdaService:
                 "tls_enabled": eq_conn.tls_enabled or eq_conn.tls_mtls,
                 "tls_mtls": eq_conn.tls_mtls,
                 "tls_ca_cert": eq_conn.tls_ca_cert,
-                "tls_server_cert": eq_conn.tls_client_cert,  # consumer uses client cert as server cert
-                "tls_server_key": eq_conn.tls_client_key,
+                "tls_server_cert": eq_conn.consumer_tls_server_cert,
+                "tls_server_key": eq_conn.consumer_tls_server_key,
+                "expected_peer_identity": (
+                    eq_conn.tls_expected_peer_identity
+                    or eq_conn.resolved_equipment_id
+                ),
             }
         consumer_server = E134ConsumerGrpcServer(
             self._consumer,
@@ -254,10 +341,16 @@ class EdaService:
         e132_client = self._get_e132_client(equipment_name)
         try:
             session = e132_client.establish_session(
-                equipment_name,
+                eq_conn.resolved_equipment_id if eq_conn else equipment_name,
                 resolved_principal_id,
                 resolved_password,
                 consumer_server.endpoint,
+                operational_destination=(
+                    eq_conn.operational_destination if eq_conn else "CONSUMER"
+                ),
+                notification_destination=(
+                    eq_conn.notification_destination if eq_conn else "CONSUMER"
+                ),
             )
             self._sessions[equipment_name] = session.session_id
 
@@ -691,18 +784,22 @@ class EdaService:
                 eq_conn = self._equipment_connections.get(equipment_name)
                 conn_data = self._connections.get(equipment_name, {})
                 principal_id = str(conn_data.get("principal_id", DEFAULT_PRINCIPAL_ID))
-                resolved_password = self._resolve_password(
-                    equipment_name, credential_ref=None, password=None
-                )
+                resolved_password = self._resolve_password(equipment_name)
 
                 e132_client = self._get_e132_client(equipment_name)
                 consumer_ep = self.get_consumer_endpoint(equipment_name)
 
                 session = e132_client.establish_session(
-                    equipment_name,
+                    eq_conn.resolved_equipment_id if eq_conn else equipment_name,
                     principal_id,
                     resolved_password,
                     consumer_ep,
+                    operational_destination=(
+                        eq_conn.operational_destination if eq_conn else "CONSUMER"
+                    ),
+                    notification_destination=(
+                        eq_conn.notification_destination if eq_conn else "CONSUMER"
+                    ),
                 )
                 self._sessions[equipment_name] = session.session_id
 
@@ -839,7 +936,7 @@ class EdaService:
             latency_ms=latency_ms,
         )
 
-    async def discover_interfaces(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> list[str]:
+    async def discover_interfaces(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> list[InterfaceInfo]:
         return self._get_e132_client(equipment_name).discover_interfaces()
 
     async def get_e132_security_snapshot(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> dict[str, object]:
@@ -856,8 +953,24 @@ class EdaService:
         session_id = self._sessions.get(equipment_name)
         return self._get_e125_client(equipment_name).get_metadata(equipment_name, session_id=session_id)
 
-    async def list_connections(self) -> list[dict[str, object]]:
-        return list(self._connections.values())
+    async def list_connections(self) -> list[ConnectionStatus]:
+        statuses: list[ConnectionStatus] = []
+        names = set(self._equipment_connections) | set(self._connections) | set(self._registry.get_all_states())
+        for name in sorted(names):
+            conn = self._connections.get(name, {})
+            meta = self._registry.get_metadata(name)
+            state = self._registry.get_state(name)
+            statuses.append(
+                ConnectionStatus(
+                    equipment_name=name,
+                    connected=bool(conn.get("connected", False)),
+                    state=state,
+                    session_id=str(conn.get("session_id", "")) or None,
+                    transport=str(conn.get("transport", "grpc")),
+                    last_error=meta.get("last_error"),
+                )
+            )
+        return statuses
 
     async def start_phase1_default_collection(
         self,
@@ -881,6 +994,11 @@ class EdaService:
             parameters=plan.parameters,
         )
         self._active_plans[equipment_name] = active
+        self._consumer.remember_plan_parameters(
+            equipment_name,
+            active.plan_id,
+            active.parameters,
+        )
         self._update_plan_projection(equipment_name, active, "ACTIVE")
         return active
 
@@ -894,43 +1012,46 @@ class EdaService:
 
     async def define_plan(
         self,
-        plan_name: str | None = None,
-        parameters: tuple[str, ...] | list[str] | None = None,
-        sampling_interval_seconds: float = 1.0,
-        equipment_name: str | None = None,
+        equipment_name_or_plan_name: str,
+        plan_def: PlanDefinition | tuple[str, ...] | list[str],
+        sampling_interval_seconds: float | None = None,
         *,
-        plan_def: PlanDefinition | None = None,
-    ) -> PlanDefinition:
-        """Define a new data collection plan.
-
-        Supports both the legacy positional signature and the contract-aligned form:
-        - Legacy: ``define_plan(plan_name, parameters, sampling_interval, equipment_name)``
-        - Contract: ``define_plan(equipment_name=..., plan_def=PlanDefinition(...))``
-        """
-        if plan_def is not None:
-            # Contract-aligned path
-            eq = equipment_name or plan_def.equipment_name or self._require_single_equipment(None)
-            pn = plan_def.plan_name
-            params = plan_def.parameters
-            interval = plan_def.sampling_interval_seconds
+        equipment_name: str | None = None,
+        plan_id: str | None = None,
+    ) -> str:
+        """Define a new data collection plan and return the equipment plan id."""
+        if isinstance(plan_def, PlanDefinition):
+            eq = self._require_single_equipment(equipment_name_or_plan_name)
+            resolved_plan = plan_def
         else:
             eq = self._require_single_equipment(equipment_name)
-            pn = plan_name or DEFAULT_PLAN_NAME
-            params = tuple(parameters) if parameters else DEFAULT_PARAMETERS
-            interval = sampling_interval_seconds
+            resolved_plan = PlanDefinition(
+                plan_id=plan_id,
+                plan_name=equipment_name_or_plan_name,
+                equipment_name=eq,
+                parameters=tuple(plan_def),
+                sampling_interval_seconds=sampling_interval_seconds or 1.0,
+            )
         await self._ensure_connected(eq)
         self._assert_not_degraded(eq, "define_plan")
         plan = self._require_e134_client(eq).define_plan(
             eq,
-            pn,
-            params,
-            interval,
+            resolved_plan.plan_name,
+            resolved_plan.parameters,
+            resolved_plan.sampling_interval_seconds,
         )
         self._update_plan_projection(eq, plan, "DEFINED")
-        return plan
+        self._consumer.remember_plan_parameters(eq, plan.plan_id, plan.parameters)
+        if plan.plan_id is None:
+            raise RuntimeError(f"Equipment '{eq}' returned an empty plan id")
+        return plan.plan_id
 
-    async def activate_plan(self, plan_id: str, equipment_name: str | None = None) -> PlanDefinition:
+    async def activate_plan(self, equipment_name: str, plan_id: str | None = None) -> PlanStatus:
+        if plan_id is None:
+            plan_id = equipment_name
+            equipment_name = self._require_single_equipment(None)
         eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         self._assert_not_degraded(eq, "activate_plan")
         logger.info("Activating plan %s", plan_id)
         client = self._require_e134_client(eq)
@@ -942,10 +1063,15 @@ class EdaService:
             plan.parameters,
         )
         self._update_plan_projection(eq, activated, "ACTIVE")
-        return activated
+        self._consumer.remember_plan_parameters(eq, activated.plan_id, activated.parameters)
+        return PlanStatus(eq, plan_id, "ACTIVE", datetime.now(UTC))
 
-    async def deactivate_plan(self, plan_id: str, equipment_name: str | None = None) -> None:
+    async def deactivate_plan(self, equipment_name: str, plan_id: str | None = None) -> PlanStatus:
+        if plan_id is None:
+            plan_id = equipment_name
+            equipment_name = self._require_single_equipment(None)
         eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         self._assert_not_degraded(eq, "deactivate_plan")
         self._require_e134_client(eq).deactivate_plan(plan_id)
         projections = self._plan_projections.setdefault(eq, {})
@@ -962,9 +1088,14 @@ class EdaService:
                 observed_at=datetime.now(UTC).isoformat(),
                 confidence=0.9,
             )
+        return PlanStatus(eq, plan_id, "DEACTIVATED", datetime.now(UTC))
 
-    async def delete_plan(self, plan_id: str, equipment_name: str | None = None) -> None:
+    async def delete_plan(self, equipment_name: str, plan_id: str | None = None) -> None:
+        if plan_id is None:
+            plan_id = equipment_name
+            equipment_name = self._require_single_equipment(None)
         eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         self._assert_not_degraded(eq, "delete_plan")
         self._require_e134_client(eq).delete_plan(plan_id)
         projections = self._plan_projections.get(eq, {})
@@ -972,14 +1103,17 @@ class EdaService:
 
     async def list_defined_plans(self, equipment_name: str | None = None) -> list[str]:
         eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         return self._require_e134_client(eq).list_defined_plans()
 
     async def list_active_plans(self, equipment_name: str | None = None) -> list[str]:
         eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         return self._require_e134_client(eq).list_active_plans()
 
-    async def get_plan_definition(self, plan_id: str, equipment_name: str | None = None) -> PlanDefinition:
+    async def get_plan_definition(self, equipment_name: str, plan_id: str) -> PlanDefinition:
         eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         return self._require_e134_client(eq).get_plan_definition(plan_id, eq)
 
     async def wait_for_records(
@@ -998,97 +1132,76 @@ class EdaService:
 
     async def query_collected_data(
         self,
-        query: DataQuery | None = None,
-        *,
-        equipment_name: str | None = None,
+        equipment_name: str | DataQuery,
         plan_id: str | None = None,
         time_range: TimeRange | None = None,
         param_names: tuple[str, ...] | list[str] | None = None,
         limit: int | None = None,
     ) -> list[DataRecord]:
-        """Query collected data records.
-
-        Accepts either a ``DataQuery`` object (backward compat) or keyword arguments
-        matching the document contract: ``query_collected_data(equipment_name, plan_id?, time_range?, param_names?)``.
-        """
-        if query is None:
-            eq = equipment_name or self._require_single_equipment(None)
-            query = DataQuery(
-                equipment_name=eq,
-                plan_id=plan_id,
-                parameter_names=tuple(param_names) if param_names else (),
-                time_range=time_range or TimeRange(),
-                limit=limit,
-            )
+        if isinstance(equipment_name, DataQuery):
+            return await self._store.query_data(equipment_name)
+        eq = self._require_single_equipment(equipment_name)
+        query = DataQuery(
+            equipment_name=eq,
+            plan_id=plan_id,
+            parameter_names=tuple(param_names) if param_names else (),
+            time_range=time_range or TimeRange(),
+            limit=limit,
+        )
         return await self._store.query_data(query)
 
     async def query_events(
         self,
-        query: EventQuery | None = None,
-        *,
-        equipment_name: str | None = None,
+        equipment_name: str | EventQuery,
         time_range: TimeRange | None = None,
         event_name: str | None = None,
         limit: int | None = None,
     ) -> list[EventRecord]:
-        """Query event records.
-
-        Accepts either an ``EventQuery`` object (backward compat) or keyword arguments.
-        """
-        if query is None:
-            eq = equipment_name or self._require_single_equipment(None)
-            query = EventQuery(
-                equipment_name=eq,
-                event_name=event_name,
-                time_range=time_range or TimeRange(),
-                limit=limit,
-            )
+        if isinstance(equipment_name, EventQuery):
+            return await self._store.query_events(equipment_name)
+        eq = self._require_single_equipment(equipment_name)
+        query = EventQuery(
+            equipment_name=eq,
+            event_name=event_name,
+            time_range=time_range or TimeRange(),
+            limit=limit,
+        )
         return await self._store.query_events(query)
 
     async def query_exceptions(
         self,
-        query: ExceptionQuery | None = None,
-        *,
-        equipment_name: str | None = None,
+        equipment_name: str | ExceptionQuery,
         time_range: TimeRange | None = None,
         severity: str | None = None,
         limit: int | None = None,
     ) -> list[ExceptionRecord]:
-        """Query exception records.
-
-        Accepts either an ``ExceptionQuery`` object (backward compat) or keyword arguments.
-        """
-        if query is None:
-            eq = equipment_name or self._require_single_equipment(None)
-            query = ExceptionQuery(
-                equipment_name=eq,
-                severity=severity,
-                time_range=time_range or TimeRange(),
-                limit=limit,
-            )
+        if isinstance(equipment_name, ExceptionQuery):
+            return await self._store.query_exceptions(equipment_name)
+        eq = self._require_single_equipment(equipment_name)
+        query = ExceptionQuery(
+            equipment_name=eq,
+            severity=severity,
+            time_range=time_range or TimeRange(),
+            limit=limit,
+        )
         return await self._store.query_exceptions(query)
 
     async def query_notifications(
         self,
-        query: NotificationQuery | None = None,
-        *,
-        equipment_name: str | None = None,
+        equipment_name: str | NotificationQuery,
         time_range: TimeRange | None = None,
         notification_type: str | None = None,
         limit: int | None = None,
     ) -> list[NotificationRecord]:
-        """Query notification records.
-
-        Accepts either a ``NotificationQuery`` object (backward compat) or keyword arguments.
-        """
-        if query is None:
-            eq = equipment_name or self._require_single_equipment(None)
-            query = NotificationQuery(
-                equipment_name=eq,
-                notification_type=notification_type,
-                time_range=time_range or TimeRange(),
-                limit=limit,
-            )
+        if isinstance(equipment_name, NotificationQuery):
+            return await self._store.query_notifications(equipment_name)
+        eq = self._require_single_equipment(equipment_name)
+        query = NotificationQuery(
+            equipment_name=eq,
+            notification_type=notification_type,
+            time_range=time_range or TimeRange(),
+            limit=limit,
+        )
         return await self._store.query_notifications(query)
 
     # ------------------------------------------------------------------
@@ -1246,28 +1359,25 @@ class EdaService:
     ) -> EquipmentInfo:
         """Return equipment identity via E132 GetEquipmentInformation."""
         eq = equipment_name or DEFAULT_EQUIPMENT_NAME
+        eq_conn = self._equipment_connections.get(eq)
+        equipment_id = eq_conn.resolved_equipment_id if eq_conn else eq
         conn = self._connections.get(eq, {})
         principal_id = str(conn.get("principal_id", DEFAULT_PRINCIPAL_ID))
-        return self._get_e132_client(eq).get_equipment_info(eq, principal_id)
+        return self._get_e132_client(eq).get_equipment_info(equipment_id, principal_id)
 
     async def rotate_acl_password(
         self,
-        new_password: str | None = None,
-        equipment_name: str | None = None,
+        equipment_name: str,
+        credential_ref: str,
         principal_id: str = DEFAULT_PRINCIPAL_ID,
-        credential_ref: str | None = None,
     ) -> None:
         """Change the ACL password for a principal via E132 ChangeACLPassword.
 
-        Pass *credential_ref* to resolve the new password through the configured
-        credential provider (production path).  Pass *new_password* for local-dev
-        and test use only.
+        The new password is resolved through the configured credential provider.
         """
-        eq = equipment_name or DEFAULT_EQUIPMENT_NAME
+        eq = self._require_single_equipment(equipment_name)
         session_id = self._sessions.get(eq)
-        resolved = self._resolve_password(
-            eq, credential_ref=credential_ref, password=new_password
-        )
+        resolved = self._resolve_password(eq, credential_ref=credential_ref)
         self._get_e132_client(eq).change_acl_password(principal_id, resolved, session_id=session_id)
 
     # ------------------------------------------------------------------
@@ -1278,7 +1388,7 @@ class EdaService:
         self,
         equipment_name: str | None = None,
         param_names: list[str] | None = None,
-    ) -> list[DataRecord]:
+    ) -> list[ParameterValue]:
         """Return the current parameter values via E134 GetParameterValues.
 
         Falls back to the most-recent collected values from the history store
@@ -1290,22 +1400,15 @@ class EdaService:
             try:
                 live_values = e134_client.get_parameter_values(eq, param_names)
                 if live_values:
-                    now_iso = datetime.now(UTC).isoformat()
-                    from eda_sdk.models.records import DataRecord as DR
-                    results = []
+                    results: list[ParameterValue] = []
                     for v in live_values:
-                        results.append(DR(
+                        results.append(ParameterValue(
                             equipment_name=eq,
-                            plan_id="live",
                             parameter_name=v["name"],
                             value=v["value"],
                             unit=v.get("unit", ""),
-                            equipment_time=datetime.now(UTC),
-                            received_at=datetime.now(UTC),
+                            observed_at=datetime.now(UTC),
                             quality="good",
-                            record_id=f"live:{eq}:{v['name']}",
-                            sequence=0,
-                            attributes={"source": "live"},
                         ))
                     return results
             except Exception:
@@ -1322,7 +1425,17 @@ class EdaService:
         for r in records:
             if r.parameter_name not in latest or r.equipment_time > latest[r.parameter_name].equipment_time:
                 latest[r.parameter_name] = r
-        return list(latest.values())
+        return [
+            ParameterValue(
+                equipment_name=r.equipment_name,
+                parameter_name=r.parameter_name,
+                value=r.value,
+                unit=r.unit,
+                observed_at=r.equipment_time,
+                quality=r.quality,
+            )
+            for r in latest.values()
+        ]
 
     async def get_current_exceptions(
         self, equipment_name: str | None = None
@@ -1338,7 +1451,7 @@ class EdaService:
 
     async def get_current_performance_status(
         self, equipment_name: str | None = None
-    ) -> dict[str, object]:
+    ) -> PerformanceStatus:
         """Return DCP performance status via E134 GetCurrentPerformanceStatus.
 
         Falls back to a local projection summary when the equipment returns
@@ -1350,27 +1463,34 @@ class EdaService:
             try:
                 live = e134_client.get_current_performance_status()
                 if live is not None:
-                    live["equipment_name"] = eq
-                    live["sampled_at"] = datetime.now(UTC).isoformat()
-                    return live
+                    return PerformanceStatus(
+                        equipment_name=eq,
+                        is_below_threshold=bool(live.get("is_below_threshold", False)),
+                        description=str(live.get("description", "")),
+                        active_plans=list(live.get("active_plans", [])),
+                        active_jobs=list(live.get("active_jobs", [])),
+                        affected_systems=list(live.get("affected_systems", [])),
+                        sampled_at=datetime.now(UTC),
+                    )
             except Exception:
                 logger.debug("GetCurrentPerformanceStatus failed for %s, using projection", eq, exc_info=True)
 
         # Fallback: local projection + consumer counts
         projections = self._plan_projections.get(eq, {})
         consumer_status = self.get_consumer_status(eq)
-        return {
-            "equipment_name": eq,
-            "active_plans": [pid for pid, p in projections.items() if p.projected_state == "ACTIVE"],
-            "total_data_records": consumer_status.data_records,
-            "total_event_records": consumer_status.event_records,
-            "total_exception_records": consumer_status.exception_records,
-            "sampled_at": datetime.now(UTC).isoformat(),
-        }
+        return PerformanceStatus(
+            equipment_name=eq,
+            is_below_threshold=False,
+            description="local projection fallback",
+            active_plans=[pid for pid, p in projections.items() if p.projected_state == "ACTIVE"],
+            active_jobs=[],
+            affected_systems=[],
+            sampled_at=datetime.now(UTC),
+        )
 
     async def get_equipment_time(
         self, equipment_name: str | None = None
-    ) -> datetime | None:
+    ) -> datetime:
         """Return the equipment clock via E134 GetCurrentDateTime.
 
         Falls back to the most recently observed equipment timestamp from the
@@ -1390,7 +1510,7 @@ class EdaService:
         records = await self._store.query_data(DataQuery(equipment_name=eq, limit=1))
         if records:
             return records[-1].equipment_time
-        return None
+        return datetime.now(UTC)
 
     # ------------------------------------------------------------------
     # Consumer status

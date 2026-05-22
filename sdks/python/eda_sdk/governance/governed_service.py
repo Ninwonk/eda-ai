@@ -16,7 +16,9 @@ from eda_sdk.errors import (
     EdaPolicyDeniedError,
     EdaRateLimitedError,
 )
-from eda_sdk.models.connection import ConnectionState
+from eda_sdk.models.connection import ConnectionState, ConnectionStatus
+from eda_sdk.models.metadata import InterfaceInfo
+from eda_sdk.models.records import DataQuery, PlanDefinition
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -455,9 +457,7 @@ def _new_cid() -> str:
 
 def _check_query_bounds(args: dict[str, Any], policy: GovernancePolicy) -> str | None:
     query = args.get("query")
-    if query is None:
-        return None
-    time_range = getattr(query, "time_range", None)
+    time_range = getattr(query, "time_range", None) if query is not None else args.get("time_range")
     if time_range is not None:
         start = getattr(time_range, "start", None)
         end = getattr(time_range, "end", None)
@@ -472,10 +472,14 @@ def _check_query_bounds(args: dict[str, Any], policy: GovernancePolicy) -> str |
                     f"query time range {delta_hours:.1f}h exceeds maximum "
                     f"{policy.max_time_range_hours}h"
                 )
-    limit = getattr(query, "limit", None)
+    limit = getattr(query, "limit", None) if query is not None else args.get("limit")
     if limit is not None and limit > policy.max_query_limit:
         return f"query limit {limit} exceeds maximum {policy.max_query_limit}"
-    param_names = getattr(query, "parameter_names", None)
+    param_names = (
+        getattr(query, "parameter_names", None)
+        if query is not None
+        else args.get("param_names")
+    )
     if param_names and len(param_names) > policy.max_parameters_per_query:
         return (
             f"parameter_names count {len(param_names)} exceeds maximum "
@@ -703,8 +707,8 @@ class GovernedEdaService:
     async def connect(
         self,
         equipment_name: str,
-        principal_id: str,
-        password: str,
+        principal_id: str | None = None,
+        password: str | None = None,
         *,
         caller: CallerIdentity | None = None,
     ) -> None:
@@ -738,7 +742,7 @@ class GovernedEdaService:
 
     async def discover_interfaces(
         self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
-    ) -> list[str]:
+    ) -> list[InterfaceInfo]:
         return await self._call(
             "discover_interfaces",
             equipment_name,
@@ -747,7 +751,7 @@ class GovernedEdaService:
             caller=caller,
         )
 
-    async def list_connections(self, *, caller: CallerIdentity | None = None) -> list[dict[str, Any]]:
+    async def list_connections(self, *, caller: CallerIdentity | None = None) -> list[ConnectionStatus]:
         return await self._call(
             "list_connections",
             None,
@@ -849,9 +853,9 @@ class GovernedEdaService:
         return await self._call("list_active_plans", equipment_name, {}, lambda: self._sdk.list_active_plans(equipment_name), caller=caller)
 
     async def get_plan_definition(
-        self, plan_id: str, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+        self, equipment_name: str, plan_id: str, *, caller: CallerIdentity | None = None
     ) -> Any:
-        return await self._call("get_plan_definition", equipment_name, {"plan_id": plan_id}, lambda: self._sdk.get_plan_definition(plan_id, equipment_name), caller=caller)
+        return await self._call("get_plan_definition", equipment_name, {"plan_id": plan_id}, lambda: self._sdk.get_plan_definition(equipment_name, plan_id), caller=caller)
 
     def get_consumer_status(
         self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
@@ -879,76 +883,135 @@ class GovernedEdaService:
         )
 
     async def query_collected_data(
-        self, query: Any, *, caller: CallerIdentity | None = None
+        self,
+        equipment_name: Any,
+        plan_id: str | None = None,
+        time_range: Any = None,
+        param_names: list[str] | tuple[str, ...] | None = None,
+        *,
+        caller: CallerIdentity | None = None,
     ) -> list[Any]:
+        if isinstance(equipment_name, DataQuery):
+            query = equipment_name
+            eq_name = query.equipment_name
+            return await self._call(
+                "query_collected_data",
+                eq_name,
+                {"query": query},
+                lambda: self._sdk.query_collected_data(query),
+                caller=caller,
+            )
+        args = {
+            "equipment_name": equipment_name,
+            "plan_id": plan_id,
+            "time_range": time_range,
+            "param_names": list(param_names) if param_names else [],
+        }
         return await self._call(
             "query_collected_data",
-            getattr(query, "equipment_name", None),
-            {"query": query},
-            lambda: self._sdk.query_collected_data(query),
+            equipment_name,
+            args,
+            lambda: self._sdk.query_collected_data(
+                equipment_name,
+                plan_id=plan_id,
+                time_range=time_range,
+                param_names=param_names,
+            ),
             caller=caller,
         )
 
-    async def query_events(self, query: Any, *, caller: CallerIdentity | None = None) -> list[Any]:
+    async def query_events(
+        self,
+        equipment_name: str,
+        time_range: Any = None,
+        event_name: str | None = None,
+        *,
+        caller: CallerIdentity | None = None,
+    ) -> list[Any]:
         return await self._call(
             "query_events",
-            getattr(query, "equipment_name", None),
-            {"query": query},
-            lambda: self._sdk.query_events(query),
+            equipment_name,
+            {"time_range": time_range, "event_name": event_name},
+            lambda: self._sdk.query_events(equipment_name, time_range=time_range, event_name=event_name),
             caller=caller,
         )
 
     async def query_exceptions(
-        self, query: Any, *, caller: CallerIdentity | None = None
+        self,
+        equipment_name: str,
+        time_range: Any = None,
+        severity: str | None = None,
+        *,
+        caller: CallerIdentity | None = None,
     ) -> list[Any]:
         return await self._call(
             "query_exceptions",
-            getattr(query, "equipment_name", None),
-            {"query": query},
-            lambda: self._sdk.query_exceptions(query),
+            equipment_name,
+            {"time_range": time_range, "severity": severity},
+            lambda: self._sdk.query_exceptions(equipment_name, time_range=time_range, severity=severity),
             caller=caller,
         )
 
     async def query_notifications(
-        self, query: Any, *, caller: CallerIdentity | None = None
+        self,
+        equipment_name: str,
+        time_range: Any = None,
+        notification_type: str | None = None,
+        *,
+        caller: CallerIdentity | None = None,
     ) -> list[Any]:
         return await self._call(
             "query_notifications",
-            getattr(query, "equipment_name", None),
-            {"query": query},
-            lambda: self._sdk.query_notifications(query),
+            equipment_name,
+            {"time_range": time_range, "notification_type": notification_type},
+            lambda: self._sdk.query_notifications(equipment_name, time_range=time_range, notification_type=notification_type),
             caller=caller,
         )
 
     async def define_plan(
         self,
-        plan_name: str,
-        parameters: tuple[str, ...] | list[str],
-        sampling_interval_seconds: float,
+        plan_name_or_equipment_name: str,
+        parameters_or_plan_def: Any,
+        sampling_interval_seconds: float | None = None,
         *,
         equipment_name: str | None = None,
         caller: CallerIdentity | None = None,
         approval_token: ApprovalToken | str | None = None,
     ) -> Any:
-        args = {
-            "plan_name": plan_name,
-            "parameters": list(parameters),
-            "sampling_interval_seconds": sampling_interval_seconds,
-        }
+        if isinstance(parameters_or_plan_def, PlanDefinition):
+            eq_name = plan_name_or_equipment_name
+            plan_def = parameters_or_plan_def
+            args = {"plan_def": plan_def}
+            invoke = lambda: self._sdk.define_plan(eq_name, plan_def)
+        else:
+            eq_name = equipment_name
+            plan_name = plan_name_or_equipment_name
+            parameters = tuple(parameters_or_plan_def)
+            args = {
+                "plan_name": plan_name,
+                "parameters": list(parameters),
+                "sampling_interval_seconds": sampling_interval_seconds or 1.0,
+            }
+            invoke = lambda: self._sdk.define_plan(
+                plan_name,
+                parameters,
+                sampling_interval_seconds or 1.0,
+                equipment_name=eq_name,
+            )
         return await self._call(
             "define_plan",
-            equipment_name,
+            eq_name,
             args,
-            lambda: self._sdk.define_plan(plan_name, tuple(parameters), sampling_interval_seconds, equipment_name=equipment_name),
+            invoke,
             caller=caller,
             approval_token=approval_token,
         )
 
     async def activate_plan(
         self,
+        equipment_name: str,
         plan_id: str,
         *,
-        equipment_name: str | None = None,
         caller: CallerIdentity | None = None,
         approval_token: ApprovalToken | str | None = None,
     ) -> Any:
@@ -956,16 +1019,16 @@ class GovernedEdaService:
             "activate_plan",
             equipment_name,
             {"plan_id": plan_id},
-            lambda: self._sdk.activate_plan(plan_id, equipment_name=equipment_name),
+            lambda: self._sdk.activate_plan(equipment_name, plan_id),
             caller=caller,
             approval_token=approval_token,
         )
 
     async def deactivate_plan(
         self,
+        equipment_name: str,
         plan_id: str,
         *,
-        equipment_name: str | None = None,
         caller: CallerIdentity | None = None,
         approval_token: ApprovalToken | str | None = None,
     ) -> Any:
@@ -973,16 +1036,16 @@ class GovernedEdaService:
             "deactivate_plan",
             equipment_name,
             {"plan_id": plan_id},
-            lambda: self._sdk.deactivate_plan(plan_id, equipment_name=equipment_name),
+            lambda: self._sdk.deactivate_plan(equipment_name, plan_id),
             caller=caller,
             approval_token=approval_token,
         )
 
     async def delete_plan(
         self,
+        equipment_name: str,
         plan_id: str,
         *,
-        equipment_name: str | None = None,
         caller: CallerIdentity | None = None,
         approval_token: ApprovalToken | str | None = None,
     ) -> Any:
@@ -990,7 +1053,7 @@ class GovernedEdaService:
             "delete_plan",
             equipment_name,
             {"plan_id": plan_id},
-            lambda: self._sdk.delete_plan(plan_id, equipment_name=equipment_name),
+            lambda: self._sdk.delete_plan(equipment_name, plan_id),
             caller=caller,
             approval_token=approval_token,
         )
@@ -1092,8 +1155,8 @@ class GovernedEdaService:
 
     async def rotate_acl_password(
         self,
-        new_password: str,
-        equipment_name: str | None = None,
+        equipment_name: str,
+        credential_ref: str,
         principal_id: str = "ADMIN",
         *,
         caller: CallerIdentity | None = None,
@@ -1102,8 +1165,8 @@ class GovernedEdaService:
         return await self._call(
             "rotate_acl_password",
             equipment_name,
-            {"principal_id": principal_id, "new_password": new_password},
-            lambda: self._sdk.rotate_acl_password(new_password, equipment_name, principal_id),
+            {"principal_id": principal_id, "credential_ref": credential_ref},
+            lambda: self._sdk.rotate_acl_password(equipment_name, credential_ref, principal_id),
             caller=caller,
             approval_token=approval_token,
         )

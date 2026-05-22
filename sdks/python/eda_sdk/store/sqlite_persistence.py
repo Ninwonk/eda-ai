@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS event_records (
     sequence INTEGER,
     quality TEXT DEFAULT 'good',
     persisted_at TEXT,
+    received_at TEXT,
     attributes TEXT
 )
 """
@@ -61,6 +62,7 @@ CREATE TABLE IF NOT EXISTS exception_records (
     sequence INTEGER,
     quality TEXT DEFAULT 'good',
     persisted_at TEXT,
+    received_at TEXT,
     attributes TEXT
 )
 """
@@ -76,6 +78,7 @@ CREATE TABLE IF NOT EXISTS notification_records (
     sequence INTEGER,
     quality TEXT DEFAULT 'good',
     persisted_at TEXT,
+    received_at TEXT,
     attributes TEXT
 )
 """
@@ -109,9 +112,21 @@ class SqliteSdkPersistence:
         await self._db.execute(_CREATE_EVENTS)
         await self._db.execute(_CREATE_EXCEPTIONS)
         await self._db.execute(_CREATE_NOTIFICATIONS)
+        await self._ensure_column("event_records", "received_at", "TEXT")
+        await self._ensure_column("exception_records", "received_at", "TEXT")
+        await self._ensure_column("notification_records", "received_at", "TEXT")
         await self._db.commit()
         # Sync counters from DB (useful when reopening an existing DB)
         await self._sync_counts()
+
+    async def _ensure_column(self, table: str, column: str, column_type: str) -> None:
+        assert self._db is not None
+        async with self._db.execute(f"PRAGMA table_info({table})") as cur:  # noqa: S608
+            columns = {row[1] async for row in cur}
+        if column not in columns:
+            await self._db.execute(
+                f"ALTER TABLE {table} ADD COLUMN {column} {column_type}"  # noqa: S608
+            )
 
     async def _sync_counts(self) -> None:
         assert self._db is not None
@@ -165,8 +180,8 @@ class SqliteSdkPersistence:
             """
             INSERT OR IGNORE INTO event_records
             (record_id, equipment_name, plan_id, event_name, description,
-             equipment_time, sequence, quality, persisted_at, attributes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             equipment_time, sequence, quality, persisted_at, received_at, attributes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record_id,
@@ -178,6 +193,7 @@ class SqliteSdkPersistence:
                 record.sequence,
                 record.quality,
                 _now_iso(),
+                record.received_at.isoformat() if record.received_at else None,
                 json.dumps(record.attributes),
             ),
         )
@@ -191,8 +207,8 @@ class SqliteSdkPersistence:
             """
             INSERT OR IGNORE INTO exception_records
             (record_id, equipment_name, plan_id, exception_name, severity, state,
-             equipment_time, sequence, quality, persisted_at, attributes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             equipment_time, sequence, quality, persisted_at, received_at, attributes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record_id,
@@ -205,6 +221,7 @@ class SqliteSdkPersistence:
                 record.sequence,
                 record.quality,
                 _now_iso(),
+                record.received_at.isoformat() if record.received_at else None,
                 json.dumps(record.attributes),
             ),
         )
@@ -218,8 +235,8 @@ class SqliteSdkPersistence:
             """
             INSERT OR IGNORE INTO notification_records
             (record_id, equipment_name, plan_id, notification_type, message,
-             equipment_time, sequence, quality, persisted_at, attributes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             equipment_time, sequence, quality, persisted_at, received_at, attributes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record_id,
@@ -231,6 +248,7 @@ class SqliteSdkPersistence:
                 record.sequence,
                 record.quality,
                 _now_iso(),
+                record.received_at.isoformat() if record.received_at else None,
                 json.dumps(record.attributes),
             ),
         )
@@ -297,7 +315,7 @@ class SqliteSdkPersistence:
     async def query_events(self, query: EventQuery) -> list[EventRecord]:
         assert self._db is not None
         time_col = "received_at" if query.time_basis == "received_at" else "equipment_time"
-        sql = "SELECT record_id, equipment_name, plan_id, event_name, description, equipment_time, sequence, quality, persisted_at, attributes FROM event_records WHERE 1=1"
+        sql = "SELECT record_id, equipment_name, plan_id, event_name, description, equipment_time, sequence, quality, persisted_at, received_at, attributes FROM event_records WHERE 1=1"
         params: list[object] = []
         if query.equipment_name is not None:
             sql += " AND equipment_name = ?"
@@ -329,7 +347,8 @@ class SqliteSdkPersistence:
                         sequence=row[6],
                         quality=row[7],
                         persisted_at=_parse_time(row[8]) if row[8] else None,
-                        attributes=json.loads(row[9]) if row[9] else {},
+                        received_at=_parse_time(row[9]) if row[9] else None,
+                        attributes=json.loads(row[10]) if row[10] else {},
                     )
                 )
         if query.limit is not None:
@@ -339,7 +358,7 @@ class SqliteSdkPersistence:
     async def query_exceptions(self, query: ExceptionQuery) -> list[ExceptionRecord]:
         assert self._db is not None
         time_col = "received_at" if query.time_basis == "received_at" else "equipment_time"
-        sql = "SELECT record_id, equipment_name, plan_id, exception_name, severity, state, equipment_time, sequence, quality, persisted_at, attributes FROM exception_records WHERE 1=1"
+        sql = "SELECT record_id, equipment_name, plan_id, exception_name, severity, state, equipment_time, sequence, quality, persisted_at, received_at, attributes FROM exception_records WHERE 1=1"
         params: list[object] = []
         if query.equipment_name is not None:
             sql += " AND equipment_name = ?"
@@ -375,7 +394,8 @@ class SqliteSdkPersistence:
                         sequence=row[7],
                         quality=row[8],
                         persisted_at=_parse_time(row[9]) if row[9] else None,
-                        attributes=json.loads(row[10]) if row[10] else {},
+                        received_at=_parse_time(row[10]) if row[10] else None,
+                        attributes=json.loads(row[11]) if row[11] else {},
                     )
                 )
         if query.limit is not None:
@@ -385,7 +405,7 @@ class SqliteSdkPersistence:
     async def query_notifications(self, query: NotificationQuery) -> list[NotificationRecord]:
         assert self._db is not None
         time_col = "received_at" if query.time_basis == "received_at" else "equipment_time"
-        sql = "SELECT record_id, equipment_name, plan_id, notification_type, message, equipment_time, sequence, quality, persisted_at, attributes FROM notification_records WHERE 1=1"
+        sql = "SELECT record_id, equipment_name, plan_id, notification_type, message, equipment_time, sequence, quality, persisted_at, received_at, attributes FROM notification_records WHERE 1=1"
         params: list[object] = []
         if query.equipment_name is not None:
             sql += " AND equipment_name = ?"
@@ -417,7 +437,8 @@ class SqliteSdkPersistence:
                         sequence=row[6],
                         quality=row[7],
                         persisted_at=_parse_time(row[8]) if row[8] else None,
-                        attributes=json.loads(row[9]) if row[9] else {},
+                        received_at=_parse_time(row[9]) if row[9] else None,
+                        attributes=json.loads(row[10]) if row[10] else {},
                     )
                 )
         if query.limit is not None:

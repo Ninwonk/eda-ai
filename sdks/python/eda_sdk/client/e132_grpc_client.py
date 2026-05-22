@@ -12,6 +12,7 @@ from pathlib import Path
 import grpc
 
 from eda_sdk.errors import translate_grpc_error
+from eda_sdk.models.metadata import InterfaceInfo
 from eda_sdk.models.session import SessionInfo, EquipmentInfo
 
 
@@ -23,6 +24,28 @@ if str(GENERATED_DIR) not in sys.path:
 
 import semi_e132_02_1225_pb2 as e132_pb2  # noqa: E402
 import semi_e132_02_1225_pb2_grpc as e132_grpc  # noqa: E402
+
+
+def _enum_value(name: str, default: int) -> int:
+    return int(getattr(e132_pb2, name, default))
+
+
+def _recipient_value(destination: str) -> int:
+    normalized = destination.upper()
+    if normalized == "CLIENT":
+        return _enum_value("CLIENT", e132_pb2.CONSUMER)
+    if normalized == "BOTH":
+        return _enum_value("BOTH", e132_pb2.CONSUMER)
+    return e132_pb2.CONSUMER
+
+
+def _notification_value(destination: str) -> int:
+    normalized = destination.upper()
+    if normalized == "CLIENT":
+        return _enum_value("CLIENT", e132_pb2.BOTH)
+    if normalized == "CONSUMER":
+        return e132_pb2.CONSUMER
+    return e132_pb2.BOTH
 
 
 def _make_channel(endpoint: str, tls_enabled: bool = False, tls_mtls: bool = False,
@@ -53,6 +76,36 @@ def _make_channel(endpoint: str, tls_enabled: bool = False, tls_mtls: bool = Fal
     return grpc.secure_channel(endpoint, credentials, options=options or None)
 
 
+def _endpoint_from_description(interface) -> str | None:
+    if getattr(interface, "url", ""):
+        return interface.url
+    port_config = getattr(interface, "connection_port", None)
+    if port_config is None:
+        return None
+    target = getattr(port_config, "target_address", "")
+    port = getattr(port_config, "port_number", 0)
+    if target and port:
+        scheme = "grpcs" if getattr(port_config, "use_secure_connection", False) else "grpc"
+        return f"{scheme}://{target}:{port}"
+    return None
+
+
+def _interface_info_from_description(
+    interface,
+    *,
+    interface_type: str,
+) -> InterfaceInfo:
+    version = getattr(interface, "standard_version", "") or None
+    if version is None and getattr(interface, "standard", ""):
+        version = interface.standard
+    return InterfaceInfo(
+        name=interface.name,
+        interface_type=interface_type,
+        version=version,
+        endpoint=_endpoint_from_description(interface),
+    )
+
+
 class E132GrpcClient:
     def __init__(
         self,
@@ -81,17 +134,34 @@ class E132GrpcClient:
         # keepalive state: session_id -> (thread, stop_event)
         self._keepalive_threads: dict[str, tuple[threading.Thread, threading.Event]] = {}
 
-    def discover_interfaces(self) -> list[str]:
+    def discover_interfaces(self) -> list[InterfaceInfo]:
         response = self.interface_discovery.GetInterfaces(e132_pb2.GetInterfacesRequestType())
-        names: list[str] = []
+        interfaces: list[InterfaceInfo] = []
         for equipment in response.equipment_interface_descriptions:
             for group in equipment.session_groups:
                 if group.session_manager.name:
-                    names.append(group.session_manager.name)
+                    interfaces.append(
+                        _interface_info_from_description(
+                            group.session_manager,
+                            interface_type="session_manager",
+                        )
+                    )
                 if group.security_admin.name:
-                    names.append(group.security_admin.name)
-                names.extend(interface.name for interface in group.interface_descriptions)
-        return names
+                    interfaces.append(
+                        _interface_info_from_description(
+                            group.security_admin,
+                            interface_type="security_admin",
+                        )
+                    )
+                interfaces.extend(
+                    _interface_info_from_description(
+                        interface,
+                        interface_type=interface.standard_name or interface.standard or "interface",
+                    )
+                    for interface in group.interface_descriptions
+                    if interface.name
+                )
+        return interfaces
 
     def establish_session(
         self,
@@ -99,6 +169,9 @@ class E132GrpcClient:
         principal_id: str,
         password: str,
         consumer_endpoint: str | None = None,
+        *,
+        operational_destination: str = "CONSUMER",
+        notification_destination: str = "CONSUMER",
     ) -> SessionInfo:
         try:
             equipment_info = self.session_management.GetEquipmentInformation(
@@ -117,8 +190,8 @@ class E132GrpcClient:
                 equipment_id=equipment_name,
                 client_id=principal_id,
                 challenge_password_hash=challenge_hash,
-                operational_recipient=e132_pb2.CONSUMER,
-                notification_recipients=e132_pb2.BOTH,
+                operational_recipient=_recipient_value(operational_destination),
+                notification_recipients=_notification_value(notification_destination),
             )
         if consumer_endpoint:
             host, port = consumer_endpoint.rsplit(":", 1)

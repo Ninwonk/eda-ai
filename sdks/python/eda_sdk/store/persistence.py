@@ -128,7 +128,7 @@ class InMemorySdkPersistence:
 
     async def query_notifications(self, query: NotificationQuery) -> list[NotificationRecord]:
         def _time_key(record: NotificationRecord):
-            if query.time_basis == "received_at" and getattr(record, 'received_at', None) is not None:
+            if query.time_basis == "received_at" and record.received_at is not None:
                 return record.received_at
             return record.equipment_time
 

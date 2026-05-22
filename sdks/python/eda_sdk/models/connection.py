@@ -43,6 +43,16 @@ class RuntimeStatus:
 
 
 @dataclass
+class ConnectionStatus:
+    equipment_name: str
+    connected: bool
+    state: ConnectionState
+    session_id: str | None = None
+    transport: str = "grpc"
+    last_error: str | None = None
+
+
+@dataclass
 class StreamStatus:
     equipment_name: str
     stream_state: str  # "starting", "healthy", "degraded", "replaying", "stopped"
@@ -70,11 +80,9 @@ class EquipmentConnection:
     profile.  Callers build a list of these and pass them to
     ``EdaService(connections=[...])``.
 
-    Credential resolution order for ``connect()``:
-    1. ``credential_ref`` on this object  →  ``credential_provider.get_password(credential_ref)``
-    2. Explicit ``credential_ref`` kwarg passed to ``EdaService.connect()``
-    3. Explicit ``password`` kwarg passed to ``EdaService.connect()`` (local-dev/test only)
-    4. ``DEFAULT_PASSWORD`` fallback (local-dev/test only)
+    Credential resolution for ``connect()`` uses ``credential_ref`` on this
+    object and resolves it through ``credential_provider``. Callers do not pass
+    plaintext passwords to the facade.
     """
 
     name: str
@@ -113,6 +121,18 @@ class EquipmentConnection:
     tls_server_name: str | None = None
     """Expected server name / SAN override (for IP-based endpoints)."""
 
+    tls_expected_peer_identity: str | None = None
+    """Expected inbound equipment TLS peer identity for Consumer mTLS.
+
+    Defaults to ``equipment_id`` (or ``name``) when unset.
+    """
+
+    consumer_tls_server_cert: str | None = None
+    """Server certificate used by the SDK-hosted Consumer endpoint."""
+
+    consumer_tls_server_key: str | None = None
+    """Private key used by the SDK-hosted Consumer endpoint."""
+
     credential_provider: CredentialProvider | None = None
     """Provider used to resolve ``credential_ref``.  Defaults to
     ``PlaintextCredentialProvider`` when ``None`` and a ``credential_ref`` is
@@ -131,6 +151,12 @@ class EquipmentConnection:
 
     e134_endpoint: str | None = None
     """Override E134 endpoint when it differs from ``host:port``."""
+
+    operational_destination: str = "CONSUMER"
+    """E132 operational destination selection."""
+
+    notification_destination: str = "CONSUMER"
+    """E132 notification destination selection."""
 
     @property
     def grpc_endpoint(self) -> str:

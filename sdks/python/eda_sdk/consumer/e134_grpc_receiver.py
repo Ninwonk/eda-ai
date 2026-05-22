@@ -24,6 +24,7 @@ if str(GENERATED_DIR) not in sys.path:
 
 import semi_e132_02_1225_pb2 as e132_pb2  # noqa: E402
 import semi_e132_02_1225_pb2_grpc as e132_grpc  # noqa: E402
+import semi_e125_02_1225_pb2_grpc as e125_grpc  # noqa: E402
 import semi_e134_02_1225_pb2_grpc as e134_grpc  # noqa: E402
 
 
@@ -39,7 +40,15 @@ class E134ConsumerServicer(e134_grpc.E134DataCollectionConsumerServicer):
         """Receive DCRs, events, and exceptions pushed by the equipment."""
         for request in request_iterator:
             if request.HasField("new_data"):
-                for record in _generated_records_from_new_data(request.new_data, self._equipment_name):
+                plan_parameters = self._consumer.plan_parameters(
+                    self._equipment_name,
+                    request.new_data.plan_id,
+                )
+                for record in _generated_records_from_new_data(
+                    request.new_data,
+                    self._equipment_name,
+                    plan_parameters=plan_parameters,
+                ):
                     self._run_coro(self._consumer.receive(record))
         return iter(())
 
@@ -65,9 +74,15 @@ class E132SessionConsumerServicer(e132_grpc.E132SessionConsumerServicer):
       session pings and notifications, Consumer sends ping answers.
     """
 
-    def __init__(self, equipment_name: str, connection_registry=None) -> None:
+    def __init__(
+        self,
+        equipment_name: str,
+        connection_registry=None,
+        expected_peer_identity: str | None = None,
+    ) -> None:
         self._equipment_name = equipment_name
         self._connection_registry = connection_registry
+        self._expected_peer_identity = expected_peer_identity
 
     def ConfirmConnection(self, request, context):
         """Acknowledge the equipment's reachability check.
@@ -96,15 +111,20 @@ class E132SessionConsumerServicer(e132_grpc.E132SessionConsumerServicer):
                     f"Connection not expected for equipment '{self._equipment_name}'",
                 )
 
-        # Validate TLS peer identity when TLS is active
         auth_context = context.auth_context()
-        if auth_context:
-            peer_identities = auth_context.get("x509_common_name", [])
-            if peer_identities:
-                logger.debug(
-                    "ConfirmConnection from peer CN=%s for equipment '%s'",
-                    peer_identities,
+        if self._expected_peer_identity is not None:
+            peer_identities = _peer_identities(auth_context)
+            if self._expected_peer_identity not in peer_identities:
+                logger.warning(
+                    "ConfirmConnection rejected for equipment '%s': peer identities %s "
+                    "do not include expected identity %r",
                     self._equipment_name,
+                    sorted(peer_identities),
+                    self._expected_peer_identity,
+                )
+                context.abort(
+                    grpc.StatusCode.PERMISSION_DENIED,
+                    f"Unexpected equipment TLS identity for '{self._equipment_name}'",
                 )
 
         logger.info(
@@ -132,6 +152,28 @@ class E132SessionConsumerServicer(e132_grpc.E132SessionConsumerServicer):
                 )
 
 
+class E125EquipmentMetadataConsumerServicer(
+    e125_grpc.E125EquipmentMetadataConsumerServicer
+):
+    """Receives E125 metadata revision notifications from equipment."""
+
+    def __init__(self, equipment_name: str) -> None:
+        self._equipment_name = equipment_name
+
+    def ConsumerEquipmentMetadataNotificationUsageStream(
+        self, request_iterator, context
+    ):
+        for request in request_iterator:
+            if request.HasField("metadata_revised_notification"):
+                notification = request.metadata_revised_notification
+                logger.info(
+                    "Metadata revision notification for equipment '%s': %s",
+                    self._equipment_name,
+                    notification.metadata_fingerprint,
+                )
+        return iter(())
+
+
 class E134ConsumerGrpcServer:
     def __init__(
         self,
@@ -145,6 +187,7 @@ class E134ConsumerGrpcServer:
         tls_server_cert: str | None = None,
         tls_server_key: str | None = None,
         connection_registry=None,
+        expected_peer_identity: str | None = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -162,6 +205,10 @@ class E134ConsumerGrpcServer:
             server_key = open(tls_server_key, "rb").read() if tls_server_key else None
             server_cert = open(tls_server_cert, "rb").read() if tls_server_cert else None
             root_certs = open(tls_ca_cert, "rb").read() if tls_ca_cert else None
+            if server_key is None or server_cert is None:
+                raise RuntimeError(
+                    "Consumer TLS requires tls_server_key and tls_server_cert"
+                )
             require_client_auth = tls_mtls
             server_credentials = grpc.ssl_server_credentials(
                 [(server_key, server_cert)],
@@ -185,7 +232,15 @@ class E134ConsumerGrpcServer:
         )
         # Register E132 session consumer service (ConfirmConnection + keepalive stream)
         e132_grpc.add_E132SessionConsumerServicer_to_server(
-            E132SessionConsumerServicer(equipment_name, connection_registry=connection_registry),
+            E132SessionConsumerServicer(
+                equipment_name,
+                connection_registry=connection_registry,
+                expected_peer_identity=expected_peer_identity,
+            ),
+            self._server,
+        )
+        e125_grpc.add_E125EquipmentMetadataConsumerServicer_to_server(
+            E125EquipmentMetadataConsumerServicer(equipment_name),
             self._server,
         )
 
@@ -226,6 +281,17 @@ def _next_sequence() -> int:
         return _sequence_counter
 
 
+def _peer_identities(auth_context: dict[str, list[bytes]]) -> set[str]:
+    identities: set[str] = set()
+    for key in ("x509_common_name", "x509_subject_alternative_name"):
+        for raw in auth_context.get(key, []):
+            if isinstance(raw, bytes):
+                identities.add(raw.decode("utf-8", errors="ignore"))
+            else:
+                identities.add(str(raw))
+    return identities
+
+
 def _grpc_record_id(equipment_name: str, plan_id: str, name: str, sequence: int, equipment_time: str) -> str:
     """Generate a deterministic record_id from content fields.
 
@@ -235,7 +301,26 @@ def _grpc_record_id(equipment_name: str, plan_id: str, name: str, sequence: int,
     return hashlib.sha256(key.encode(), usedforsecurity=False).hexdigest()[:32]
 
 
-def _generated_records_from_new_data(new_data, equipment_name: str):
+def _cached_parameter_values(cached) -> list[object]:
+    values: list[object] = []
+    if not cached.parameter_array_values:
+        return values
+    value_array = cached.parameter_array_values[0]
+    if value_array.array_double_item.array_elements:
+        values.extend(value_array.array_double_item.array_elements)
+    elif value_array.array_string_item.array_elements:
+        values.extend(value_array.array_string_item.array_elements)
+    elif value_array.array_bool_item.array_elements:
+        values.extend(value_array.array_bool_item.array_elements)
+    return values
+
+
+def _generated_records_from_new_data(
+    new_data,
+    equipment_name: str,
+    *,
+    plan_parameters: tuple[str, ...] = (),
+):
     """Convert E134 NewData message to GeneratedRecord instances.
 
     Phase 1 simulator convention: each CachedDataReport carries two
@@ -251,18 +336,30 @@ def _generated_records_from_new_data(new_data, equipment_name: str):
     for report in new_data.reports:
         if report.HasField("cached_data_report"):
             cached = report.cached_data_report
-            value = None
-            parameter_name = f"cached_data_request_{cached.cached_data_request_id}"
+            values = _cached_parameter_values(cached)
+            if plan_parameters and values:
+                eq_time = new_data.report_time.ToDatetime(tzinfo=timezone.utc).isoformat()
+                for index, parameter_name in enumerate(plan_parameters):
+                    value = values[index] if index < len(values) else None
+                    seq = _next_sequence()
+                    yield GeneratedRecord(
+                        kind="data",
+                        equipment_name=equipment_name,
+                        plan_id=new_data.plan_id,
+                        name=parameter_name,
+                        value=value,
+                        equipment_time=eq_time,
+                        sequence=seq,
+                        attributes={
+                            "transport": "e134-grpc",
+                            "cached_data_request_id": cached.cached_data_request_id,
+                            "record_id": _grpc_record_id(equipment_name, new_data.plan_id, parameter_name, seq, eq_time),
+                        },
+                    )
+                continue
 
-            # Extract value from the first array element
-            if cached.parameter_array_values:
-                value_array = cached.parameter_array_values[0]
-                if value_array.array_double_item.array_elements:
-                    value = value_array.array_double_item.array_elements[0]
-                elif value_array.array_string_item.array_elements:
-                    value = value_array.array_string_item.array_elements[0]
-                elif value_array.array_bool_item.array_elements:
-                    value = value_array.array_bool_item.array_elements[0]
+            value = values[0] if values else None
+            parameter_name = f"cached_data_request_{cached.cached_data_request_id}"
 
             # Extract parameter name from the second array element (Phase 1 convention)
             if len(cached.parameter_array_values) > 1:

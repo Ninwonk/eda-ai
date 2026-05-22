@@ -52,6 +52,7 @@ def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | Excepti
             attributes=attrs,
             record_id=record_id,
             quality=quality,
+            received_at=received_at,
         )
     if record.kind == "exception":
         attrs = dict(record.attributes)
@@ -70,6 +71,7 @@ def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | Excepti
             attributes=attrs,
             record_id=record_id,
             quality=quality,
+            received_at=received_at,
         )
     if record.kind == "notification":
         attrs = dict(record.attributes)
@@ -86,5 +88,6 @@ def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | Excepti
             attributes=attrs,
             record_id=record_id,
             quality=quality,
+            received_at=received_at,
         )
     raise ValueError(f"unsupported generated record kind: {record.kind}")

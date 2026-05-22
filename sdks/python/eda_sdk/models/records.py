@@ -15,6 +15,35 @@ class PlanDefinition:
 
 
 @dataclass(frozen=True)
+class PlanStatus:
+    equipment_name: str
+    plan_id: str
+    state: str
+    observed_at: datetime
+
+
+@dataclass(frozen=True)
+class ParameterValue:
+    equipment_name: str
+    parameter_name: str
+    value: float | int | str | bool | None
+    unit: str | None
+    observed_at: datetime
+    quality: str = "good"
+
+
+@dataclass(frozen=True)
+class PerformanceStatus:
+    equipment_name: str
+    is_below_threshold: bool
+    active_plans: list[str]
+    active_jobs: list[dict[str, Any]]
+    affected_systems: list[dict[str, Any]]
+    sampled_at: datetime
+    description: str = ""
+
+
+@dataclass(frozen=True)
 class DataRecord:
     equipment_name: str
     plan_id: str
@@ -73,6 +102,7 @@ class NotificationRecord:
     record_id: str = ""                    # stable identity (Phase 3)
     quality: str = "good"                  # "good", "replayed", "dropped" (Phase 3)
     persisted_at: datetime | None = None   # set when written to SQLite (Phase 3)
+    received_at: datetime | None = None    # wall-clock time when consumer received this record
 
 
 @dataclass(frozen=True)

@@ -5,7 +5,15 @@ from eda_sdk.contract import (
 )
 from eda_sdk.service import EdaService
 from eda_sdk.models.session import EquipmentInfo, SessionInfo
-from eda_sdk.models.records import HealthStatus
+from eda_sdk.models.records import (
+    HealthStatus,
+    ParameterValue,
+    PerformanceStatus,
+    PlanDefinition,
+    PlanStatus,
+)
+from eda_sdk.models.connection import ConnectionStatus
+from eda_sdk.models.metadata import InterfaceInfo
 from eda_sdk.errors import (
     EdaAccountLockedError,
     EdaAmbiguousEquipmentError,
@@ -44,6 +52,12 @@ __all__ = [
     "SessionInfo",
     "EquipmentInfo",
     "HealthStatus",
+    "InterfaceInfo",
+    "ConnectionStatus",
+    "ParameterValue",
+    "PerformanceStatus",
+    "PlanDefinition",
+    "PlanStatus",
     # Typed SDK exceptions
     "EdaSdkError",
     "EdaAuthenticationError",
