@@ -1175,6 +1175,8 @@ class EdaService:
         time_range: TimeRange | None = None,
         param_names: tuple[str, ...] | list[str] | None = None,
         limit: int | None = None,
+        locator: str | None = None,
+        node_id: str | None = None,
     ) -> list[DataRecord]:
         if isinstance(equipment_name, DataQuery):
             return await self._store.query_data(equipment_name)
@@ -1185,6 +1187,8 @@ class EdaService:
             parameter_names=tuple(param_names) if param_names else (),
             time_range=time_range or TimeRange(),
             limit=limit,
+            locator=locator,
+            node_id=node_id,
         )
         return await self._store.query_data(query)
 
