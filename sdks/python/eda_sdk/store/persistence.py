@@ -67,6 +67,8 @@ class InMemorySdkPersistence:
                 and (query.plan_id is None or record.plan_id == query.plan_id)
                 and (not query.parameter_names or record.parameter_name in query.parameter_names)
                 and (query.quality is None or record.quality == query.quality)
+                and (query.locator is None or (record.locator is not None and record.locator.startswith(query.locator)))
+                and (query.node_id is None or record.node_id == query.node_id)
                 and _time_in_range(record)
             ],
             key=_time_key,

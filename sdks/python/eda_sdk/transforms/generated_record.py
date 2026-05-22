@@ -19,6 +19,8 @@ def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | Excepti
         record_id = str(attrs.pop("record_id", ""))
         quality = str(attrs.pop("quality", "good"))
         unit = str(attrs.pop("unit", "")) or None
+        locator = str(attrs.pop("locator", "")) or None
+        node_id = str(attrs.pop("node_id", "")) or None
         try:
             value: float | str | bool | None = float(record.value)  # type: ignore[arg-type]
         except (TypeError, ValueError):
@@ -35,6 +37,8 @@ def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | Excepti
             quality=quality,
             received_at=received_at,
             unit=unit,
+            locator=locator,
+            node_id=node_id,
         )
     if record.kind == "event":
         attrs = dict(record.attributes)

@@ -888,6 +888,8 @@ class GovernedEdaService:
         plan_id: str | None = None,
         time_range: Any = None,
         param_names: list[str] | tuple[str, ...] | None = None,
+        locator: str | None = None,
+        node_id: str | None = None,
         *,
         caller: CallerIdentity | None = None,
     ) -> list[Any]:
@@ -906,6 +908,8 @@ class GovernedEdaService:
             "plan_id": plan_id,
             "time_range": time_range,
             "param_names": list(param_names) if param_names else [],
+            "locator": locator,
+            "node_id": node_id,
         }
         return await self._call(
             "query_collected_data",
@@ -916,6 +920,8 @@ class GovernedEdaService:
                 plan_id=plan_id,
                 time_range=time_range,
                 param_names=param_names,
+                locator=locator,
+                node_id=node_id,
             ),
             caller=caller,
         )

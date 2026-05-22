@@ -356,12 +356,13 @@ def _peer_identities(auth_context: dict[str, list[bytes]]) -> set[str]:
     return identities
 
 
-def _grpc_record_id(equipment_name: str, plan_id: str, name: str, sequence: int, equipment_time: str) -> str:
+def _grpc_record_id(equipment_name: str, plan_id: str, name: str, equipment_time: str, request_id: str = "") -> str:
     """Generate a deterministic record_id from content fields.
 
-    Uses SHA-256 for stable identity suitable for deduplication and replay.
+    Uses SHA-256 over equipment-sourced identity fields (no local sequence)
+    so that replayed records produce the same ID for deduplication.
     """
-    key = f"{equipment_name}:{plan_id}:{name}:{sequence}:{equipment_time}"
+    key = f"{equipment_name}:{plan_id}:{name}:{equipment_time}:{request_id}"
     return hashlib.sha256(key.encode(), usedforsecurity=False).hexdigest()[:32]
 
 
@@ -417,7 +418,7 @@ def _generated_records_from_new_data(
                         attributes={
                             "transport": "e134-grpc",
                             "cached_data_request_id": cached.cached_data_request_id,
-                            "record_id": _grpc_record_id(equipment_name, new_data.plan_id, parameter_name, seq, eq_time),
+                            "record_id": _grpc_record_id(equipment_name, new_data.plan_id, parameter_name, eq_time, cached.cached_data_request_id),
                         },
                     )
                 continue
@@ -443,7 +444,7 @@ def _generated_records_from_new_data(
                 attributes={
                     "transport": "e134-grpc",
                     "cached_data_request_id": cached.cached_data_request_id,
-                    "record_id": _grpc_record_id(equipment_name, new_data.plan_id, parameter_name, seq, eq_time),
+                    "record_id": _grpc_record_id(equipment_name, new_data.plan_id, parameter_name, eq_time, cached.cached_data_request_id),
                 },
             )
 
@@ -463,7 +464,7 @@ def _generated_records_from_new_data(
                     "description": event.event_name,
                     "transport": "e134-grpc",
                     "event_request_id": event.event_request_id,
-                    "record_id": _grpc_record_id(event.source_id or equipment_name, new_data.plan_id, event.event_name, seq, event_time),
+                    "record_id": _grpc_record_id(event.source_id or equipment_name, new_data.plan_id, event.event_name, event_time, event.event_request_id),
                 },
             )
         elif report.HasField("exception_report"):
@@ -483,7 +484,7 @@ def _generated_records_from_new_data(
                     "state": "set",
                     "transport": "e134-grpc",
                     "exception_request_id": exception.exception_request_id,
-                    "record_id": _grpc_record_id(exception.source_id or equipment_name, new_data.plan_id, exception.exception_name, seq, exception_time),
+                    "record_id": _grpc_record_id(exception.source_id or equipment_name, new_data.plan_id, exception.exception_name, exception_time, exception.exception_request_id),
                 },
             )
 

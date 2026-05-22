@@ -57,6 +57,8 @@ class DataRecord:
     persisted_at: datetime | None = None   # set when written to SQLite (Phase 3)
     received_at: datetime | None = None    # wall-clock time when consumer received this record
     unit: str | None = None                # measurement unit, e.g. "N", "°C"
+    locator: str | None = None             # equipment tree node locator (Phase 2)
+    node_id: str | None = None             # equipment tree stable node ID (Phase 2)
 
 
 @dataclass(frozen=True)
@@ -128,6 +130,7 @@ class DataQuery:
     limit: int | None = None              # Phase 2 addition
     quality: str | None = None            # Phase 2 addition
     locator: str | None = None            # Phase 2 addition
+    node_id: str | None = None            # Phase 2 addition
 
 
 @dataclass(frozen=True)

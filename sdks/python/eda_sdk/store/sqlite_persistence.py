@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS data_records (
     persisted_at TEXT,
     received_at TEXT,
     unit TEXT,
+    locator TEXT,
+    node_id TEXT,
     attributes TEXT
 )
 """
@@ -115,6 +117,8 @@ class SqliteSdkPersistence:
         await self._ensure_column("event_records", "received_at", "TEXT")
         await self._ensure_column("exception_records", "received_at", "TEXT")
         await self._ensure_column("notification_records", "received_at", "TEXT")
+        await self._ensure_column("data_records", "locator", "TEXT")
+        await self._ensure_column("data_records", "node_id", "TEXT")
         await self._db.commit()
         # Sync counters from DB (useful when reopening an existing DB)
         await self._sync_counts()
@@ -152,8 +156,8 @@ class SqliteSdkPersistence:
             """
             INSERT OR IGNORE INTO data_records
             (record_id, equipment_name, plan_id, parameter_name, value,
-             equipment_time, sequence, quality, persisted_at, received_at, unit, attributes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             equipment_time, sequence, quality, persisted_at, received_at, unit, locator, node_id, attributes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record_id,
@@ -167,6 +171,8 @@ class SqliteSdkPersistence:
                 _now_iso(),
                 record.received_at.isoformat() if record.received_at else None,
                 record.unit,
+                record.locator,
+                record.node_id,
                 json.dumps(record.attributes),
             ),
         )
@@ -264,7 +270,7 @@ class SqliteSdkPersistence:
         time_col = "received_at" if query.time_basis == "received_at" else "equipment_time"
         sql = (
             "SELECT record_id, equipment_name, plan_id, parameter_name, value, "
-            "equipment_time, sequence, quality, persisted_at, received_at, unit, attributes "
+            "equipment_time, sequence, quality, persisted_at, received_at, unit, locator, node_id, attributes "
             "FROM data_records WHERE 1=1"
         )
         params: list[object] = []
@@ -281,6 +287,12 @@ class SqliteSdkPersistence:
         if query.quality is not None:
             sql += " AND quality = ?"
             params.append(query.quality)
+        if query.locator is not None:
+            sql += " AND locator LIKE ?"
+            params.append(query.locator + "%")
+        if query.node_id is not None:
+            sql += " AND node_id = ?"
+            params.append(query.node_id)
         if query.time_range.start is not None:
             sql += f" AND {time_col} >= ?"
             params.append(query.time_range.start.isoformat())
@@ -305,7 +317,9 @@ class SqliteSdkPersistence:
                         persisted_at=_parse_time(row[8]) if row[8] else None,
                         received_at=_parse_time(row[9]) if row[9] else None,
                         unit=row[10],
-                        attributes=json.loads(row[11]) if row[11] else {},
+                        locator=row[11],
+                        node_id=row[12],
+                        attributes=json.loads(row[13]) if row[13] else {},
                     )
                 )
         if query.limit is not None:
