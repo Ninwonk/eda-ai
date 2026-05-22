@@ -17,7 +17,7 @@ from mcp_server.config import McpServerConfig, RateLimitConfig, TransportConfig,
 from mcp_server.http_server import _build_http_app
 from mcp_server.identity import anonymous_identity, extract_identity_from_headers
 from simulator.services.grpc_runtime import Phase1GrpcServer
-from simulator.services.phase1 import Phase1Simulator
+from simulator.services.eda_simulator import Phase1Simulator
 
 
 # ---------------------------------------------------------------------------

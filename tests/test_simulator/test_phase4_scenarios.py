@@ -38,7 +38,7 @@ from simulator.scenario.state_machines import (
     format_event_id,
     validate_event_id_format,
 )
-from simulator.services.phase1 import Phase1Simulator
+from simulator.services.eda_simulator import Phase1Simulator
 
 
 # ---------------------------------------------------------------------------

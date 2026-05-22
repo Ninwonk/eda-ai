@@ -8,9 +8,9 @@ This project bridges SEMI Equipment Data Acquisition (EDA) standards with AI-fac
 |---|---|---|
 | Phase 1 | Smallest MVP: simulator auth/ACL + in-memory session/DCP, SDK bootstrap + in-memory history, MCP read-only query tools | **Complete** |
 | Phase 2 | Metadata/query completeness, SQLite durable persistence, MCP operational tooling | **Complete** |
-| Phase 3 | HTTP transport, identity & rate limiting hardening, governance layer, delivery reliability | **First version complete** |
-| Phase 4 | Scenario richness, notify-then-query support, SDK runtime recovery | Planned |
-| Phase 5 | Production security, conformance evidence, multi-language SDK readiness | Planned |
+| Phase 3 | HTTP transport, identity & rate limiting hardening, governance layer, delivery reliability | **Complete** |
+| Phase 4 | Scenario richness, notify-then-query support, SDK runtime recovery | **Complete** |
+| Phase 5 | Production security, governance hardening, compatibility profiles, shared SDK contract fixtures, multi-language readiness | **Complete** |
 
 ## Architecture
 
@@ -59,22 +59,34 @@ eda-ai-project/
 ├── simulator/              # Python EDA server simulator
 │   ├── docs/               # Phase-specific delivery plans
 │   ├── services/           # E125/E132/E134 gRPC servicers + gRPC runtime
-│   ├── security/           # Auth/ACL logic
+│   ├── security/           # Auth/ACL logic (lockout, credential rotation, last-admin protection)
 │   ├── model/              # Equipment definition (Hybrid Bonding C2W)
 │   ├── persistence/        # PersistencePort interface + SQLite implementation
+│   ├── scenario/           # Scenario engine + state machines + patterns
+│   ├── scenarios/          # YAML scenario definitions (normal, drift, anomaly, alarm)
 │   ├── web/                # Diagnostic web UI (FastAPI, port 51080)
-│   └── config/             # Defaults
+│   └── config/             # Defaults + security profile definitions
 ├── sdks/
-│   ├── contract/           # Shared SDK schemas and conformance fixtures (future)
+│   ├── contract/           # Shared language-neutral SDK contract fixtures (Phase 5)
+│   │   ├── domain.json     # Domain model serialization examples
+│   │   ├── error.json      # Typed error code mapping
+│   │   ├── governance.json # Governance decision examples
+│   │   ├── profile.json    # Compatibility profile examples
+│   │   ├── replay.json     # Replay/duplicate suppression scenarios
+│   │   └── manifest.json   # Fixture manifest and version
 │   ├── python/             # Python SDK reference implementation
 │   │   ├── docs/           # Phase-specific delivery plans
 │   │   ├── eda_sdk/
 │   │   │   ├── client/     # E125/E132/E134 gRPC clients
 │   │   │   ├── consumer/   # E134 Consumer gRPC receiver
-│   │   │   ├── governance/ # GovernedEdaService, GovernancePolicy, AuditEvent
+│   │   │   ├── governance/ # GovernedEdaService, GovernancePolicy, AuditEvent, ApprovalProvider, RateLimiter
 │   │   │   ├── models/     # Domain records + metadata models
+│   │   │   ├── runtime/    # ConnectionRegistry, runtime recovery state
+│   │   │   ├── security/   # CredentialProvider abstraction
 │   │   │   ├── store/      # SdkPersistencePort, in-memory + SQLite implementations
-│   │   │   └── transforms/ # Protobuf-to-domain-model conversion
+│   │   │   ├── transforms/ # Protobuf-to-domain-model conversion
+│   │   │   ├── contract.py # SDK contract info, conformance status, fixture export
+│   │   │   └── errors.py   # Typed SDK exception hierarchy
 │   │   ├── web/            # SDK data explorer web UI (FastAPI, port 52080)
 │   │   └── config/
 │   ├── csharp/             # Future C# SDK
@@ -82,11 +94,12 @@ eda-ai-project/
 ├── mcp-server/             # MCP adapter
 │   ├── docs/               # Phase-specific delivery plans
 │   └── mcp_server/         # stdio_server, adapter, http_server, identity, rate_limiter, config
+│                           # notification_manager (Phase 4 notify-then-query)
 ├── agent/                  # Python AI agent exploration path (placeholder)
 │   ├── docs/
 │   ├── tools/, agents/, chains/, notebooks/
 └── tests/
-    ├── test_integration/   # Full end-to-end tests (Phase 1/2/3 cross-validation)
+    ├── test_integration/   # Full end-to-end tests (Phase 1–5 cross-validation)
     ├── test_eda_sdk/       # SDK unit/integration tests
     ├── test_simulator/     # Simulator-specific tests
     └── test_mcp_server/    # MCP adapter tests
@@ -127,28 +140,45 @@ Each bootstraps an in-process simulator and exposes a web frontend for live expl
 
 ## Current Status
 
-**Simulator** — Phase 1/2/3 complete:
+**Simulator** — Phase 1–5 complete:
 - E132 gRPC: authentication, ACL, interface discovery, session registry
 - E125 gRPC: full metadata coverage (structure, parameters, events, exceptions, type definitions, units, revisions)
 - E134 gRPC: DCP lifecycle, Consumer push, generated data/event/exception/notification records
 - SQLite persistence backend (Phase 2)
 - Delivery reliability improvements (Phase 3)
+- Scenario engine with YAML-defined scenarios: normal operation, bond force anomaly, alignment drift, particle event, high DCP load, multiple alarms (Phase 4)
+- Security profiles: `strict_standard`, `simulator_extended`, `vendor_compat`, `local_dev` — with startup validation and non-local bind guards (Phase 5)
+- Hardened auth/ACL: lockout thresholds, credential rotation hooks, last-admin protection (Phase 5)
 - Diagnostic web UI with live WebSocket streaming
 
-**Python SDK** — Phase 1/2/3 complete:
+**Python SDK** — Phase 1–5 complete:
 - E132/E125/E134 gRPC clients with full metadata query coverage
 - Consumer gRPC server receiving simulator pushes
 - In-memory and SQLite persistence backends
-- `GovernedEdaService` wrapping `EdaService`: operation classification (READ / DIAGNOSTIC / DATA_COLLECTION_WRITE / ADMIN / UNSAFE), `GovernancePolicy` bounds enforcement (time range, limit, parameter count), approval gating for DCP write operations, structured `AuditEvent` emission
+- `ConnectionRegistry` and runtime recovery state machine: reconnect, DCP reconciliation, degraded read-only (Phase 4)
+- `GovernedEdaService` wrapping `EdaService`: operation classification (READ / DIAGNOSTIC / DATA_COLLECTION_WRITE / ADMIN / UNSAFE), `GovernancePolicy` bounds enforcement, `InMemoryApprovalProvider` with scoped token validation (argument hash, expiry, reuse), `WindowRateLimiter`, structured `AuditEvent` emission (Phase 3–5)
+- Typed exception hierarchy: `EdaAuthenticationError`, `EdaAuthorizationError`, `EdaRateLimitedError`, `EdaApprovalRequiredError`, `EdaPolicyDeniedError`, etc. (Phase 5)
+- `CredentialProvider` abstraction: `PlaintextCredentialProvider` (local-dev), `EnvCredentialProvider` (Phase 5)
+- `get_sdk_contract_info()`, `get_conformance_status()`, `export_contract_fixture_set()` (Phase 5)
 - SDK data explorer web UI
 
-**MCP Adapter** — Phase 1/2/3 complete:
-- stdio transport: read-only query tools (`eda_list_connections`, `eda_get_consumer_status`, `eda_query_collected_data`, `eda_query_events`, `eda_query_exceptions`, `eda_query_notifications`)
-- Phase 2 operational tools: plan management, metadata discovery, health checks
-- Phase 3 HTTP transport (`/health`, `/mcp/call`) with per-client token-bucket rate limiting and identity extraction from trusted-proxy headers
+**MCP Adapter** — Phase 1–5 complete:
+- stdio transport: read-only query tools and operational tools
+- HTTP transport (`/health`, `/mcp/call`) with per-client token-bucket rate limiting and identity extraction
+- Notify-then-query support via `NotificationManager` (Phase 4)
+- Production startup validation: fails fast for missing auth, missing governance policy on writes, invalid local-dev exposure (Phase 5)
 - MCP HTTP playground web demo
 
-**Tests** — full integration + module-specific coverage across Phase 1/2/3.
+**Shared SDK Contract** (`sdks/contract/`) — Phase 5:
+- Language-neutral JSON fixture set covering domain models, error codes, governance decisions, compatibility profiles, and replay/duplicate suppression scenarios
+- Fixture manifest with version tracking (`SDK_CONTRACT_FIXTURE_VERSION`)
+- Reusable by future C# and C++ SDK implementations
+
+**Tests** — full integration + module-specific coverage across Phase 1–5:
+- `test_phase5_governance.py` — approval scope, token expiry/reuse, rate limiting, audit redaction
+- `test_phase5_readiness.py` — security profile validation, lockout audit, local-dev guard
+- `test_phase5_production_boundary.py` — MCP startup validation, production profile checks
+- `test_phase5_cross_validation.py` — cross-module governance and conformance evidence
 
 ## Documentation Map
 

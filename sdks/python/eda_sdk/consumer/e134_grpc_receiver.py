@@ -31,13 +31,69 @@ import semi_e134_02_1225_pb2_grpc as e134_grpc  # noqa: E402
 class E134ConsumerServicer(e134_grpc.E134DataCollectionConsumerServicer):
     """Handles E134 Consumer streams for a single equipment connection."""
 
-    def __init__(self, consumer: EdaConsumer, run_coro, equipment_name: str) -> None:
+    def __init__(
+        self,
+        consumer: EdaConsumer,
+        run_coro,
+        equipment_name: str,
+        connection_registry=None,
+        expected_peer_identity: str | None = None,
+    ) -> None:
         self._consumer = consumer
         self._run_coro = run_coro
         self._equipment_name = equipment_name
+        self._connection_registry = connection_registry
+        self._expected_peer_identity = expected_peer_identity
+
+    def _validate_stream_identity(self, context) -> bool:
+        """Validate TLS peer identity and connection registry for data streams.
+
+        Returns True if validation passes; aborts context and returns False otherwise.
+        """
+        # Check connection registry state
+        if self._connection_registry is not None:
+            from eda_sdk.models.connection import ConnectionState
+            state = self._connection_registry.get_state(self._equipment_name)
+            if state not in (
+                ConnectionState.ESTABLISHED,
+                ConnectionState.RECONCILING,
+                ConnectionState.DEGRADED_READ_ONLY,
+            ):
+                logger.warning(
+                    "E134 stream rejected for equipment '%s': "
+                    "connection state is %s",
+                    self._equipment_name,
+                    state,
+                )
+                context.abort(
+                    grpc.StatusCode.PERMISSION_DENIED,
+                    f"Connection not established for equipment '{self._equipment_name}'",
+                )
+                return False
+
+        # Validate TLS peer identity
+        if self._expected_peer_identity is not None:
+            auth_context = context.auth_context()
+            peer_identities = _peer_identities(auth_context)
+            if self._expected_peer_identity not in peer_identities:
+                logger.warning(
+                    "E134 stream rejected for equipment '%s': peer identities %s "
+                    "do not include expected identity %r",
+                    self._equipment_name,
+                    sorted(peer_identities),
+                    self._expected_peer_identity,
+                )
+                context.abort(
+                    grpc.StatusCode.PERMISSION_DENIED,
+                    f"Unexpected equipment TLS identity for '{self._equipment_name}'",
+                )
+                return False
+        return True
 
     def ConsumerDataCollectionUsageStream(self, request_iterator, context):
         """Receive DCRs, events, and exceptions pushed by the equipment."""
+        if not self._validate_stream_identity(context):
+            return iter(())
         for request in request_iterator:
             if request.HasField("new_data"):
                 plan_parameters = self._consumer.plan_parameters(
@@ -58,6 +114,8 @@ class E134ConsumerServicer(e134_grpc.E134DataCollectionConsumerServicer):
         Notifications (plan activated/deactivated/deleted/hibernated, performance
         warnings) are routed to the consumer store as ``notification`` records.
         """
+        if not self._validate_stream_identity(context):
+            return iter(())
         for request in request_iterator:
             record = _notification_record_from_stream_request(request, self._equipment_name)
             if record is not None:
@@ -227,7 +285,13 @@ class E134ConsumerGrpcServer:
 
         # Register E134 data collection consumer service
         e134_grpc.add_E134DataCollectionConsumerServicer_to_server(
-            E134ConsumerServicer(consumer, self.run_coroutine, equipment_name),
+            E134ConsumerServicer(
+                consumer,
+                self.run_coroutine,
+                equipment_name,
+                connection_registry=connection_registry,
+                expected_peer_identity=expected_peer_identity,
+            ),
             self._server,
         )
         # Register E132 session consumer service (ConfirmConnection + keepalive stream)

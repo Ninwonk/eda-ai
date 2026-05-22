@@ -12,7 +12,7 @@ from eda_sdk.governance import GovernancePolicy, GovernedEdaService
 from eda_sdk.models.records import DataQuery
 from mcp_server.adapter import EdaMcpAdapter
 from mcp_server.config import McpServerConfig, QueryDefaults
-from simulator.services.phase1 import Phase1Simulator
+from simulator.services.eda_simulator import Phase1Simulator
 
 
 def _sdk_mock() -> MagicMock:

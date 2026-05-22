@@ -14,7 +14,7 @@ from google.protobuf.timestamp_pb2 import Timestamp
 
 from simulator.config.defaults import DEFAULT_PARAMETERS
 from simulator.persistence.ports import GeneratedRecord
-from simulator.services.phase1 import Phase1Simulator, PlanRecord
+from simulator.services.eda_simulator import Phase1Simulator, PlanRecord
 
 
 GENERATED_DIR = Path(__file__).resolve().parents[2] / "protos" / "generated"

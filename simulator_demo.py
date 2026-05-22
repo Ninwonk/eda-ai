@@ -2,7 +2,7 @@ from pathlib import Path
 
 from simulator.scenario.engine import ScenarioEngine
 from simulator.services.grpc_runtime import Phase1GrpcServer
-from simulator.services.phase1 import Phase1Simulator
+from simulator.services.eda_simulator import Phase1Simulator
 from simulator.web.server import SimulatorWebServer
 
 _SCENARIOS_DIR = Path(__file__).parent / "simulator" / "scenarios"

@@ -860,6 +860,30 @@ class EdaService:
                             )
                 except Exception as reconcile_exc:
                     logger.warning("DCP reconciliation failed for '%s': %s", equipment_name, reconcile_exc)
+                    # Reconciliation failed — enter degraded mode so write operations
+                    # (define/activate/deactivate/delete) are blocked until reconcile succeeds.
+                    self._registry.update_state(
+                        equipment_name,
+                        ConnectionState.DEGRADED_READ_ONLY,
+                        error=f"DCP reconciliation failed: {reconcile_exc}",
+                    )
+                    self._connections[equipment_name]["session_id"] = session.session_id
+                    self._connections[equipment_name]["connected"] = True
+                    self._stream_statuses[equipment_name] = StreamStatus(
+                        equipment_name=equipment_name,
+                        stream_state="degraded",
+                        last_message_at=None,
+                        last_sequence_number=None,
+                        gap_detected=False,
+                        replay_count=0,
+                        dropped_count=0,
+                    )
+                    logger.info(
+                        "Reconnected to equipment '%s' in DEGRADED_READ_ONLY mode "
+                        "(reconciliation failed), session=%s",
+                        equipment_name, session.session_id,
+                    )
+                    return
 
                 # Mark as re-established
                 self._registry.update_state(equipment_name, ConnectionState.ESTABLISHED)
@@ -949,9 +973,11 @@ class EdaService:
             "transport": "grpc-e132",
         }
 
-    async def get_equipment_metadata(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> dict[str, object]:
-        session_id = self._sessions.get(equipment_name)
-        return self._get_e125_client(equipment_name).get_metadata(equipment_name, session_id=session_id)
+    async def get_equipment_metadata(self, equipment_name: str | None = None) -> dict[str, object]:
+        eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
+        session_id = self._sessions.get(eq)
+        return self._get_e125_client(eq).get_metadata(eq, session_id=session_id)
 
     async def list_connections(self) -> list[ConnectionStatus]:
         statuses: list[ConnectionStatus] = []
@@ -1223,7 +1249,8 @@ class EdaService:
     async def get_equipment_structure(
         self, equipment_name: str | None = None
     ) -> EquipmentNode:
-        eq = equipment_name or DEFAULT_EQUIPMENT_NAME
+        eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         return self._get_e125_client(eq).get_equipment_structure(
             eq,
             session_id=self._sessions.get(eq),
@@ -1234,7 +1261,8 @@ class EdaService:
         equipment_name: str | None = None,
         node_ids: list[str] | None = None,
     ) -> list[NodeDescription]:
-        eq = equipment_name or DEFAULT_EQUIPMENT_NAME
+        eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         return self._get_e125_client(eq).get_node_descriptions(
             eq,
             session_id=self._sessions.get(eq),
@@ -1244,7 +1272,8 @@ class EdaService:
     async def get_parameters_metadata(
         self, equipment_name: str | None = None
     ) -> list[ParameterDef]:
-        eq = equipment_name or DEFAULT_EQUIPMENT_NAME
+        eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         return self._get_e125_client(eq).get_parameters(
             eq,
             session_id=self._sessions.get(eq),
@@ -1253,7 +1282,8 @@ class EdaService:
     async def get_events_metadata(
         self, equipment_name: str | None = None
     ) -> list[EventDef]:
-        eq = equipment_name or DEFAULT_EQUIPMENT_NAME
+        eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         return self._get_e125_client(eq).get_events(
             eq,
             session_id=self._sessions.get(eq),
@@ -1262,7 +1292,8 @@ class EdaService:
     async def get_exceptions_metadata(
         self, equipment_name: str | None = None
     ) -> list[ExceptionDef]:
-        eq = equipment_name or DEFAULT_EQUIPMENT_NAME
+        eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         return self._get_e125_client(eq).get_exceptions(
             eq,
             session_id=self._sessions.get(eq),
@@ -1271,7 +1302,8 @@ class EdaService:
     async def get_type_definitions(
         self, equipment_name: str | None = None
     ) -> list[TypeDef]:
-        eq = equipment_name or DEFAULT_EQUIPMENT_NAME
+        eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         return self._get_e125_client(eq).get_type_definitions(
             eq,
             session_id=self._sessions.get(eq),
@@ -1280,7 +1312,8 @@ class EdaService:
     async def get_units(
         self, equipment_name: str | None = None
     ) -> list[UnitDef]:
-        eq = equipment_name or DEFAULT_EQUIPMENT_NAME
+        eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         return self._get_e125_client(eq).get_units(
             eq,
             session_id=self._sessions.get(eq),
@@ -1289,7 +1322,8 @@ class EdaService:
     async def get_semi_object_types(
         self, equipment_name: str | None = None
     ) -> list[SemiObjectTypeDef]:
-        eq = equipment_name or DEFAULT_EQUIPMENT_NAME
+        eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         return self._get_e125_client(eq).get_semi_object_types(
             eq,
             session_id=self._sessions.get(eq),
@@ -1298,7 +1332,8 @@ class EdaService:
     async def get_latest_metadata_revision(
         self, equipment_name: str | None = None
     ) -> MetadataRevisionStatus:
-        eq = equipment_name or DEFAULT_EQUIPMENT_NAME
+        eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
         return self._get_e125_client(eq).get_latest_metadata_revision(
             eq,
             session_id=self._sessions.get(eq),

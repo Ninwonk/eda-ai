@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from simulator.persistence.ports import SimulatorRecordQuery
-from simulator.services.phase1 import Phase1Simulator
+from simulator.services.eda_simulator import Phase1Simulator
 
 
 class RuntimeSnapshotService:

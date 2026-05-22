@@ -33,7 +33,7 @@ from mcp_server.notification_manager import NotificationManager, NotificationPay
 from simulator.scenario.engine import ScenarioEngine
 from simulator.scenario.state_machines import validate_event_id_format
 from simulator.services.grpc_runtime import Phase1GrpcServer
-from simulator.services.phase1 import Phase1Simulator
+from simulator.services.eda_simulator import Phase1Simulator
 
 # ---------------------------------------------------------------------------
 # Shared fixtures

@@ -11,7 +11,7 @@ from simulator.config.profiles import SecurityProfileConfig
 from simulator.services.e132_grpc import add_e132_servicers
 from simulator.services.e134_grpc import add_e134_management_servicer
 from simulator.services.e125_grpc import add_e125_servicers
-from simulator.services.phase1 import Phase1Simulator
+from simulator.services.eda_simulator import Phase1Simulator
 
 
 @dataclass

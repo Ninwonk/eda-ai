@@ -11,7 +11,7 @@ from eda_sdk.service import EdaService
 from mcp_server.adapter import EdaMcpAdapter, McpAdapterError
 from mcp_server.config import OPERATOR_CONFIG, McpServerConfig
 from simulator.services.grpc_runtime import Phase1GrpcServer
-from simulator.services.phase1 import Phase1Simulator
+from simulator.services.eda_simulator import Phase1Simulator
 
 
 # ---------------------------------------------------------------------------

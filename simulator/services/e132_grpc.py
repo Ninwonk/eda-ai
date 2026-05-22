@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 import grpc
 
-from simulator.services.phase1 import Phase1Simulator
+from simulator.services.eda_simulator import Phase1Simulator
 
 
 GENERATED_DIR = Path(__file__).resolve().parents[2] / "protos" / "generated"

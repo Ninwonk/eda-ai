@@ -17,7 +17,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.requests import Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from simulator.services.phase1 import Phase1Simulator
+from simulator.services.eda_simulator import Phase1Simulator
 from simulator.web.snapshot import RuntimeSnapshotService
 
 _FRONTEND_DIR = Path(__file__).parent / "frontend"

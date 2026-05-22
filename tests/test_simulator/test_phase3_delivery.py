@@ -17,7 +17,7 @@ import pytest_asyncio
 
 from simulator.config.defaults import DEFAULT_PASSWORD, DEFAULT_PRINCIPAL_ID
 from simulator.persistence.ports import GeneratedRecord, InMemorySimulatorPersistence
-from simulator.services.phase1 import Phase1Simulator
+from simulator.services.eda_simulator import Phase1Simulator
 
 
 # ---------------------------------------------------------------------------
