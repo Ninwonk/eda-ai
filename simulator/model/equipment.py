@@ -13,6 +13,7 @@ class EquipmentParameter:
     type_id: str = "F8"         # F8=float64, STRING, BOOLEAN, U4=uint32, I8=int64
     subsystem_path: str = ""    # E120 node path, e.g. "BondingModule/BondHead"
     description: str = ""
+    aliases: tuple[str, ...] = ()  # Alternative locator-relative names from reference docs
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,57 @@ class EquipmentModel:
     event_node_assignments: tuple[tuple[str, str], ...] = ()
     exception_node_assignments: tuple[tuple[str, str], ...] = ()
 
+    def build_alias_map(self) -> dict[str, str]:
+        """Return a mapping from alias → canonical parameter name.
+
+        Includes the canonical name itself so callers can use this for lookup/normalization.
+        Ambiguous aliases (shared by multiple parameters) are excluded, but canonical
+        names are never removed even if an alias collides with them.
+        """
+        # First pass: register all canonical names (immutable)
+        canonical_names: set[str] = {p.name for p in self.parameters}
+        result: dict[str, str] = {p.name: p.name for p in self.parameters}
+        ambiguous: set[str] = set()
+        for p in self.parameters:
+            for alias in p.aliases:
+                if alias in canonical_names:
+                    # Never let an alias shadow a canonical parameter name
+                    continue
+                if alias in ambiguous:
+                    continue
+                if alias in result and result[alias] != p.name:
+                    # Alias maps to multiple canonical names — mark ambiguous and remove
+                    ambiguous.add(alias)
+                    del result[alias]
+                else:
+                    result[alias] = p.name
+        return result
+
+    def resolve_qualified_parameter(self, source_id: str, short_name: str) -> str | None:
+        """Resolve a locator-relative parameter name using the equipment node (source_id).
+
+        Returns the canonical parameter name if found, or None if unresolvable.
+        This handles ambiguous short names (e.g. WaferPresent) by matching against
+        the subsystem_path of each parameter that declares that alias.
+        """
+        # Direct canonical name match always wins
+        canonical_names = {p.name for p in self.parameters}
+        if short_name in canonical_names:
+            return short_name
+        # Try unqualified alias map first (works for unambiguous aliases)
+        alias_map = self.build_alias_map()
+        if short_name in alias_map:
+            return alias_map[short_name]
+        # Qualified lookup: find parameters whose aliases include short_name
+        # and whose subsystem_path matches source_id
+        if not source_id:
+            return None
+        for p in self.parameters:
+            if short_name in p.aliases:
+                if p.subsystem_path == source_id or source_id.endswith(p.subsystem_path):
+                    return p.name
+        return None
+
 
 def default_equipment_model() -> EquipmentModel:
     """Build the Phase 5 HB-C2W-9000 equipment model.
@@ -39,8 +91,12 @@ def default_equipment_model() -> EquipmentModel:
     Implements the full E164-aligned parameter catalog defined in
     docs/01-eda-server-simulator.md §3.4.6 (Hybrid Bonding C2W Equipment Model).
     The four DCP-default parameters (BondForce, HeadTemperature,
-    AlignmentAccuracy, ParticleCount_Surface) are preserved with identical
+    AlignmentAccuracy, ParticleCountSurface) are preserved with identical
     names and nominal values so all existing DCP plans continue to work.
+
+    Note: Parameter names use globally unique identifiers that include
+    subsystem prefixes (e.g. Lp1WaferPresent, EfemRcid, RobotArmExtend)
+    rather than scope-relative short names from the SEMI docs.
     """
     # Each entry: (name, unit, nominal, type_id, subsystem_path, description)
     _param_defs: list[tuple[str, str, float, str, str, str]] = [
@@ -235,10 +291,70 @@ def default_equipment_model() -> EquipmentModel:
          "Time taken for the surface inspection step"),
     ]
 
+    # Reference-doc aliases: short/locator-relative names from SEMI docs → canonical names.
+    # Clients can use either name when defining a DCP.
+    _alias_map: dict[str, tuple[str, ...]] = {
+        # EFEM / E157
+        "EfemModuleProcessCurrState":  ("ModuleProcessCurrState",),
+        "EfemRcid":                    ("RCID",),
+        "EfemStepId":                  ("StepID",),
+        # BondingModule / E157 / E40
+        "BmModuleProcessCurrState":    ("ModuleProcessCurrState",),
+        "BmRcid":                      ("RCID",),
+        "BmStepId":                    ("StepID",),
+        "BmProcessJobId":              ("ProcessJobId",),
+        "BmProcessJobCurrState":       ("ProcessJobCurrState",),
+        "BmProcessJobPrevState":       ("ProcessJobPrevState",),
+        # WaferLoadPort_1
+        "Lp1WaferPresent":             ("WaferPresent",),
+        "Lp1FoupDocked":               ("FoupDocked",),
+        "Lp1SlotMap":                  ("SlotMap",),
+        "Lp1LoadPortTransferCurrState": ("LoadPortTransferCurrState",),
+        "Lp1AccessModeCurrState":      ("AccessModeCurrState",),
+        # WaferLoadPort_2
+        "Lp2WaferPresent":             ("WaferPresent",),
+        "Lp2FoupDocked":               ("FoupDocked",),
+        "Lp2SlotMap":                  ("SlotMap",),
+        "Lp2LoadPortTransferCurrState": ("LoadPortTransferCurrState",),
+        "Lp2AccessModeCurrState":      ("AccessModeCurrState",),
+        # WaferLoadPort_3
+        "Lp3WaferPresent":             ("WaferPresent",),
+        "Lp3FoupDocked":               ("FoupDocked",),
+        "Lp3SlotMap":                  ("SlotMap",),
+        "Lp3LoadPortTransferCurrState": ("LoadPortTransferCurrState",),
+        "Lp3AccessModeCurrState":      ("AccessModeCurrState",),
+        # AtmosphericRobot
+        "RobotArmExtend":              ("RobotArm_Extend",),
+        "RobotArmRotate":              ("RobotArm_Rotate",),
+        "RobotArmZ":                   ("RobotArm_Z",),
+        "RobotWaferPresent":           ("WaferPresent",),
+        "RobotTransferCount":          ("TransferCount",),
+        # PreAligner
+        "PreAligner_WaferNotchAngle":  ("WaferNotchAngle",),
+        "PreAligner_AlignmentStatus":  ("AlignmentStatus",),
+        # DiePickAndPlace
+        "DieSizeX":                    ("DieSize_X",),
+        "DieSizeY":                    ("DieSize_Y",),
+        "DieShiftCompensationX":       ("DieShiftCompensation_X",),
+        "DieShiftCompensationY":       ("DieShiftCompensation_Y",),
+        # AlignmentSystem
+        "AlignmentXOffset":            ("Alignment_X_Offset",),
+        "AlignmentYOffset":            ("Alignment_Y_Offset",),
+        "AlignmentThetaOffset":        ("Alignment_Theta_Offset",),
+        # BondHead
+        "BondHeadZPosition":           ("Z_Position",),
+        # BondStage
+        "StageXPosition":              ("Stage_X_Position",),
+        "StageYPosition":              ("Stage_Y_Position",),
+        # PreBondInspection
+        "ParticleCountSurface":        ("ParticleCount_Surface",),
+    }
+
     parameters = tuple(
         EquipmentParameter(
             name=p[0], unit=p[1], nominal=p[2],
             type_id=p[3], subsystem_path=p[4], description=p[5],
+            aliases=_alias_map.get(p[0], ()),
         )
         for p in _param_defs
     )
@@ -315,7 +431,11 @@ def default_equipment_model() -> EquipmentModel:
             {"sm_id": "ProcessJobState",        "scope": "BondingModule",                "e164_source": "E40"},
             {"sm_id": "ControlJobState",        "scope": "Equipment",                    "e164_source": "E94"},
             {"sm_id": "LoadPortTransferState",  "scope": "EFEM/WaferLoadPort_1",         "e164_source": "E87"},
+            {"sm_id": "LoadPortTransferState",  "scope": "EFEM/WaferLoadPort_2",         "e164_source": "E87"},
+            {"sm_id": "LoadPortTransferState",  "scope": "EFEM/WaferLoadPort_3",         "e164_source": "E87"},
             {"sm_id": "AccessModeState",        "scope": "EFEM/WaferLoadPort_1",         "e164_source": "E87"},
+            {"sm_id": "AccessModeState",        "scope": "EFEM/WaferLoadPort_2",         "e164_source": "E87"},
+            {"sm_id": "AccessModeState",        "scope": "EFEM/WaferLoadPort_3",         "e164_source": "E87"},
             {"sm_id": "ModuleProcessState",     "scope": "EFEM",                         "e164_source": "E157"},
             {"sm_id": "BondCycleState",         "scope": "BondingModule",                "e164_source": "simulator_extended"},
             {"sm_id": "RobotState",             "scope": "EFEM/AtmosphericRobot",        "e164_source": "simulator_extended"},

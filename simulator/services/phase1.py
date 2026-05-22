@@ -182,12 +182,36 @@ class Phase1Simulator:
             self._delivery_buffers[key] = []
         self._buffering_consumers.add(key)
 
+    async def suspend_consumer_delivery(self, key: str) -> None:
+        """Pause live delivery for a consumer and start buffering, without closing the client."""
+        self._consumers.pop(key, None)
+        # Do NOT pop/call the closer — the push client must stay alive to reconnect
+        if key not in self._delivery_buffers:
+            self._delivery_buffers[key] = []
+        self._buffering_consumers.add(key)
+
+    async def resume_consumer_delivery(self, key: str, consumer: RecordConsumer) -> None:
+        """Re-register a consumer after reconnect and replay buffered records."""
+        self._consumers[key] = consumer
+        # Replay buffered records
+        if key in self._buffering_consumers and key in self._delivery_buffers:
+            buffered = list(self._delivery_buffers.pop(key, []))
+            self._buffering_consumers.discard(key)
+            for buffered_record in buffered:
+                replayed = dataclasses.replace(
+                    buffered_record,
+                    attributes={**buffered_record.attributes, "quality": "replayed"},
+                )
+                await self.persistence.save_generated_record(replayed)
+                await consumer(replayed)
+                self._delivery_metrics["replayed_records_total"] += 1
+
     async def get_interfaces(self) -> list[str]:
         return ["E125EquipmentMetadataManagement", "E132SessionManagement", "E134DataCollectionManagement"]
 
     async def get_equipment_information(self) -> dict[str, str]:
         challenge = uuid.uuid4().bytes
-        self._challenges[DEFAULT_PRINCIPAL_ID] = challenge
+        self._challenges[DEFAULT_PRINCIPAL_ID] = (challenge, time.monotonic())
         return {
             "equipment_name": self.model.equipment_name,
             "equipment_type": "Hybrid Bonding C2W",
@@ -526,10 +550,19 @@ class Phase1Simulator:
         for existing in self._plans.values():
             if existing.owner_session_id == session_id and existing.plan_name == plan_name:
                 raise ValueError(f"plan name '{plan_name}' already exists for this session")
-        known_parameters = {parameter.name for parameter in self.model.parameters}
-        unknown = sorted(set(parameters) - known_parameters)
+        # Resolve parameter aliases (short doc names) to canonical names
+        alias_map = self.model.build_alias_map()
+        resolved_parameters: list[str] = []
+        unknown: list[str] = []
+        for p in parameters:
+            canonical = alias_map.get(p)
+            if canonical is not None:
+                resolved_parameters.append(canonical)
+            else:
+                unknown.append(p)
         if unknown:
-            raise ValueError(f"unknown parameters: {', '.join(unknown)}")
+            raise ValueError(f"unknown parameters: {', '.join(sorted(unknown))}")
+        parameters = tuple(dict.fromkeys(resolved_parameters))  # deduplicate, preserve order
         known_events = set(self.model.simple_events)
         unknown_events = sorted(set(events) - known_events)
         if unknown_events:
@@ -700,12 +733,24 @@ class Phase1Simulator:
         for parameter in self.model.parameters:
             if parameter_names is not None and parameter.name not in parameter_names:
                 continue
-            # Simulate a small measurement jitter around nominal value.
-            if isinstance(parameter.nominal, (int, float)) and parameter.nominal != 0:
-                jitter_pct = ((now_ns ^ hash(parameter.name)) % 2001 - 1000) / 100000
-                result[parameter.name] = parameter.nominal * (1.0 + jitter_pct)
+            # Return type-appropriate values based on metadata type_id
+            if parameter.type_id == "STRING":
+                result[parameter.name] = str(parameter.nominal) if parameter.nominal != 0.0 else ""
+            elif parameter.type_id == "BOOLEAN":
+                result[parameter.name] = bool(parameter.nominal)
+            elif parameter.type_id in ("U4", "I4", "I8"):
+                if parameter.nominal != 0:
+                    jitter_pct = ((now_ns ^ hash(parameter.name)) % 2001 - 1000) / 100000
+                    result[parameter.name] = int(parameter.nominal * (1.0 + jitter_pct))
+                else:
+                    result[parameter.name] = int(parameter.nominal)
             else:
-                result[parameter.name] = parameter.nominal
+                # F8, F4: apply small measurement jitter around nominal value
+                if isinstance(parameter.nominal, (int, float)) and parameter.nominal != 0:
+                    jitter_pct = ((now_ns ^ hash(parameter.name)) % 2001 - 1000) / 100000
+                    result[parameter.name] = parameter.nominal * (1.0 + jitter_pct)
+                else:
+                    result[parameter.name] = parameter.nominal
         return result
 
     async def get_current_set_exceptions(self, session_id: str) -> list[dict[str, str]]:
@@ -1068,16 +1113,25 @@ class Phase1Simulator:
             for parameter_name in plan.parameters:
                 await self._publish(self._make_data_record(plan, parameter_name, tick))
 
-            # Publish scenario-emitted events and exceptions
+            # Publish scenario-emitted events and exceptions (filtered by DCP subscription)
             mfg_attrs = self._scenario_engine.get_mfg_attributes()
             for emitted in scenario_emitted:
                 kind = emitted.get("kind", "event")
                 name = emitted.get("name", "")
                 value = emitted.get("value", None)
+                emitted_attrs = emitted.get("attributes", {})
+                # State-machine transition events (E164 format) are always delivered;
+                # user-defined events and exceptions are filtered by plan subscription.
+                is_sm_transition = "state_machine" in emitted_attrs
+                if not is_sm_transition:
+                    if kind == "event" and name not in plan.events:
+                        continue
+                    if kind == "exception" and name not in plan.exceptions:
+                        continue
                 attrs: dict[str, object] = {
                     "plan_name": plan.plan_name,
                     **mfg_attrs,
-                    **emitted.get("attributes", {}),
+                    **emitted_attrs,
                 }
                 await self._publish(
                     GeneratedRecord(
@@ -1179,12 +1233,20 @@ class Phase1Simulator:
 
     def _make_data_record(self, plan: PlanRecord, parameter_name: str, tick: int) -> GeneratedRecord:
         nominal_map = {parameter.name: parameter.nominal for parameter in self.model.parameters}
+        type_map = {parameter.name: parameter.type_id for parameter in self.model.parameters}
         nominal = nominal_map.get(parameter_name, 1.0)
+        type_id = type_map.get(parameter_name, "F8")
 
         # Phase 4: use scenario-driven value if available
         scenario_value = self._scenario_engine.get_active_scenario() and self._scenario_engine.get_active_scenario().get_parameter_value(parameter_name)  # type: ignore[union-attr]
         if scenario_value is not None:
             value = scenario_value
+        elif type_id == "STRING":
+            value = str(nominal) if nominal != 0.0 else ""
+        elif type_id == "BOOLEAN":
+            value = bool(nominal)
+        elif type_id in ("U4", "I4", "I8"):
+            value = int(nominal + math.sin(tick / 2.0) * max(nominal * 0.02, 0.1))
         else:
             value = nominal + math.sin(tick / 2.0) * max(nominal * 0.02, 0.1)
 
@@ -1198,7 +1260,7 @@ class Phase1Simulator:
             equipment_name=plan.equipment_name,
             plan_id=plan.plan_id,
             name=parameter_name,
-            value=round(value, 4),
+            value=round(value, 4) if isinstance(value, float) else value,
             equipment_time=self._now(),
             sequence=self._next_sequence(),
             attributes=attrs,

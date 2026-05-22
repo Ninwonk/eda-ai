@@ -50,7 +50,7 @@ The default DCP should be deterministic enough for repeatable validation and sho
 | `plan_name` | `Phase1DefaultCollection` |
 | `equipment_name` | `HB-C2W-9000-A` |
 | `sampling_interval` | `1s` or simulator-supported equivalent |
-| `parameters` | `BondForce`, `HeadTemperature`, `AlignmentAccuracy`, `ParticleCount_Surface` |
+| `parameters` | `BondForce`, `HeadTemperature`, `AlignmentAccuracy`, `ParticleCountSurface` |
 | `events` | at least one periodic/simple event definition |
 | `exceptions` | at least one warning/alarm condition |
 | `duration_before_query` | minimum 10 seconds after activation |

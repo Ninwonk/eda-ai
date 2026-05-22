@@ -556,14 +556,6 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
         if self._check_metadata_read(context) is None:
             return e125_pb2.GetStateMachinesResponseType()
         state_machines = _build_state_machines()
-        if request.equipment_node_ids:
-            node_ids = {_normalize_node_id(nid, self._simulator.model.equipment_name) for nid in request.equipment_node_ids}
-            scope_by_name = {item["sm_id"]: item["scope"] for item in self._simulator.model.state_machines}
-            state_machines = [
-                sm for sm in state_machines
-                if scope_by_name.get(sm.state_machine_id, self._simulator.model.equipment_name) in node_ids
-                or (scope_by_name.get(sm.state_machine_id, "") == "Equipment" and self._simulator.model.equipment_name in node_ids)
-            ]
         return e125_pb2.GetStateMachinesResponseType(
             state_machines=state_machines
         )
@@ -625,7 +617,7 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
     # ------------------------------------------------------------------
 
     def GetEquipmentNodeDescriptions(self, request, context):
-        """Return node descriptions with per-subsystem parameter / event / exception refs.
+        """Return node descriptions with per-subsystem parameter / event / exception / state machine refs.
 
         If ``equipment_node_ids`` is empty, returns all known nodes.
         Otherwise only requested IDs are returned; unrecognized IDs are reported.
@@ -662,8 +654,21 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
                 e125_pb2.ExceptionInstanceType(exception_id=exc, exception_name=exc)
             )
 
-        # All known nodes are the union of nodes that have parameters, events, or exceptions
-        all_known: set[str] = set(node_params) | set(node_events) | set(node_exceptions)
+        # Build per-node state machine instances from model state_machines
+        node_sm_instances: dict[str, list] = {}
+        for sm in model.state_machines:
+            scope = sm["scope"]
+            # Map "Equipment" scope to the root equipment node
+            node_id = root_id if scope == "Equipment" else scope
+            node_sm_instances.setdefault(node_id, []).append(
+                e125_pb2.StateMachineInstanceType(
+                    state_machine_id=sm["sm_id"],
+                    state_machine_name=sm["sm_id"],
+                )
+            )
+
+        # All known nodes are the union of nodes that have parameters, events, exceptions, or SMs
+        all_known: set[str] = set(node_params) | set(node_events) | set(node_exceptions) | set(node_sm_instances)
 
         def _make_node(node_id: str) -> e125_pb2.EquipmentNodeDescriptionType:
             params = node_params.get(node_id, [])
@@ -678,6 +683,7 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
                 parameter_references=param_refs,
                 simple_event_instances=node_events.get(node_id, []),
                 exception_instances=node_exceptions.get(node_id, []),
+                state_machine_instances=node_sm_instances.get(node_id, []),
             )
 
         all_node_ids = sorted(all_known)

@@ -47,7 +47,7 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
                 self._simulator.define_plan(
                     session_id=session_id,
                     plan_name=request.new_plan.plan_name,
-                    parameters=_parameters_from_plan(request.new_plan),
+                    parameters=_parameters_from_plan(request.new_plan, self._simulator.model),
                     sampling_interval_seconds=_sampling_interval_from_plan(request.new_plan),
                     events=_events_from_plan(request.new_plan),
                     exceptions=_exceptions_from_plan(request.new_plan),
@@ -94,13 +94,24 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
                 simulator = self._simulator
                 channel_credentials = self._channel_credentials
 
+                _consumer_key = f"endpoint:{consumer_endpoint}"
+                _owner_session_id = session_id
+                _sim = self._simulator
+
                 def _on_consumer_failed() -> None:
                     run_coro(simulator.auto_deactivate_plan_on_consumer_timeout(plan_id))
 
                 def _on_consumer_suspended() -> None:
+                    # Pause delivery so _publish routes records to delivery buffer;
+                    # do NOT unregister (which would call client.close and kill reconnect).
+                    run_coro(simulator.suspend_consumer_delivery(_consumer_key))
                     run_coro(simulator.suspend_plan_consumer(plan_id))
 
                 def _on_consumer_resumed() -> None:
+                    # Re-register to replay buffered records and resume live delivery
+                    run_coro(simulator.resume_consumer_delivery(
+                        _consumer_key, _session_filtered_push
+                    ))
                     run_coro(simulator.resume_plan_consumer(plan_id))
 
                 client = E134ConsumerPushClient(
@@ -111,8 +122,6 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
                     channel_credentials=channel_credentials,
                     reconnect_window_seconds=simulator._reconnect_window_seconds,
                 )
-                _owner_session_id = session_id
-                _sim = self._simulator
 
                 async def _session_filtered_push(record: GeneratedRecord) -> None:
                     # Only deliver records whose DCP is owned by this session.
@@ -124,7 +133,7 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
 
                 self._run_coro(
                     self._simulator.register_consumer(
-                        f"endpoint:{consumer_endpoint}", _session_filtered_push, client.close
+                        _consumer_key, _session_filtered_push, client.close
                     )
                 )
             plan = self._run_coro(self._simulator.activate_plan(session_id, request.plan_id))
@@ -183,10 +192,13 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
         try:
             requested_names: tuple[str, ...] | None = None
             if hasattr(request, "parameter_requests") and request.parameter_requests:
+                model = self._simulator.model
                 requested_names = tuple(
-                    pr.parameter_name
+                    resolved
                     for pr in request.parameter_requests
                     if pr.parameter_name
+                    for resolved in (_resolve_param(pr, model),)
+                    if resolved
                 )
             values = self._run_coro(
                 self._simulator.get_parameter_values(session_id, parameter_names=requested_names)
@@ -605,18 +617,39 @@ def _probe_consumer_connection(endpoint: str, timeout: float = 5.0, channel_cred
         channel.close()
 
 
-def _parameters_from_plan(plan) -> tuple[str, ...]:
+def _parameters_from_plan(plan, model=None) -> tuple[str, ...]:
+    """Extract parameter names from a DCP plan definition.
+
+    When ``model`` is provided, resolves locator-relative names using source_id
+    (equipment node path) to canonical parameter names.
+    """
     parameters: list[str] = []
     for request in plan.requests:
         if request.HasField("cached_data_request"):
-            parameters.extend(p.parameter_name for p in request.cached_data_request.parameter_requests)
+            for p in request.cached_data_request.parameter_requests:
+                parameters.append(_resolve_param(p, model))
         elif request.HasField("event_request"):
-            parameters.extend(p.parameter_name for p in request.event_request.parameter_requests)
+            for p in request.event_request.parameter_requests:
+                parameters.append(_resolve_param(p, model))
         elif request.HasField("exception_request"):
-            parameters.extend(p.parameter_name for p in request.exception_request.parameter_requests)
+            for p in request.exception_request.parameter_requests:
+                parameters.append(_resolve_param(p, model))
         elif request.HasField("trace_request"):
-            parameters.extend(p.parameter_name for p in request.trace_request.parameter_requests)
+            for p in request.trace_request.parameter_requests:
+                parameters.append(_resolve_param(p, model))
     return tuple(dict.fromkeys(n for n in parameters if n) or DEFAULT_PARAMETERS)
+
+
+def _resolve_param(param_req, model) -> str:
+    """Resolve a ParameterRequestType to a canonical parameter name."""
+    name = param_req.parameter_name
+    if not name:
+        return ""
+    if model is None:
+        return name
+    source_id = param_req.source_id if hasattr(param_req, "source_id") else ""
+    resolved = model.resolve_qualified_parameter(source_id, name)
+    return resolved if resolved is not None else name
 
 
 def _trigger_spec_from_plan(plan) -> tuple[str, str, float]:

@@ -427,7 +427,7 @@ E164 mandates specific parameters and state machines for core SEMI standard obje
 | E40 (PJ) | Process Job | ProcessJobState SM, ProcessJobId, ProcessJobCurrState, ProcessJobPrevState | BondingModule |
 | E94 (CJ) | Control Job | ControlJobState SM, ControlJobId, ControlJobCurrState | Equipment node |
 | E87 (Carrier) | Load Port | LoadPortTransferState SM, AccessModeState SM, LoadPortTransferCurrState, AccessModeCurrState | WaferLoadPort nodes |
-| E157 (MPT) | Module | ModuleProcessState SM, RCID, StepID | EFEM, BondingModule |
+| E157 (MPT) | Module | ModuleProcessState SM, EfemRcid/BmRcid, EfemStepId/BmStepId | EFEM, BondingModule |
 
 > **Out of scope for initial implementation**: E90 (Substrate Tracking — MaterialStatus, SubstDestination) and E116 (EPT — EPTTracker, EPTState, BlockedReason) are deferred to a future phase. The model is designed to accommodate these extensions without structural changes.
 
@@ -470,44 +470,48 @@ Equipment: HB-C2W-9000 (Hybrid Bonder — Chip to Wafer)
 
 | Scope | Parameter | Type | Unit | Sim Pattern | E164 Source |
 |---|---|---|---|---|---|
-| **EFEM** | ModuleProcessCurrState | string | — | state-driven | E157 |
-| | RCID | string | — | scenario-driven | E157 |
-| | StepID | string | — | scenario-driven | E157 |
-| **BondingModule** | ModuleProcessCurrState | string | — | state-driven | E157 |
-| | RCID | string | — | scenario-driven | E157 |
-| | StepID | string | — | scenario-driven | E157 |
-| | ProcessJobId | string | — | scenario-driven | E40 |
-| | ProcessJobCurrState | string | — | state-driven | E40 |
-| | ProcessJobPrevState | string | — | state-driven | E40 |
+| **EFEM** | EfemModuleProcessCurrState | string | — | state-driven | E157 |
+| | EfemRcid | string | — | scenario-driven | E157 |
+| | EfemStepId | string | — | scenario-driven | E157 |
+| **BondingModule** | BmModuleProcessCurrState | string | — | state-driven | E157 |
+| | BmRcid | string | — | scenario-driven | E157 |
+| | BmStepId | string | — | scenario-driven | E157 |
+| | BmProcessJobId | string | — | scenario-driven | E40 |
+| | BmProcessJobCurrState | string | — | state-driven | E40 |
+| | BmProcessJobPrevState | string | — | state-driven | E40 |
 
 *Subsystem-Level Parameters (physical/process):*
 
+> **Note:** Parameter names in the simulator use globally unique prefixed identifiers
+> suitable for flat DCP parameter lists (e.g. `Lp1WaferPresent` instead of scope-relative `WaferPresent`).
+> The table below shows the actual simulator parameter IDs.
+
 | Subsystem | Parameter | Type | Unit | Sim Pattern |
 |---|---|---|---|---|
-| **WaferLoadPort_1/2/3** | WaferPresent | bool | — | static |
-| | FoupDocked | bool | — | static |
-| | SlotMap | string | — | static |
-| | LoadPortTransferCurrState | string | — | state-driven |
-| | AccessModeCurrState | string | — | state-driven |
-| **AtmosphericRobot** | RobotArm_Extend | double | mm | static |
-| | RobotArm_Rotate | double | deg | static |
-| | RobotArm_Z | double | mm | static |
-| | WaferPresent | bool | — | static |
-| | TransferCount | uint64 | count | step |
-| **PreAligner** | WaferNotchAngle | double | deg | static |
-| | AlignmentStatus | string | — | static |
+| **WaferLoadPort_1/2/3** | Lp1WaferPresent / Lp2WaferPresent / Lp3WaferPresent | bool | — | static |
+| | Lp1FoupDocked / Lp2FoupDocked / Lp3FoupDocked | bool | — | static |
+| | Lp1SlotMap / Lp2SlotMap / Lp3SlotMap | string | — | static |
+| | Lp1LoadPortTransferCurrState / Lp2… / Lp3… | string | — | state-driven |
+| | Lp1AccessModeCurrState / Lp2… / Lp3… | string | — | state-driven |
+| **AtmosphericRobot** | RobotArmExtend | double | mm | static |
+| | RobotArmRotate | double | deg | static |
+| | RobotArmZ | double | mm | static |
+| | RobotWaferPresent | bool | — | static |
+| | RobotTransferCount | uint64 | count | step |
+| **PreAligner** | PreAligner_WaferNotchAngle | double | deg | static |
+| | PreAligner_AlignmentStatus | string | — | static |
 | **DiePickAndPlace** | PickForce | double | N | static |
 | | PlacementForce | double | N | static |
 | | PickVacuumLevel | double | kPa | static |
 | | DieThickness | double | µm | static |
-| | DieSize_X | double | mm | static |
-| | DieSize_Y | double | mm | static |
+| | DieSizeX | double | mm | static |
+| | DieSizeY | double | mm | static |
 | | PickCycleTime | double | sec | static + noise |
-| | DieShiftCompensation_X | double | µm | random walk |
-| | DieShiftCompensation_Y | double | µm | random walk |
-| **AlignmentSystem** | Alignment_X_Offset | double | µm | random walk |
-| | Alignment_Y_Offset | double | µm | random walk |
-| | Alignment_Theta_Offset | double | µrad | random walk |
+| | DieShiftCompensationX | double | µm | random walk |
+| | DieShiftCompensationY | double | µm | random walk |
+| **AlignmentSystem** | AlignmentXOffset | double | µm | random walk |
+| | AlignmentYOffset | double | µm | random walk |
+| | AlignmentThetaOffset | double | µrad | random walk |
 | | AlignmentAccuracy | double | nm | random walk |
 | | AlignmentDuration | double | sec | static + noise |
 | | PatternRecognitionScore | double | % | random walk |
@@ -515,15 +519,15 @@ Equipment: HB-C2W-9000 (Hybrid Bonder — Chip to Wafer)
 | | BondForce_Setpoint | double | N | static |
 | | HeadTilt_X | double | µrad | random walk |
 | | HeadTilt_Y | double | µrad | random walk |
-| | Z_Position | double | µm | static |
+| | BondHeadZPosition | double | µm | static |
 | | HeadTemperature | double | °C | sinusoidal |
-| **BondStage** | Stage_X_Position | double | mm | static |
-| | Stage_Y_Position | double | mm | static |
-| | Stage_Theta | double | mrad | static |
+| **BondStage** | StageXPosition | double | mm | static |
+| | StageYPosition | double | mm | static |
+| | StageTheta | double | mrad | static |
 | | ChuckVacuumLevel | double | kPa | static |
 | | ChuckTemperature | double | °C | sinusoidal |
 | | WaferWarpageCenter | double | µm | static |
-| **PreBondInspection** | ParticleCount_Surface | uint32 | count | random |
+| **PreBondInspection** | ParticleCountSurface | uint32 | count | random |
 | | MaxParticleSize | double | nm | random |
 | | SurfaceScanArea | double | mm² | static |
 | | InspectionDuration | double | sec | static |
@@ -598,7 +602,7 @@ Events are categorized by source. State-machine-transition events follow the E16
 |---|---|---|
 | AlignmentOutOfTolerance | Warning | AlignmentAccuracy > threshold |
 | BondForceDeviation | Warning | BondForce deviates from setpoint |
-| ParticleContamination | Alarm | ParticleCount_Surface > limit |
+| ParticleContamination | Alarm | ParticleCountSurface > limit |
 | DiePickFailure | Alarm | Die not detected after pick attempt |
 | ChuckVacuumLoss | Alarm | ChuckVacuumLevel drops below threshold |
 | HeadTiltExcessive | Warning | HeadTilt_X or HeadTilt_Y > limit |
@@ -630,12 +634,12 @@ equipment:
       subsystems:
         - name: "WaferLoadPort_1"
           parameters:
-            - name: "WaferPresent"
+            - name: "Lp1WaferPresent"
               type: "bool"
               simulation: { pattern: "static", value: true }
         - name: "AtmosphericRobot"
           parameters:
-            - name: "RobotArm_Extend"
+            - name: "RobotArmExtend"
               type: "double"
               unit: "mm"
               simulation: { pattern: "static", value: 0.0 }
@@ -684,7 +688,7 @@ scenarios:
     duration_seconds: 1800
     description: "Gradual alignment offset drift"
     overrides:
-      - parameter: "BondingModule.AlignmentSystem.Alignment_X_Offset"
+      - parameter: "AlignmentXOffset"
         pattern: "drift"
         rate: 0.5  # µm per minute
 ```
