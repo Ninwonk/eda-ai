@@ -30,11 +30,12 @@ _DDL = [
     """,
     """
     CREATE TABLE IF NOT EXISTS sessions (
-        session_id     TEXT PRIMARY KEY,
-        principal_id   TEXT,
-        equipment_name TEXT,
-        status         TEXT DEFAULT 'active',
-        created_at     TEXT
+        session_id        TEXT PRIMARY KEY,
+        principal_id      TEXT,
+        equipment_name    TEXT,
+        status            TEXT DEFAULT 'active',
+        created_at        TEXT,
+        consumer_endpoint TEXT
     )
     """,
     """
@@ -74,6 +75,11 @@ _DDL = [
 ]
 
 
+_DDL_MIGRATIONS = [
+    "ALTER TABLE sessions ADD COLUMN consumer_endpoint TEXT",
+]
+
+
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -100,6 +106,12 @@ class SqliteSimulatorPersistence:
         for ddl in _DDL:
             await self._db.execute(ddl)
         await self._db.commit()
+        for migration_sql in _DDL_MIGRATIONS:
+            try:
+                await self._db.execute(migration_sql)
+                await self._db.commit()
+            except Exception:
+                pass  # Column already exists in an existing database
 
     async def close(self) -> None:
         if self._db is not None:
@@ -139,11 +151,13 @@ class SqliteSimulatorPersistence:
     async def save_session_snapshot(self, snapshot: SessionSnapshot) -> None:
         await self._conn().execute(
             """
-            INSERT INTO sessions (session_id, principal_id, equipment_name, status, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO sessions
+                (session_id, principal_id, equipment_name, status, created_at, consumer_endpoint)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(session_id) DO UPDATE SET
-                status     = excluded.status,
-                created_at = excluded.created_at
+                status            = excluded.status,
+                created_at        = excluded.created_at,
+                consumer_endpoint = excluded.consumer_endpoint
             """,
             (
                 snapshot.session_id,
@@ -151,6 +165,7 @@ class SqliteSimulatorPersistence:
                 snapshot.equipment_name,
                 snapshot.status or "active",
                 snapshot.created_at or _now_iso(),
+                snapshot.consumer_endpoint,
             ),
         )
         await self._conn().commit()
@@ -295,6 +310,7 @@ class SqliteSimulatorPersistence:
                 equipment_name=row["equipment_name"],
                 status=row["status"],
                 created_at=row["created_at"],
+                consumer_endpoint=row["consumer_endpoint"],
             )
             for row in rows
         ]
@@ -318,6 +334,7 @@ class SqliteSimulatorPersistence:
                     equipment_name=row["equipment_name"],
                     status=row["status"],
                     created_at=row["created_at"],
+                    consumer_endpoint=row["consumer_endpoint"],
                 ),
                 row["status"],
             )
@@ -433,3 +450,21 @@ class SqliteSimulatorPersistence:
             (principal_id,),
         )
         await self._conn().commit()
+
+    async def restore_principals(self) -> list[dict]:
+        """Load all persisted principals for restoring AuthService state on startup."""
+        async with self._conn().execute(
+            "SELECT principal_id, password_hash, salt, failed_attempts, locked_out, privileges FROM principals"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            {
+                "principal_id": row["principal_id"],
+                "password_hash": row["password_hash"] or "",
+                "salt": bytes.fromhex(row["salt"]) if row["salt"] else b"",
+                "privileges": frozenset(json.loads(row["privileges"] or "[]")),
+                "failed_attempts": row["failed_attempts"] or 0,
+                "locked_out": bool(row["locked_out"]),
+            }
+            for row in rows
+        ]

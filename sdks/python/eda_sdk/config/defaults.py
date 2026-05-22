@@ -6,7 +6,7 @@ DEFAULT_PARAMETERS: tuple[str, ...] = (
     "BondForce",
     "HeadTemperature",
     "AlignmentAccuracy",
-    "ParticleCount_Surface",
+    "ParticleCountSurface",
 )
 
 __all__ = [

@@ -4,7 +4,7 @@ DEFAULT_PARAMETERS = (
     "BondForce",
     "HeadTemperature",
     "AlignmentAccuracy",
-    "ParticleCount_Surface",
+    "ParticleCountSurface",
 )
 
 DEFAULT_PRINCIPAL_ID = "phase1-sdk"
@@ -21,6 +21,7 @@ SDK_PRIVILEGES = frozenset(
         "dcp.delete",
         "dcp.read",
         "data.read.current",
+        "objtype.read",
         "security.read",
     }
 )

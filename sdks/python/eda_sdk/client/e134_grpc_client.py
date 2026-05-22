@@ -5,7 +5,7 @@ import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 import grpc
 
@@ -20,6 +20,48 @@ if str(GENERATED_DIR) not in sys.path:
 
 import semi_e134_02_1225_pb2 as e134_pb2  # noqa: E402
 import semi_e134_02_1225_pb2_grpc as e134_grpc  # noqa: E402
+
+
+class _SemiStructuredRpcError(grpc.RpcError):
+    """Raised when a SEMI gRPC response carries a structured error field instead of a transport error."""
+
+    def __init__(self, status_code: grpc.StatusCode, details: str) -> None:
+        super().__init__(details)
+        self._code = status_code
+        self._details = details
+
+    def code(self) -> grpc.StatusCode:
+        return self._code
+
+    def details(self) -> str:
+        return self._details
+
+
+def _raise_if_response_error(response: Any, response_name: str = "") -> None:
+    """Check a SEMI E134 response for structured error fields and raise if present."""
+    which = response.WhichOneof("error_information")
+    if which is None:
+        return
+    if which == "unauthorized_operation_error":
+        raise _SemiStructuredRpcError(
+            grpc.StatusCode.PERMISSION_DENIED,
+            response.unauthorized_operation_error.description or "unauthorized operation",
+        )
+    if which == "error":
+        raise _SemiStructuredRpcError(
+            grpc.StatusCode.INVALID_ARGUMENT,
+            response.error.description or f"error in {response_name}",
+        )
+    if which == "no_such_plan_error":
+        raise _SemiStructuredRpcError(
+            grpc.StatusCode.NOT_FOUND,
+            response.no_such_plan_error or "plan not found",
+        )
+    if which == "invalid_plan_error":
+        raise _SemiStructuredRpcError(
+            grpc.StatusCode.INVALID_ARGUMENT,
+            f"invalid plan in {response_name}",
+        )
 
 
 @dataclass
@@ -80,6 +122,7 @@ class E134GrpcClient:
             ),
             metadata=self._metadata(),
         )
+        _raise_if_response_error(response, "DefinePlan")
         return PlanDefinition(
             plan_id=response.plan_defined.plan_id,
             plan_name=response.plan_defined.plan_name,
@@ -93,6 +136,7 @@ class E134GrpcClient:
             e134_pb2.ActivatePlanRequestType(plan_id=plan_id),
             metadata=self._metadata(),
         )
+        _raise_if_response_error(response, "ActivatePlan")
         return PlanDefinition(
             plan_id=response.activated_plan.plan_id,
             plan_name=response.activated_plan.plan_name or plan_name,

@@ -16,6 +16,7 @@ if str(GENERATED_DIR) not in sys.path:
 import semi_e120_02_1225_pb2 as e120_pb2  # noqa: E402
 import semi_e125_02_1225_pb2 as e125_pb2  # noqa: E402
 import semi_e125_02_1225_pb2_grpc as e125_grpc  # noqa: E402
+import semi_e132_02_1225_pb2 as e132_pb2  # noqa: E402
 import semi_e179_1225_pb2 as e179_pb2  # noqa: E402
 
 
@@ -377,17 +378,35 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
         self._simulator = simulator
 
     def _check_metadata_read(self, context) -> str | None:
-        """Validate session and metadata.read privilege. Returns session_id or None on error."""
+        """Validate session and metadata.read privilege. Returns session_id or None on error.
+
+        Does NOT call context.abort() — callers are responsible for returning a
+        structured SEMI error response (StatusCode.OK with error field populated).
+        """
         session_id = _metadata_value(context.invocation_metadata(), "session-id")
         if not session_id:
-            context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
             return None
         try:
             self._simulator._require_session(session_id, "metadata.read")
             return session_id
-        except PermissionError as exc:
-            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+        except PermissionError:
             return None
+
+    def _get_session_id_or_error(self, context) -> tuple[str | None, str | None]:
+        """Return (session_id, error_description) pair.
+
+        When session_id is None, error_description carries the reason:
+          - "missing E132 session id" — no session-id header
+          - other string — PermissionError from _require_session
+        """
+        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        if not session_id:
+            return None, "missing E132 session id"
+        try:
+            self._simulator._require_session(session_id, "metadata.read")
+            return session_id, None
+        except PermissionError as exc:
+            return None, str(exc)
 
     # ------------------------------------------------------------------
     # Phase 5: full E120 equipment hierarchy
@@ -395,8 +414,15 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
 
     def GetEquipmentStructure(self, request, context):
         """Return the full E120 equipment hierarchy (Equipment → Modules → Subsystems)."""
-        if self._check_metadata_read(context) is None:
-            return e125_pb2.GetEquipmentStructureResponseType()
+        session_id, error_desc = self._get_session_id_or_error(context)
+        if session_id is None:
+            if error_desc == "missing E132 session id":
+                return e125_pb2.GetEquipmentStructureResponseType(
+                    error=e179_pb2.ErrorType(source="E125", code=-1, description=error_desc)
+                )
+            return e125_pb2.GetEquipmentStructureResponseType(
+                unauthorized_operation_error=e132_pb2.UnauthorizedOperationType(description=error_desc or "")
+            )
         return e125_pb2.GetEquipmentStructureResponseType(
             equipment_structure=_build_e120_hierarchy(self._simulator.model.equipment_name)
         )
@@ -407,13 +433,20 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
 
     def GetParameters(self, request, context):
         """Return E164-aligned parameters, optionally filtered by equipment_node_ids."""
-        if self._check_metadata_read(context) is None:
-            return e125_pb2.GetParametersResponseType()
+        session_id, error_desc = self._get_session_id_or_error(context)
+        if session_id is None:
+            if error_desc == "missing E132 session id":
+                return e125_pb2.GetParametersResponseType(
+                    error=e179_pb2.ErrorType(source="E125", code=-1, description=error_desc)
+                )
+            return e125_pb2.GetParametersResponseType(
+                unauthorized_operation_error=e132_pb2.UnauthorizedOperationType(description=error_desc or "")
+            )
         model = self._simulator.model
         params = model.parameters
         unrecognized: list[str] = []
         if request.equipment_node_ids:
-            node_ids = set(request.equipment_node_ids)
+            node_ids = {_normalize_node_id(nid, model.equipment_name) for nid in request.equipment_node_ids}
             root_id = model.equipment_name
             # Validate requested node IDs
             known_nodes = {p.subsystem_path for p in params if p.subsystem_path} | {root_id}
@@ -441,13 +474,20 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
 
     def GetSimpleEvents(self, request, context):
         """Return simple events, optionally filtered by equipment_node_ids."""
-        if self._check_metadata_read(context) is None:
-            return e125_pb2.GetSimpleEventsResponseType()
+        session_id, error_desc = self._get_session_id_or_error(context)
+        if session_id is None:
+            if error_desc == "missing E132 session id":
+                return e125_pb2.GetSimpleEventsResponseType(
+                    error=e179_pb2.ErrorType(source="E125", code=-1, description=error_desc)
+                )
+            return e125_pb2.GetSimpleEventsResponseType(
+                unauthorized_operation_error=e132_pb2.UnauthorizedOperationType(description=error_desc or "")
+            )
         model = self._simulator.model
         events = list(model.simple_events)
         unrecognized: list[str] = []
         if request.equipment_node_ids:
-            node_ids = set(request.equipment_node_ids)
+            node_ids = {_normalize_node_id(nid, model.equipment_name) for nid in request.equipment_node_ids}
             known_nodes = {model.equipment_name} | {
                 node_id for evt, node_id in model.event_node_assignments
             }
@@ -471,13 +511,20 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
 
     def GetExceptions(self, request, context):
         """Return exception definitions, optionally filtered by equipment_node_ids."""
-        if self._check_metadata_read(context) is None:
-            return e125_pb2.GetExceptionsResponseType()
+        session_id, error_desc = self._get_session_id_or_error(context)
+        if session_id is None:
+            if error_desc == "missing E132 session id":
+                return e125_pb2.GetExceptionsResponseType(
+                    error=e179_pb2.ErrorType(source="E125", code=-1, description=error_desc)
+                )
+            return e125_pb2.GetExceptionsResponseType(
+                unauthorized_operation_error=e132_pb2.UnauthorizedOperationType(description=error_desc or "")
+            )
         model = self._simulator.model
         exceptions = list(model.exceptions)
         unrecognized: list[str] = []
         if request.equipment_node_ids:
-            node_ids = set(request.equipment_node_ids)
+            node_ids = {_normalize_node_id(nid, model.equipment_name) for nid in request.equipment_node_ids}
             known_nodes = {model.equipment_name} | {
                 node_id for exc_id, node_id in model.exception_node_assignments
             }
@@ -508,8 +555,17 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
         """Return full E164-aligned state machine definitions for the HB-C2W model."""
         if self._check_metadata_read(context) is None:
             return e125_pb2.GetStateMachinesResponseType()
+        state_machines = _build_state_machines()
+        if request.equipment_node_ids:
+            node_ids = {_normalize_node_id(nid, self._simulator.model.equipment_name) for nid in request.equipment_node_ids}
+            scope_by_name = {item["sm_id"]: item["scope"] for item in self._simulator.model.state_machines}
+            state_machines = [
+                sm for sm in state_machines
+                if scope_by_name.get(sm.state_machine_id, self._simulator.model.equipment_name) in node_ids
+                or (scope_by_name.get(sm.state_machine_id, "") == "Equipment" and self._simulator.model.equipment_name in node_ids)
+            ]
         return e125_pb2.GetStateMachinesResponseType(
-            state_machines=_build_state_machines()
+            state_machines=state_machines
         )
 
     def GetLatestRevision(self, request, context):
@@ -625,7 +681,7 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
             )
 
         all_node_ids = sorted(all_known)
-        requested_ids = list(request.equipment_node_ids)
+        requested_ids = [_normalize_node_id(nid, model.equipment_name) for nid in request.equipment_node_ids]
 
         if not requested_ids:
             node_descriptions = [_make_node(nid) for nid in all_node_ids]
@@ -653,8 +709,19 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
         return e125_pb2.NotifyOnRevisionsResponseType()
 
     def EquipmentMetadataNotificationUsageStream(self, request_iterator, context):
-        """Bidirectional notification stream stub — not yet implemented."""
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, "EquipmentMetadataNotificationUsageStream not implemented")
+        if self._check_metadata_read(context) is None:
+            return
+        timestamp = Timestamp()
+        timestamp.FromJsonString(self._simulator.model.revision_datetime)
+        yield e125_pb2.EquipmentMetadataNotificationUsageStreamResponse(
+            metadata_revised_notification=e125_pb2.MetadataRevisedNotificationType(
+                revision_date_time=timestamp,
+                metadata_fingerprint=self._simulator.model.revision,
+            )
+        )
+        for _ in request_iterator:
+            if not context.is_active():
+                return
 
 
 def add_e125_servicers(server: grpc.Server, simulator: Phase1Simulator) -> None:
@@ -669,3 +736,13 @@ def _metadata_value(metadata, key: str) -> str | None:
         if item.key == key:
             return item.value
     return None
+
+
+def _normalize_node_id(node_id: str, equipment_name: str) -> str:
+    value = node_id.strip("/")
+    for prefix in ("Equipment/", f"{equipment_name}/"):
+        if value.startswith(prefix):
+            return value[len(prefix):] or equipment_name
+    if value in {"Equipment", equipment_name}:
+        return equipment_name
+    return value

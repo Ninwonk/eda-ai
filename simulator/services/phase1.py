@@ -55,6 +55,7 @@ class SessionRecord:
     equipment_name: str
     established_at: datetime
     consumer_endpoint: str | None = None
+    status: str = "established"
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,14 @@ class PlanRecord:
     events: tuple[str, ...] = ("CycleCompleted",)
     exceptions: tuple[str, ...] = ("HeadTemperatureHigh",)
     active: bool = False
+    # "active" | "suspended" | "hibernated" | "failed"
+    consumer_status: str = "active"
+    # Trigger engine: "time_frequency" | "event_based" | "composite"
+    trigger_type: str = "time_frequency"
+    # Event name that starts a sampling window (event_based / composite)
+    trigger_event_name: str = ""
+    # How long to sample after the trigger event fires (seconds, 0 = use sampling_interval)
+    trigger_window_seconds: float = 0.0
 
 
 class Phase1Simulator:
@@ -113,6 +122,18 @@ class Phase1Simulator:
             "replayed_records_total": 0,
             "dropped_records_total": 0,
         }
+        self._max_sessions = 8
+        self._performance_threshold: int = 5  # active plans beyond this trigger hibernation
+        self._hibernated_plans: set[str] = set()  # plan_ids currently hibernated
+        self._reconnect_window_seconds: float = 300.0  # 5-minute consumer reconnect window
+        # Trigger engine: event name → asyncio.Event; set when matching event fires
+        self._trigger_events: dict[str, asyncio.Event] = {}
+        self._session_ping_settings = {
+            "ping_interval": 30,
+            "ping_response_timeout": 10,
+            "ping_maximum_failures": 3,
+            "ping_retry_interval": 5,
+        }
         # Phase 4: scenario engine (lazy init if None)
         self._scenario_engine: ScenarioEngine = scenario_engine or ScenarioEngine()
         self._scenario_tick_task: asyncio.Task[None] | None = None
@@ -139,6 +160,17 @@ class Phase1Simulator:
                     await self.persistence.save_generated_record(replayed)
                     await consumer(replayed)
                     self._delivery_metrics["replayed_records_total"] += 1
+
+    def get_plan_owner_session(self, plan_id: str) -> str | None:
+        """Return the session_id that owns this plan, or None if the plan doesn't exist."""
+        plan = self._plans.get(plan_id)
+        return plan.owner_session_id if plan is not None else None
+
+    async def update_plan_consumer_status(self, plan_id: str, status: str) -> None:
+        """Update the consumer connection status for a plan (called from push-client callbacks)."""
+        plan = self._plans.get(plan_id)
+        if plan is not None:
+            self._plans[plan_id] = dataclasses.replace(plan, consumer_status=status)
 
     async def unregister_consumer(self, key: str) -> None:
         self._consumers.pop(key, None)
@@ -186,6 +218,9 @@ class Phase1Simulator:
         consumer_endpoint: str | None = None,
     ) -> SessionRecord:
         principal = self._auth.get_principal(principal_id)
+        if principal.locked_out:
+            await self._audit("auth", "challenge_authenticate_failure", principal_id, {"reason": "principal account is locked out"})
+            raise PermissionError("principal account is locked out")
         entry = self._challenges.pop(principal_id, None)
         if entry is None:
             await self._audit("auth", "challenge_authenticate_failure", principal_id, {"reason": "no pending challenge"})
@@ -198,8 +233,18 @@ class Phase1Simulator:
         password_hash = hashlib.sha256(principal.salt + principal.password.encode("utf-8")).digest()
         expected = hashlib.sha256(challenge + password_hash).digest()
         if challenge_password_hash != expected:
+            principal.failed_attempts += 1
+            locked_now = principal.failed_attempts >= self._auth.policy.lockout_threshold
+            if locked_now:
+                principal.locked_out = True
+                await self._audit("auth", "principal_locked_out", principal_id, {"lockout_threshold": self._auth.policy.lockout_threshold})
+            self._auth.record_auth_failure(locked_out=locked_now)
             await self._audit("auth", "challenge_authenticate_failure", principal_id, {"reason": "invalid challenge response"})
+            await self._persist_principal(principal_id)
             raise PermissionError("invalid E132 challenge response")
+        principal.failed_attempts = 0
+        await self._persist_principal(principal_id)
+        self._auth.record_auth_success()
         self._auth.require(principal, "session.establish")
         session = await self._create_session(principal, consumer_endpoint)
         await self._audit("auth", "challenge_authenticate_success", principal_id, {"session_id_redacted": _redact(session.session_id)})
@@ -224,6 +269,68 @@ class Phase1Simulator:
 
     def list_acl(self) -> list[PrincipalRecord]:
         return self._auth.principals()
+
+    async def add_acl_privilege_assignment(self, principal_id: str, privileges: list[str]) -> None:
+        known = set(SDK_PRIVILEGES) | {"security.admin", "security.password.change.self", "security.password.change.any", "security.password.read", "objtype.read"}
+        unknown = sorted(set(privileges) - known)
+        if unknown:
+            raise ValueError(f"unrecognized privileges: {', '.join(unknown)}")
+        try:
+            principal = self._auth.get_principal(principal_id)
+            self._auth.update_privileges(principal_id, frozenset(set(principal.privileges) | set(privileges)))
+        except PermissionError:
+            self._auth.add_principal(
+                PrincipalRecord(
+                    principal_id=principal_id,
+                    password="provisioned-secret",
+                    privileges=frozenset(privileges),
+                    salt=os.urandom(16),
+                )
+            )
+        await self._persist_principal(principal_id)
+        await self._audit("security", "acl_entry_added", principal_id, {"privileges": sorted(privileges)})
+
+    async def add_acl_role_assignment(self, principal_id: str, role_id: str) -> None:
+        try:
+            self._auth.add_role_to_principal(principal_id, role_id)
+        except PermissionError:
+            self._auth.add_principal(
+                PrincipalRecord(
+                    principal_id=principal_id,
+                    password="provisioned-secret",
+                    privileges=frozenset(),
+                    roles=frozenset({role_id}),
+                    salt=os.urandom(16),
+                )
+            )
+        await self._audit("security", "acl_role_assigned", principal_id, {"role_id": role_id})
+
+    async def delete_acl_entry(self, principal_id: str, *, break_glass: bool = False) -> None:
+        self._auth.remove_principal(principal_id, break_glass=break_glass)
+        await self._audit("security", "acl_entry_deleted", principal_id, {"break_glass": break_glass})
+
+    def set_max_sessions(self, max_sessions: int) -> None:
+        self._max_sessions = max(1, int(max_sessions))
+
+    def get_max_sessions(self) -> int:
+        return self._max_sessions
+
+    def set_session_ping_settings(
+        self,
+        ping_interval: int,
+        ping_response_timeout: int,
+        ping_maximum_failures: int,
+        ping_retry_interval: int,
+    ) -> None:
+        self._session_ping_settings = {
+            "ping_interval": max(1, int(ping_interval)),
+            "ping_response_timeout": max(1, int(ping_response_timeout)),
+            "ping_maximum_failures": max(1, int(ping_maximum_failures)),
+            "ping_retry_interval": max(1, int(ping_retry_interval)),
+        }
+
+    def get_session_ping_settings(self) -> dict[str, int]:
+        return dict(self._session_ping_settings)
 
     def get_security_diagnostics(self) -> dict[str, object]:
         return self._auth.diagnostics()
@@ -260,6 +367,7 @@ class Phase1Simulator:
     async def change_acl_password_hash(self, principal_id: str, salt: bytes, acl_password_hash: bytes) -> None:
         new_password = acl_password_hash.hex()
         principal = self._auth.set_password(principal_id, new_password)
+        await self._persist_principal(principal_id)
         await self._audit(
             "security",
             "acl_password_hash_rotated",
@@ -277,7 +385,7 @@ class Phase1Simulator:
         await self._audit("security", "acl_principal_removed", principal_id, {"break_glass": break_glass})
 
     def list_active_sessions(self) -> list[SessionRecord]:
-        return list(self._sessions.values())
+        return [session for session in self._sessions.values() if session.status == "established"]
 
     def get_session(self, session_id: str) -> SessionRecord:
         session = self._sessions.get(session_id)
@@ -287,12 +395,16 @@ class Phase1Simulator:
 
     async def _create_session(self, principal: PrincipalRecord, consumer_endpoint: str | None = None) -> SessionRecord:
         await self._close_existing_sessions_for_principal(principal.principal_id, self.model.equipment_name)
+        established_count = sum(1 for session in self._sessions.values() if session.status == "established")
+        if established_count >= self._max_sessions:
+            raise PermissionError("maximum session count reached")
         session = SessionRecord(
             session_id=str(uuid.uuid4()),
             principal_id=principal.principal_id,
             equipment_name=self.model.equipment_name,
             established_at=datetime.now(UTC),
             consumer_endpoint=consumer_endpoint,
+            status="established",
         )
         self._sessions[session.session_id] = session
         await self.persistence.save_session_snapshot(
@@ -300,6 +412,9 @@ class Phase1Simulator:
                 session_id=session.session_id,
                 principal_id=session.principal_id,
                 equipment_name=session.equipment_name,
+                status="active",
+                created_at=session.established_at.isoformat(),
+                consumer_endpoint=session.consumer_endpoint,
             )
         )
         await self._audit("session", "established", principal.principal_id, {"session_id_redacted": _redact(session.session_id)})
@@ -314,7 +429,21 @@ class Phase1Simulator:
         for session in existing_sessions:
             owned_active = [p for p in self._plans.values() if p.owner_session_id == session.session_id and p.active]
             for plan in owned_active:
-                await self.deactivate_plan(session.session_id, plan.plan_id)
+                task = self._generator_tasks.pop(plan.plan_id, None)
+                if task:
+                    await self._cancel_task(task)
+                self._plans[plan.plan_id] = PlanRecord(**{**plan.__dict__, "active": False})
+                await self.persistence.save_plan_snapshot(
+                    PlanSnapshot(
+                        plan_id=plan.plan_id,
+                        plan_name=plan.plan_name,
+                        equipment_name=plan.equipment_name,
+                        active=False,
+                        parameters=",".join(plan.parameters),
+                        sampling_interval=plan.sampling_interval_seconds,
+                        owner_session_id=plan.owner_session_id,
+                    )
+                )
             self._sessions.pop(session.session_id, None)
             await self._audit(
                 "session",
@@ -323,13 +452,41 @@ class Phase1Simulator:
                 {"session_id_redacted": _redact(session.session_id), "reason": "superseded"},
             )
 
-    async def close_session(self, session_id: str) -> None:
-        session = self._require_session(session_id, "session.close.self")
+    async def close_session(self, session_id: str, caller_session_id: str | None = None) -> None:
+        session = self._sessions.get(session_id)
+        if session is None:
+            raise PermissionError("unknown or closed session")
+        if caller_session_id is not None:
+            caller = self._sessions.get(caller_session_id)
+            if caller is None:
+                raise PermissionError("caller session is unknown or closed")
+            caller_principal = self._auth.get_principal(caller.principal_id)
+            if caller_session_id == session_id:
+                self._auth.require(caller_principal, "session.close.self")
+            else:
+                self._auth.require(caller_principal, "session.close.any")
+        else:
+            principal = self._auth.get_principal(session.principal_id)
+            self._auth.require(principal, "session.close.self")
         # Cascade: deactivate all active plans owned by this session before removing it,
         # so generator tasks stop and DCPDeactivated notifications are published.
         owned_active = [p for p in self._plans.values() if p.owner_session_id == session_id and p.active]
         for plan in owned_active:
-            await self.deactivate_plan(session_id, plan.plan_id)
+            task = self._generator_tasks.pop(plan.plan_id, None)
+            if task:
+                await self._cancel_task(task)
+            self._plans[plan.plan_id] = PlanRecord(**{**plan.__dict__, "active": False})
+            await self.persistence.save_plan_snapshot(
+                PlanSnapshot(
+                    plan_id=plan.plan_id,
+                    plan_name=plan.plan_name,
+                    equipment_name=plan.equipment_name,
+                    active=False,
+                    parameters=",".join(plan.parameters),
+                    sampling_interval=plan.sampling_interval_seconds,
+                    owner_session_id=plan.owner_session_id,
+                )
+            )
         self._sessions.pop(session.session_id, None)
         await self._audit("session", "closed", session.principal_id, {"session_id_redacted": _redact(session.session_id)})
 
@@ -358,12 +515,33 @@ class Phase1Simulator:
         plan_name: str,
         parameters: tuple[str, ...] = DEFAULT_PARAMETERS,
         sampling_interval_seconds: float = 1.0,
+        events: tuple[str, ...] = (),
+        exceptions: tuple[str, ...] = (),
+        trigger_type: str = "time_frequency",
+        trigger_event_name: str = "",
+        trigger_window_seconds: float = 0.0,
     ) -> PlanRecord:
         session = self._require_session(session_id, "dcp.define")
+        # Plan name must be unique within the same session.
+        for existing in self._plans.values():
+            if existing.owner_session_id == session_id and existing.plan_name == plan_name:
+                raise ValueError(f"plan name '{plan_name}' already exists for this session")
         known_parameters = {parameter.name for parameter in self.model.parameters}
         unknown = sorted(set(parameters) - known_parameters)
         if unknown:
             raise ValueError(f"unknown parameters: {', '.join(unknown)}")
+        known_events = set(self.model.simple_events)
+        unknown_events = sorted(set(events) - known_events)
+        if unknown_events:
+            raise ValueError(f"unknown events: {', '.join(unknown_events)}")
+        known_exceptions = set(self.model.exceptions)
+        unknown_exc = sorted(set(exceptions) - known_exceptions)
+        if unknown_exc:
+            raise ValueError(f"unknown exceptions: {', '.join(unknown_exc)}")
+        # Register asyncio.Event for event-based/composite triggers
+        if trigger_type in {"event_based", "composite"} and trigger_event_name:
+            if trigger_event_name not in self._trigger_events:
+                self._trigger_events[trigger_event_name] = asyncio.Event()
         plan = PlanRecord(
             plan_id=str(uuid.uuid4()),
             plan_name=plan_name,
@@ -371,6 +549,11 @@ class Phase1Simulator:
             parameters=tuple(parameters),
             sampling_interval_seconds=sampling_interval_seconds,
             owner_session_id=session.session_id,
+            events=events or ("CycleCompleted",),
+            exceptions=exceptions or ("HeadTemperatureHigh",),
+            trigger_type=trigger_type,
+            trigger_event_name=trigger_event_name,
+            trigger_window_seconds=trigger_window_seconds,
         )
         self._plans[plan.plan_id] = plan
         await self.persistence.save_plan_snapshot(
@@ -401,7 +584,7 @@ class Phase1Simulator:
 
     async def activate_plan(self, session_id: str, plan_id: str) -> PlanRecord:
         self._require_session(session_id, "dcp.activate")
-        plan = self._require_plan(plan_id)
+        plan = self._require_plan(plan_id, owner_session_id=session_id)
         active_plan = PlanRecord(**{**plan.__dict__, "active": True})
         self._plans[plan_id] = active_plan
         await self.persistence.save_plan_snapshot(
@@ -431,11 +614,18 @@ class Phase1Simulator:
         )
         if plan_id not in self._generator_tasks:
             self._generator_tasks[plan_id] = asyncio.create_task(self._generate_for_plan(active_plan))
+        # Hibernate new plan if active plan count exceeds performance threshold
+        currently_active = sum(
+            1 for p in self._plans.values()
+            if p.active and p.consumer_status not in {"hibernated", "failed"}
+        )
+        if currently_active > self._performance_threshold:
+            await self.hibernate_plan(plan_id)
         return active_plan
 
     async def deactivate_plan(self, session_id: str, plan_id: str) -> None:
         self._require_session(session_id, "dcp.deactivate")
-        plan = self._require_plan(plan_id)
+        plan = self._require_plan(plan_id, owner_session_id=session_id)
         self._plans[plan_id] = PlanRecord(**{**plan.__dict__, "active": False})
         await self.persistence.save_plan_snapshot(
             PlanSnapshot(
@@ -452,8 +642,15 @@ class Phase1Simulator:
         await self._audit("dcp", "deactivated", session.principal_id if session else None, {"plan_id_redacted": _redact(plan.plan_id)})
         task = self._generator_tasks.pop(plan_id, None)
         if task:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            await self._cancel_task(task)
+        self._hibernated_plans.discard(plan_id)
+        # Resume one hibernated plan if performance pressure drops below threshold
+        active_count = sum(
+            1 for p in self._plans.values()
+            if p.active and p.consumer_status not in {"hibernated", "failed"}
+        )
+        if active_count < self._performance_threshold:
+            await self.resume_from_hibernation()
         await self._publish(
             GeneratedRecord(
                 kind="notification",
@@ -469,7 +666,7 @@ class Phase1Simulator:
 
     async def delete_plan(self, session_id: str, plan_id: str) -> None:
         self._require_session(session_id, "dcp.delete")
-        plan = self._require_plan(plan_id)
+        plan = self._require_plan(plan_id, owner_session_id=session_id)
         if plan.active:
             await self.deactivate_plan(session_id, plan_id)
         self._plans.pop(plan_id, None)
@@ -490,11 +687,26 @@ class Phase1Simulator:
 
     async def get_plan_definition(self, session_id: str, plan_id: str) -> PlanRecord:
         self._require_session(session_id, "dcp.read")
-        return self._require_plan(plan_id)
+        return self._require_plan(plan_id, owner_session_id=session_id)
 
-    async def get_parameter_values(self, session_id: str) -> dict[str, float]:
+    async def get_parameter_values(
+        self,
+        session_id: str,
+        parameter_names: tuple[str, ...] | None = None,
+    ) -> dict[str, object]:
         self._require_session(session_id, "data.read.current")
-        return {parameter.name: parameter.nominal for parameter in self.model.parameters}
+        result: dict[str, object] = {}
+        now_ns = time.monotonic_ns()
+        for parameter in self.model.parameters:
+            if parameter_names is not None and parameter.name not in parameter_names:
+                continue
+            # Simulate a small measurement jitter around nominal value.
+            if isinstance(parameter.nominal, (int, float)) and parameter.nominal != 0:
+                jitter_pct = ((now_ns ^ hash(parameter.name)) % 2001 - 1000) / 100000
+                result[parameter.name] = parameter.nominal * (1.0 + jitter_pct)
+            else:
+                result[parameter.name] = parameter.nominal
+        return result
 
     async def get_current_set_exceptions(self, session_id: str) -> list[dict[str, str]]:
         self._require_session(session_id, "data.read.current")
@@ -507,11 +719,11 @@ class Phase1Simulator:
 
     async def list_defined_plans(self, session_id: str) -> list[str]:
         self._require_session(session_id, "dcp.read")
-        return list(self._plans)
+        return [plan_id for plan_id, plan in self._plans.items() if plan.owner_session_id == session_id]
 
     async def list_active_plans(self, session_id: str) -> list[str]:
         self._require_session(session_id, "dcp.read")
-        return [plan_id for plan_id, plan in self._plans.items() if plan.active]
+        return [plan_id for plan_id, plan in self._plans.items() if plan.active and plan.owner_session_id == session_id]
 
     async def initialize(self) -> None:
         """Restore persisted sessions and plans on startup (SQLite persistence only)."""
@@ -520,11 +732,14 @@ class Phase1Simulator:
         if hasattr(self.persistence, "restore_sessions"):
             for snapshot, status in await self.persistence.restore_sessions():
                 if status == "active":
+                    if hasattr(self.persistence, "mark_session_frozen"):
+                        await self.persistence.mark_session_frozen(snapshot.session_id)
                     session = SessionRecord(
                         session_id=snapshot.session_id,
                         principal_id=snapshot.principal_id,
                         equipment_name=snapshot.equipment_name,
                         established_at=datetime.now(UTC),
+                        status="frozen",
                     )
                     self._sessions[session.session_id] = session
         if hasattr(self.persistence, "restore_plans"):
@@ -540,6 +755,30 @@ class Phase1Simulator:
                     active=False,
                 )
                 self._plans[plan.plan_id] = plan
+        if hasattr(self.persistence, "restore_principals"):
+            stored = await self.persistence.restore_principals()
+            for p in stored:
+                try:
+                    existing = self._auth.get_principal(p["principal_id"])
+                    # Sync persisted state: failed_attempts, locked_out, password_hash
+                    existing.failed_attempts = p["failed_attempts"]
+                    existing.locked_out = p["locked_out"]
+                    if p["password_hash"]:
+                        existing.password = p["password_hash"]
+                    if p["salt"]:
+                        existing.salt = p["salt"]
+                except PermissionError:
+                    # Principal not in defaults — add it from persisted state
+                    self._auth.add_principal(
+                        PrincipalRecord(
+                            principal_id=p["principal_id"],
+                            password=p["password_hash"],
+                            privileges=p["privileges"],
+                            salt=p["salt"],
+                            failed_attempts=p["failed_attempts"],
+                            locked_out=p["locked_out"],
+                        )
+                    )
 
     async def mark_session_disconnected(self, session_id: str, grace_seconds: float = 30.0) -> None:
         """Mark a session as disconnected; close it after grace_seconds unless reconnected."""
@@ -552,6 +791,17 @@ class Phase1Simulator:
             self._deferred_session_close(session_id, grace_seconds)
         )
         session = self._sessions[session_id]
+        self._sessions[session_id] = dataclasses.replace(session, status="disconnected")
+        await self.persistence.save_session_snapshot(
+            SessionSnapshot(
+                session_id=session.session_id,
+                principal_id=session.principal_id,
+                equipment_name=session.equipment_name,
+                status="disconnected",
+                created_at=session.established_at.isoformat(),
+                consumer_endpoint=session.consumer_endpoint,
+            )
+        )
         await self._audit("session", "stream_disconnected", session.principal_id,
                           {"session_id_redacted": _redact(session_id), "grace_seconds": grace_seconds})
 
@@ -560,6 +810,19 @@ class Phase1Simulator:
         task = self._pending_disconnects.pop(session_id, None)
         if task:
             task.cancel()
+        session = self._sessions.get(session_id)
+        if session is not None and session.status in {"disconnected", "frozen"}:
+            self._sessions[session_id] = dataclasses.replace(session, status="established")
+            await self.persistence.save_session_snapshot(
+                SessionSnapshot(
+                    session_id=session.session_id,
+                    principal_id=session.principal_id,
+                    equipment_name=session.equipment_name,
+                    status="active",
+                    created_at=session.established_at.isoformat(),
+                    consumer_endpoint=session.consumer_endpoint,
+                )
+            )
 
     async def _deferred_session_close(self, session_id: str, grace_seconds: float) -> None:
         try:
@@ -578,8 +841,7 @@ class Phase1Simulator:
         for plan in owned_active:
             task = self._generator_tasks.pop(plan.plan_id, None)
             if task:
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+                await self._cancel_task(task)
             self._plans[plan.plan_id] = PlanRecord(**{**plan.__dict__, "active": False})
             await self.persistence.save_plan_snapshot(
                 PlanSnapshot(
@@ -592,13 +854,28 @@ class Phase1Simulator:
                     owner_session_id=plan.owner_session_id,
                 )
             )
+        await self.persistence.save_session_snapshot(
+            SessionSnapshot(
+                session_id=session.session_id,
+                principal_id=session.principal_id,
+                equipment_name=session.equipment_name,
+                status="closed",
+                created_at=session.established_at.isoformat(),
+            )
+        )
         await self._audit("session", "closed_after_grace_period", session.principal_id,
                           {"session_id_redacted": _redact(session_id)})
 
     async def shutdown(self) -> None:
-        for task in self._pending_disconnects.values():
+        pending_disconnects = list(self._pending_disconnects.values())
+        for task in pending_disconnects:
             task.cancel()
         self._pending_disconnects.clear()
+        for closer in list(self._consumer_closers.values()):
+            closer()
+        self._consumer_closers.clear()
+        self._consumers.clear()
+        self._buffering_consumers.clear()
         tasks = list(self._generator_tasks.values())
         self._generator_tasks.clear()
         for task in tasks:
@@ -606,114 +883,297 @@ class Phase1Simulator:
         if self._scenario_tick_task is not None:
             self._scenario_tick_task.cancel()
             self._scenario_tick_task = None
+        if pending_disconnects:
+            try:
+                await asyncio.gather(*pending_disconnects, return_exceptions=True)
+            except (ValueError, RuntimeError):
+                pass
         if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            except (ValueError, RuntimeError):
+                pass
+
+    async def suspend_plan_consumer(self, plan_id: str) -> None:
+        """Mark a plan's consumer as suspended (temporarily unreachable)."""
+        plan = self._plans.get(plan_id)
+        if plan is None:
+            return
+        if plan.consumer_status == "suspended":
+            return
+        self._plans[plan_id] = dataclasses.replace(plan, consumer_status="suspended")
+        await self._publish(
+            GeneratedRecord(
+                kind="notification",
+                equipment_name=plan.equipment_name,
+                plan_id=plan.plan_id,
+                name="ConsumerUnreachable",
+                value=plan.plan_name,
+                equipment_time=self._now(),
+                sequence=self._next_sequence(),
+                attributes={"plan_name": plan.plan_name, "reason": "stream_failure"},
+            )
+        )
+
+    async def resume_plan_consumer(self, plan_id: str) -> None:
+        """Mark a plan's consumer as active again after successful reconnect."""
+        plan = self._plans.get(plan_id)
+        if plan is None or plan.consumer_status != "suspended":
+            return
+        self._plans[plan_id] = dataclasses.replace(plan, consumer_status="active")
+
+    async def auto_deactivate_plan_on_consumer_timeout(self, plan_id: str) -> None:
+        """Auto-deactivate a plan after its consumer reconnect window expires."""
+        plan = self._plans.get(plan_id)
+        if plan is None or not plan.active:
+            return
+        # Find the owner session
+        owner_session = self._sessions.get(plan.owner_session_id)
+        if owner_session is None:
+            return
+        # Use internal close instead of privilege-checked deactivation
+        task = self._generator_tasks.pop(plan_id, None)
+        if task:
+            await self._cancel_task(task)
+        self._hibernated_plans.discard(plan_id)
+        self._plans[plan_id] = dataclasses.replace(plan, active=False, consumer_status="failed")
+        await self.persistence.save_plan_snapshot(
+            PlanSnapshot(
+                plan_id=plan.plan_id,
+                plan_name=plan.plan_name,
+                equipment_name=plan.equipment_name,
+                active=False,
+                parameters=",".join(plan.parameters),
+                sampling_interval=plan.sampling_interval_seconds,
+                owner_session_id=plan.owner_session_id,
+            )
+        )
+        await self._audit("dcp", "auto_deactivated_consumer_timeout", None, {"plan_id_redacted": _redact(plan_id)})
+        await self._publish(
+            GeneratedRecord(
+                kind="notification",
+                equipment_name=plan.equipment_name,
+                plan_id=plan.plan_id,
+                name="DCPDeactivated",
+                value=plan.plan_name,
+                equipment_time=self._now(),
+                sequence=self._next_sequence(),
+                attributes={"plan_name": plan.plan_name, "reason": "consumer_timeout"},
+            )
+        )
+
+    async def hibernate_plan(self, plan_id: str) -> None:
+        """Move an active plan into HIBERNATED state due to resource pressure."""
+        plan = self._plans.get(plan_id)
+        if plan is None or not plan.active:
+            return
+        task = self._generator_tasks.pop(plan_id, None)
+        if task:
+            await self._cancel_task(task)
+        self._hibernated_plans.add(plan_id)
+        self._plans[plan_id] = dataclasses.replace(plan, consumer_status="hibernated")
+        await self._publish(
+            GeneratedRecord(
+                kind="notification",
+                equipment_name=plan.equipment_name,
+                plan_id=plan.plan_id,
+                name="DCPHibernated",
+                value=plan.plan_name,
+                equipment_time=self._now(),
+                sequence=self._next_sequence(),
+                attributes={"plan_name": plan.plan_name, "reason": "performance_threshold"},
+            )
+        )
+
+    async def resume_from_hibernation(self) -> None:
+        """Resume the oldest hibernated plan when resource pressure drops."""
+        if not self._hibernated_plans:
+            return
+        plan_id = next(iter(self._hibernated_plans))
+        self._hibernated_plans.discard(plan_id)
+        plan = self._plans.get(plan_id)
+        if plan is None or not plan.active:
+            return
+        self._plans[plan_id] = dataclasses.replace(plan, consumer_status="active")
+        if plan_id not in self._generator_tasks:
+            self._generator_tasks[plan_id] = asyncio.create_task(self._generate_for_plan(plan))
+
+    async def _cancel_task(self, task: asyncio.Task) -> None:
+        """Cancel a task, tolerating cross-event-loop scenarios (Python 3.14+)."""
+        task.cancel()
+        try:
+            await asyncio.gather(task, return_exceptions=True)
+        except (ValueError, RuntimeError):
+            pass  # task belongs to a different event loop (e.g., gRPC thread)
+
+    async def _persist_principal(self, principal_id: str) -> None:
+        """Write current in-memory principal state to SQLite when available."""
+        if not hasattr(self.persistence, "save_principal"):
+            return
+        try:
+            principal = self._auth.get_principal(principal_id)
+        except PermissionError:
+            return
+        salt_str = principal.salt.hex() if isinstance(principal.salt, bytes) and principal.salt else ""
+        await self.persistence.save_principal(
+            principal_id=principal.principal_id,
+            password_hash=principal.password,
+            salt=salt_str,
+            privileges=principal.privileges,
+            failed_attempts=principal.failed_attempts,
+            locked_out=principal.locked_out,
+        )
 
     def _require_session(self, session_id: str, privilege: str) -> SessionRecord:
         session = self._sessions.get(session_id)
         if session is None:
             raise PermissionError("unknown or closed session")
+        if session.status != "established":
+            raise PermissionError(f"session is {session.status}")
         principal = self._auth.get_principal(session.principal_id)
         self._auth.require(principal, privilege)
         return session
 
-    def _require_plan(self, plan_id: str) -> PlanRecord:
+    def _require_plan(self, plan_id: str, owner_session_id: str | None = None) -> PlanRecord:
         plan = self._plans.get(plan_id)
         if plan is None:
             raise KeyError(f"unknown DCP plan: {plan_id}")
+        if owner_session_id is not None and plan.owner_session_id != owner_session_id:
+            raise PermissionError("DCP plan is owned by another session")
         return plan
 
     async def _generate_for_plan(self, plan: PlanRecord) -> None:
         tick = 0
+        trigger_event: asyncio.Event | None = None
+        if plan.trigger_type in {"event_based", "composite"} and plan.trigger_event_name:
+            trigger_event = self._trigger_events.get(plan.trigger_event_name)
+
+        async def _do_tick() -> None:
+            nonlocal tick
+            tick += 1
+
+            # Collect scenario-emitted events/exceptions (advance once per tick)
+            scenario_emitted: list[dict] = []
+            first_param = plan.parameters[0] if plan.parameters else None
+            if first_param is not None:
+                if self._scenario_tick_task is None and self._scenario_engine.get_active_scenario() is not None:
+                    scenario_emitted = self._scenario_engine.advance_tick(plan.sampling_interval_seconds)
+                else:
+                    result = self._scenario_engine.apply_to_plan_generator(
+                        first_param, tick, plan.sampling_interval_seconds
+                    )
+                    scenario_emitted = result.get("emitted", [])
+
+            # Publish data records (scenario-driven or sinusoidal fallback)
+            for parameter_name in plan.parameters:
+                await self._publish(self._make_data_record(plan, parameter_name, tick))
+
+            # Publish scenario-emitted events and exceptions
+            mfg_attrs = self._scenario_engine.get_mfg_attributes()
+            for emitted in scenario_emitted:
+                kind = emitted.get("kind", "event")
+                name = emitted.get("name", "")
+                value = emitted.get("value", None)
+                attrs: dict[str, object] = {
+                    "plan_name": plan.plan_name,
+                    **mfg_attrs,
+                    **emitted.get("attributes", {}),
+                }
+                await self._publish(
+                    GeneratedRecord(
+                        kind=kind,
+                        equipment_name=plan.equipment_name,
+                        plan_id=plan.plan_id,
+                        name=name,
+                        value=value,
+                        equipment_time=self._now(),
+                        sequence=self._next_sequence(),
+                        attributes=attrs,
+                    )
+                )
+
+            # Legacy CycleCompleted event when no scenario is running (backward compat)
+            active_scenario = self._scenario_engine.get_active_scenario()
+            if active_scenario is None and "CycleCompleted" in plan.events:
+                await self._publish(
+                    GeneratedRecord(
+                        kind="event",
+                        equipment_name=plan.equipment_name,
+                        plan_id=plan.plan_id,
+                        name="CycleCompleted",
+                        value=f"cycle-{tick}",
+                        equipment_time=self._now(),
+                        sequence=self._next_sequence(),
+                        attributes={"description": "Phase 1 simulated cycle completed"},
+                    )
+                )
+
+            # Legacy HeadTemperatureHigh exception when no scenario is running
+            if active_scenario is None and "HeadTemperatureHigh" in plan.exceptions:
+                if tick == 1 or tick % 5 == 0:
+                    await self._publish(
+                        GeneratedRecord(
+                            kind="exception",
+                            equipment_name=plan.equipment_name,
+                            plan_id=plan.plan_id,
+                            name="HeadTemperatureHigh",
+                            value=True,
+                            equipment_time=self._now(),
+                            sequence=self._next_sequence(),
+                            attributes={"severity": "warning", "state": "set"},
+                        )
+                    )
+                elif tick % 5 == 2:
+                    await self._publish(
+                        GeneratedRecord(
+                            kind="exception",
+                            equipment_name=plan.equipment_name,
+                            plan_id=plan.plan_id,
+                            name="HeadTemperatureHigh",
+                            value=False,
+                            equipment_time=self._now(),
+                            sequence=self._next_sequence(),
+                            attributes={"severity": "warning", "state": "cleared"},
+                        )
+                    )
+
         try:
             while True:
-                await asyncio.sleep(plan.sampling_interval_seconds)
-                tick += 1
+                if plan.trigger_type == "event_based" and trigger_event is not None:
+                    # Wait for trigger event, then sample for the configured window
+                    trigger_event.clear()
+                    await trigger_event.wait()
+                    window = plan.trigger_window_seconds or plan.sampling_interval_seconds
+                    loop = asyncio.get_running_loop()
+                    end_time = loop.time() + window
+                    while True:
+                        await _do_tick()
+                        remaining = end_time - loop.time()
+                        if remaining <= 0:
+                            break
+                        await asyncio.sleep(min(plan.sampling_interval_seconds, remaining))
 
-                # Phase 4: collect emitted scenario events/exceptions (advance happens once per tick)
-                scenario_emitted: list[dict] = []
-                first_param = plan.parameters[0] if plan.parameters else None
-                if first_param is not None:
-                    if self._scenario_tick_task is None and self._scenario_engine.get_active_scenario() is not None:
-                        scenario_emitted = self._scenario_engine.advance_tick(plan.sampling_interval_seconds)
-                    else:
-                        result = self._scenario_engine.apply_to_plan_generator(
-                            first_param, tick, plan.sampling_interval_seconds
-                        )
-                        scenario_emitted = result.get("emitted", [])
-
-                # Publish data records (scenario-driven values if available, else sinusoidal fallback)
-                for parameter_name in plan.parameters:
-                    await self._publish(self._make_data_record(plan, parameter_name, tick))
-
-                # Publish scenario-emitted events and exceptions
-                mfg_attrs = self._scenario_engine.get_mfg_attributes()
-                for emitted in scenario_emitted:
-                    kind = emitted.get("kind", "event")
-                    name = emitted.get("name", "")
-                    value = emitted.get("value", None)
-                    attrs: dict[str, object] = {
-                        "plan_name": plan.plan_name,
-                        **mfg_attrs,
-                        **emitted.get("attributes", {}),
-                    }
-                    await self._publish(
-                        GeneratedRecord(
-                            kind=kind,
-                            equipment_name=plan.equipment_name,
-                            plan_id=plan.plan_id,
-                            name=name,
-                            value=value,
-                            equipment_time=self._now(),
-                            sequence=self._next_sequence(),
-                            attributes=attrs,
-                        )
+                elif plan.trigger_type == "composite" and trigger_event is not None:
+                    # Race: fire on interval OR on trigger event (whichever comes first)
+                    sleep_task: asyncio.Task[None] = asyncio.create_task(
+                        asyncio.sleep(plan.sampling_interval_seconds)
                     )
-
-                # Legacy CycleCompleted event when no scenario is running (backward compat)
-                active_scenario = self._scenario_engine.get_active_scenario()
-                if active_scenario is None and "CycleCompleted" in plan.events:
-                    await self._publish(
-                        GeneratedRecord(
-                            kind="event",
-                            equipment_name=plan.equipment_name,
-                            plan_id=plan.plan_id,
-                            name="CycleCompleted",
-                            value=f"cycle-{tick}",
-                            equipment_time=self._now(),
-                            sequence=self._next_sequence(),
-                            attributes={"description": "Phase 1 simulated cycle completed"},
-                        )
+                    trigger_task: asyncio.Task[None] = asyncio.create_task(trigger_event.wait())
+                    done, pending = await asyncio.wait(
+                        [sleep_task, trigger_task], return_when=asyncio.FIRST_COMPLETED
                     )
+                    for t in pending:
+                        t.cancel()
+                        await asyncio.gather(t, return_exceptions=True)
+                    if trigger_task in done:
+                        trigger_event.clear()
+                    await _do_tick()
 
-                # Legacy HeadTemperatureHigh exception when no scenario is running
-                if active_scenario is None and "HeadTemperatureHigh" in plan.exceptions:
-                    if tick == 1 or tick % 5 == 0:
-                        await self._publish(
-                            GeneratedRecord(
-                                kind="exception",
-                                equipment_name=plan.equipment_name,
-                                plan_id=plan.plan_id,
-                                name="HeadTemperatureHigh",
-                                value=True,
-                                equipment_time=self._now(),
-                                sequence=self._next_sequence(),
-                                attributes={"severity": "warning", "state": "set"},
-                            )
-                        )
-                    elif tick % 5 == 2:
-                        await self._publish(
-                            GeneratedRecord(
-                                kind="exception",
-                                equipment_name=plan.equipment_name,
-                                plan_id=plan.plan_id,
-                                name="HeadTemperatureHigh",
-                                value=False,
-                                equipment_time=self._now(),
-                                sequence=self._next_sequence(),
-                                attributes={"severity": "warning", "state": "cleared"},
-                            )
-                        )
+                else:
+                    # Default: time-frequency sampling
+                    await asyncio.sleep(plan.sampling_interval_seconds)
+                    await _do_tick()
+
         except asyncio.CancelledError:
             raise
 
@@ -731,6 +1191,7 @@ class Phase1Simulator:
         # Build attributes with manufacturing context
         mfg_attrs = self._scenario_engine.get_mfg_attributes()
         attrs: dict[str, object] = {"plan_name": plan.plan_name, **mfg_attrs}
+        attrs["quality"] = "simulated"
 
         return GeneratedRecord(
             kind="data",
@@ -827,13 +1288,24 @@ class Phase1Simulator:
         ]
 
     async def _publish(self, record: GeneratedRecord) -> None:
-        if "record_id" not in record.attributes:
-            record = dataclasses.replace(record, attributes={**record.attributes, "record_id": str(uuid.uuid4())})
+        attrs = dict(record.attributes)
+        attrs.setdefault("record_id", str(uuid.uuid4()))
+        attrs.setdefault("notification_id" if record.kind == "notification" else "report_id", attrs["record_id"])
+        attrs.setdefault("quality", "simulated")
+        attrs.setdefault("simulator_send_time", self._now())
+        if record.plan_id:
+            plan = self._plans.get(record.plan_id)
+            if plan is not None:
+                attrs.setdefault("session_id_hash", hashlib.sha256(plan.owner_session_id.encode("utf-8")).hexdigest())
+        record = dataclasses.replace(record, attributes=attrs)
         await self.persistence.save_generated_record(record)
         self._delivery_metrics["generated_records_total"] += 1
         for consumer in list(self._consumers.values()):
             await consumer(record)
             self._delivery_metrics["delivered_records_total"] += 1
+        # Trigger engine: notify event-based plan generators when a matching event fires
+        if record.kind == "event" and record.name in self._trigger_events:
+            self._trigger_events[record.name].set()
         # Buffer for disconnected consumers
         for key in list(self._buffering_consumers):
             buf = self._delivery_buffers.setdefault(key, [])
@@ -885,8 +1357,10 @@ class Phase1Simulator:
         generated_by_kind: dict[str, int] = {}
         for record in records:
             generated_by_kind[record.kind] = generated_by_kind.get(record.kind, 0) + 1
-        active_plans = sum(1 for plan in self._plans.values() if plan.active)
-        inactive_plans = len(self._plans) - active_plans
+        dcp_active = sum(1 for p in self._plans.values() if p.active and p.consumer_status == "active")
+        dcp_suspended = sum(1 for p in self._plans.values() if p.active and p.consumer_status == "suspended")
+        dcp_inactive = sum(1 for p in self._plans.values() if not p.active)
+        dcp_failed = sum(1 for p in self._plans.values() if p.consumer_status == "failed")
         profile_validation = self.security_profile.validate()
         return {
             "sessions": {
@@ -898,11 +1372,11 @@ class Phase1Simulator:
                 "denials_total": self._auth.metrics().get("authorization_denials_total", 0),
             },
             "dcp": {
-                "active": active_plans,
-                "inactive": inactive_plans,
-                "suspended": 0,
-                "hibernated": 0,
-                "failed": 0,
+                "active": dcp_active,
+                "inactive": dcp_inactive,
+                "suspended": dcp_suspended,
+                "hibernated": len(self._hibernated_plans),
+                "failed": dcp_failed,
             },
             "delivery": self.get_delivery_metrics(),
             "generated_records": {

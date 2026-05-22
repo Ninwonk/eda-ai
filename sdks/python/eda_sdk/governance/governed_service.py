@@ -970,31 +970,48 @@ class GovernedEdaService:
 
     async def define_plan(
         self,
-        plan_name_or_equipment_name: str,
-        parameters_or_plan_def: Any,
+        plan_name_or_equipment_name: str | None = None,
+        parameters_or_plan_def: Any = None,
         sampling_interval_seconds: float | None = None,
         *,
+        plan_name: str | None = None,
+        parameters: tuple[str, ...] | list[str] | None = None,
         equipment_name: str | None = None,
         caller: CallerIdentity | None = None,
         approval_token: ApprovalToken | str | None = None,
     ) -> Any:
-        if isinstance(parameters_or_plan_def, PlanDefinition):
+        # Support keyword-only form: define_plan(plan_name=..., parameters=..., ...)
+        if plan_name is not None and parameters is not None:
+            eq_name = equipment_name
+            resolved_params = tuple(parameters)
+            args = {
+                "plan_name": plan_name,
+                "parameters": list(resolved_params),
+                "sampling_interval_seconds": sampling_interval_seconds or 1.0,
+            }
+            invoke = lambda: self._sdk.define_plan(
+                plan_name=plan_name,
+                parameters=resolved_params,
+                sampling_interval_seconds=sampling_interval_seconds or 1.0,
+                equipment_name=eq_name,
+            )
+        elif isinstance(parameters_or_plan_def, PlanDefinition):
             eq_name = plan_name_or_equipment_name
             plan_def = parameters_or_plan_def
             args = {"plan_def": plan_def}
             invoke = lambda: self._sdk.define_plan(eq_name, plan_def)
         else:
             eq_name = equipment_name
-            plan_name = plan_name_or_equipment_name
-            parameters = tuple(parameters_or_plan_def)
+            resolved_name = plan_name_or_equipment_name
+            resolved_params = tuple(parameters_or_plan_def) if parameters_or_plan_def is not None else ()
             args = {
-                "plan_name": plan_name,
-                "parameters": list(parameters),
+                "plan_name": resolved_name,
+                "parameters": list(resolved_params),
                 "sampling_interval_seconds": sampling_interval_seconds or 1.0,
             }
             invoke = lambda: self._sdk.define_plan(
-                plan_name,
-                parameters,
+                resolved_name,
+                resolved_params,
                 sampling_interval_seconds or 1.0,
                 equipment_name=eq_name,
             )
@@ -1010,11 +1027,14 @@ class GovernedEdaService:
     async def activate_plan(
         self,
         equipment_name: str,
-        plan_id: str,
+        plan_id: str | None = None,
         *,
         caller: CallerIdentity | None = None,
         approval_token: ApprovalToken | str | None = None,
     ) -> Any:
+        if plan_id is None:
+            plan_id = equipment_name
+            equipment_name = self._sdk._require_single_equipment(None)
         return await self._call(
             "activate_plan",
             equipment_name,
@@ -1027,11 +1047,14 @@ class GovernedEdaService:
     async def deactivate_plan(
         self,
         equipment_name: str,
-        plan_id: str,
+        plan_id: str | None = None,
         *,
         caller: CallerIdentity | None = None,
         approval_token: ApprovalToken | str | None = None,
     ) -> Any:
+        if plan_id is None:
+            plan_id = equipment_name
+            equipment_name = self._sdk._require_single_equipment(None)
         return await self._call(
             "deactivate_plan",
             equipment_name,
@@ -1044,11 +1067,14 @@ class GovernedEdaService:
     async def delete_plan(
         self,
         equipment_name: str,
-        plan_id: str,
+        plan_id: str | None = None,
         *,
         caller: CallerIdentity | None = None,
         approval_token: ApprovalToken | str | None = None,
     ) -> Any:
+        if plan_id is None:
+            plan_id = equipment_name
+            equipment_name = self._sdk._require_single_equipment(None)
         return await self._call(
             "delete_plan",
             equipment_name,

@@ -28,7 +28,7 @@ parameters:
     drift_rate_per_tick: 0.05
     threshold: 2.0
     exception_name: "AlignmentDrift"
-  ParticleCount_Surface:
+  ParticleCountSurface:
     pattern: "static"
     value: 3.0
 exceptions:

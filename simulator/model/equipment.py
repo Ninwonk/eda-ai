@@ -55,71 +55,77 @@ def default_equipment_model() -> EquipmentModel:
          "E94 Control Job ID"),
         ("ControlJobCurrState",         "-",       0.0, "STRING", "",
          "E94 ControlJobState current state"),
+        ("ProcessJobId",                "-",       0.0, "STRING", "BondingModule",
+         "E40 Process Job ID"),
+        ("ProcessJobCurrState",         "-",       0.0, "STRING", "BondingModule",
+         "E40 ProcessJobState current state"),
+        ("ProcessJobPrevState",         "-",       0.0, "STRING", "BondingModule",
+         "E40 ProcessJobState previous state"),
 
         # ------------------------------------------------------------------ #
         # EFEM module-level  (E157)
         # ------------------------------------------------------------------ #
-        ("EFEM_ModuleProcessCurrState", "-",       0.0, "STRING", "EFEM",
+        ("EfemModuleProcessCurrState",  "-",       0.0, "STRING", "EFEM",
          "E157 EFEM ModuleProcessState current state"),
-        ("EFEM_RCID",                   "-",       0.0, "STRING", "EFEM",
+        ("EfemRcid",                    "-",       0.0, "STRING", "EFEM",
          "E157 Recipe/Command ID for EFEM"),
-        ("EFEM_StepID",                 "-",       0.0, "STRING", "EFEM",
+        ("EfemStepId",                  "-",       0.0, "STRING", "EFEM",
          "E157 Step ID for EFEM"),
 
         # ------------------------------------------------------------------ #
         # WaferLoadPort_1  (E87)
         # ------------------------------------------------------------------ #
-        ("LP1_WaferPresent",            "-",       0.0, "BOOLEAN", "EFEM/WaferLoadPort_1",
+        ("Lp1WaferPresent",             "-",       0.0, "BOOLEAN", "EFEM/WaferLoadPort_1",
          "Wafer present sensor at load port 1"),
-        ("LP1_FoupDocked",              "-",       0.0, "BOOLEAN", "EFEM/WaferLoadPort_1",
+        ("Lp1FoupDocked",               "-",       0.0, "BOOLEAN", "EFEM/WaferLoadPort_1",
          "FOUP docked at load port 1"),
-        ("LP1_SlotMap",                 "-",       0.0, "STRING",  "EFEM/WaferLoadPort_1",
+        ("Lp1SlotMap",                  "-",       0.0, "STRING",  "EFEM/WaferLoadPort_1",
          "Slot map string for load port 1"),
-        ("LP1_LoadPortTransferCurrState", "-",     0.0, "STRING",  "EFEM/WaferLoadPort_1",
+        ("Lp1LoadPortTransferCurrState", "-",      0.0, "STRING",  "EFEM/WaferLoadPort_1",
          "E87 LoadPortTransferState current state"),
-        ("LP1_AccessModeCurrState",     "-",       0.0, "STRING",  "EFEM/WaferLoadPort_1",
+        ("Lp1AccessModeCurrState",      "-",       0.0, "STRING",  "EFEM/WaferLoadPort_1",
          "E87 AccessModeState current state"),
 
         # ------------------------------------------------------------------ #
         # WaferLoadPort_2  (E87)
         # ------------------------------------------------------------------ #
-        ("LP2_WaferPresent",            "-",       0.0, "BOOLEAN", "EFEM/WaferLoadPort_2",
+        ("Lp2WaferPresent",             "-",       0.0, "BOOLEAN", "EFEM/WaferLoadPort_2",
          "Wafer present sensor at load port 2"),
-        ("LP2_FoupDocked",              "-",       0.0, "BOOLEAN", "EFEM/WaferLoadPort_2",
+        ("Lp2FoupDocked",               "-",       0.0, "BOOLEAN", "EFEM/WaferLoadPort_2",
          "FOUP docked at load port 2"),
-        ("LP2_SlotMap",                 "-",       0.0, "STRING",  "EFEM/WaferLoadPort_2",
+        ("Lp2SlotMap",                  "-",       0.0, "STRING",  "EFEM/WaferLoadPort_2",
          "Slot map string for load port 2"),
-        ("LP2_LoadPortTransferCurrState", "-",     0.0, "STRING",  "EFEM/WaferLoadPort_2",
+        ("Lp2LoadPortTransferCurrState", "-",      0.0, "STRING",  "EFEM/WaferLoadPort_2",
          "E87 LoadPortTransferState current state"),
-        ("LP2_AccessModeCurrState",     "-",       0.0, "STRING",  "EFEM/WaferLoadPort_2",
+        ("Lp2AccessModeCurrState",      "-",       0.0, "STRING",  "EFEM/WaferLoadPort_2",
          "E87 AccessModeState current state"),
 
         # ------------------------------------------------------------------ #
         # WaferLoadPort_3  (carrier wafers, E87)
         # ------------------------------------------------------------------ #
-        ("LP3_WaferPresent",            "-",       0.0, "BOOLEAN", "EFEM/WaferLoadPort_3",
+        ("Lp3WaferPresent",             "-",       0.0, "BOOLEAN", "EFEM/WaferLoadPort_3",
          "Wafer present sensor at load port 3 (carrier)"),
-        ("LP3_FoupDocked",              "-",       0.0, "BOOLEAN", "EFEM/WaferLoadPort_3",
+        ("Lp3FoupDocked",               "-",       0.0, "BOOLEAN", "EFEM/WaferLoadPort_3",
          "FOUP docked at load port 3 (carrier)"),
-        ("LP3_SlotMap",                 "-",       0.0, "STRING",  "EFEM/WaferLoadPort_3",
+        ("Lp3SlotMap",                  "-",       0.0, "STRING",  "EFEM/WaferLoadPort_3",
          "Slot map string for load port 3"),
-        ("LP3_LoadPortTransferCurrState", "-",     0.0, "STRING",  "EFEM/WaferLoadPort_3",
+        ("Lp3LoadPortTransferCurrState", "-",      0.0, "STRING",  "EFEM/WaferLoadPort_3",
          "E87 LoadPortTransferState current state"),
-        ("LP3_AccessModeCurrState",     "-",       0.0, "STRING",  "EFEM/WaferLoadPort_3",
+        ("Lp3AccessModeCurrState",      "-",       0.0, "STRING",  "EFEM/WaferLoadPort_3",
          "E87 AccessModeState current state"),
 
         # ------------------------------------------------------------------ #
         # AtmosphericRobot
         # ------------------------------------------------------------------ #
-        ("Robot_ArmExtend",             "mm",      0.0, "F8", "EFEM/AtmosphericRobot",
+        ("RobotArmExtend",              "mm",      0.0, "F8", "EFEM/AtmosphericRobot",
          "Robot arm extension position"),
-        ("Robot_ArmRotate",             "deg",     0.0, "F8", "EFEM/AtmosphericRobot",
+        ("RobotArmRotate",              "deg",     0.0, "F8", "EFEM/AtmosphericRobot",
          "Robot arm rotation angle"),
-        ("Robot_ArmZ",                  "mm",      0.0, "F8", "EFEM/AtmosphericRobot",
+        ("RobotArmZ",                   "mm",      0.0, "F8", "EFEM/AtmosphericRobot",
          "Robot arm Z-axis position"),
-        ("Robot_WaferPresent",          "-",       0.0, "BOOLEAN", "EFEM/AtmosphericRobot",
+        ("RobotWaferPresent",           "-",       0.0, "BOOLEAN", "EFEM/AtmosphericRobot",
          "Wafer present on robot end-effector"),
-        ("Robot_TransferCount",         "count",   0.0, "U4", "EFEM/AtmosphericRobot",
+        ("RobotTransferCount",          "count",   0.0, "U4", "EFEM/AtmosphericRobot",
          "Cumulative wafer transfer count"),
 
         # ------------------------------------------------------------------ #
@@ -133,17 +139,17 @@ def default_equipment_model() -> EquipmentModel:
         # ------------------------------------------------------------------ #
         # BondingModule module-level  (E157 / E40)
         # ------------------------------------------------------------------ #
-        ("BM_ModuleProcessCurrState",   "-",       0.0, "STRING", "BondingModule",
+        ("BmModuleProcessCurrState",    "-",       0.0, "STRING", "BondingModule",
          "E157 BondingModule ModuleProcessState current state"),
-        ("BM_RCID",                     "-",       0.0, "STRING", "BondingModule",
+        ("BmRcid",                      "-",       0.0, "STRING", "BondingModule",
          "E157 Recipe/Command ID for bonding module"),
-        ("BM_StepID",                   "-",       0.0, "STRING", "BondingModule",
+        ("BmStepId",                    "-",       0.0, "STRING", "BondingModule",
          "E157 Step ID for bonding module"),
-        ("BM_ProcessJobId",             "-",       0.0, "STRING", "BondingModule",
+        ("BmProcessJobId",              "-",       0.0, "STRING", "BondingModule",
          "E40 Process Job ID"),
-        ("BM_ProcessJobCurrState",      "-",       0.0, "STRING", "BondingModule",
+        ("BmProcessJobCurrState",       "-",       0.0, "STRING", "BondingModule",
          "E40 ProcessJobState current state"),
-        ("BM_ProcessJobPrevState",      "-",       0.0, "STRING", "BondingModule",
+        ("BmProcessJobPrevState",       "-",       0.0, "STRING", "BondingModule",
          "E40 ProcessJobState previous state"),
 
         # ------------------------------------------------------------------ #
@@ -157,25 +163,25 @@ def default_equipment_model() -> EquipmentModel:
          "Vacuum level at pick nozzle"),
         ("DieThickness",                "µm",     50.0, "F8", "BondingModule/DiePickAndPlace",
          "Measured die thickness"),
-        ("DieSize_X",                   "mm",      2.0, "F8", "BondingModule/DiePickAndPlace",
+        ("DieSizeX",                    "mm",      2.0, "F8", "BondingModule/DiePickAndPlace",
          "Die X dimension"),
-        ("DieSize_Y",                   "mm",      2.0, "F8", "BondingModule/DiePickAndPlace",
+        ("DieSizeY",                    "mm",      2.0, "F8", "BondingModule/DiePickAndPlace",
          "Die Y dimension"),
         ("PickCycleTime",               "sec",     0.8, "F8", "BondingModule/DiePickAndPlace",
          "Pick cycle time"),
-        ("DieShiftCompensation_X",      "µm",      0.0, "F8", "BondingModule/DiePickAndPlace",
+        ("DieShiftCompensationX",       "µm",      0.0, "F8", "BondingModule/DiePickAndPlace",
          "Die shift compensation in X direction"),
-        ("DieShiftCompensation_Y",      "µm",      0.0, "F8", "BondingModule/DiePickAndPlace",
+        ("DieShiftCompensationY",       "µm",      0.0, "F8", "BondingModule/DiePickAndPlace",
          "Die shift compensation in Y direction"),
 
         # ------------------------------------------------------------------ #
         # AlignmentSystem
         # ------------------------------------------------------------------ #
-        ("Alignment_X_Offset",          "µm",      0.0, "F8", "BondingModule/AlignmentSystem",
+        ("AlignmentXOffset",            "µm",      0.0, "F8", "BondingModule/AlignmentSystem",
          "Measured alignment offset in X"),
-        ("Alignment_Y_Offset",          "µm",      0.0, "F8", "BondingModule/AlignmentSystem",
+        ("AlignmentYOffset",            "µm",      0.0, "F8", "BondingModule/AlignmentSystem",
          "Measured alignment offset in Y"),
-        ("Alignment_Theta_Offset",      "µrad",    0.0, "F8", "BondingModule/AlignmentSystem",
+        ("AlignmentThetaOffset",        "µrad",    0.0, "F8", "BondingModule/AlignmentSystem",
          "Measured alignment theta offset"),
         ("AlignmentAccuracy",           "nm",      0.8, "F8", "BondingModule/AlignmentSystem",
          "Die-to-wafer alignment accuracy (3-sigma RMS)"),
@@ -195,7 +201,7 @@ def default_equipment_model() -> EquipmentModel:
          "Bond head tilt in X direction"),
         ("HeadTilt_Y",                  "µrad",    0.0, "F8", "BondingModule/BondHead",
          "Bond head tilt in Y direction"),
-        ("BondHead_Z_Position",         "µm",      0.0, "F8", "BondingModule/BondHead",
+        ("BondHeadZPosition",           "µm",      0.0, "F8", "BondingModule/BondHead",
          "Bond head Z-axis position"),
         ("HeadTemperature",             "°C",     42.0, "F8", "BondingModule/BondHead",
          "Bond head temperature"),
@@ -203,11 +209,11 @@ def default_equipment_model() -> EquipmentModel:
         # ------------------------------------------------------------------ #
         # BondStage
         # ------------------------------------------------------------------ #
-        ("Stage_X_Position",            "mm",      0.0, "F8", "BondingModule/BondStage",
+        ("StageXPosition",              "mm",      0.0, "F8", "BondingModule/BondStage",
          "Stage X-axis position"),
-        ("Stage_Y_Position",            "mm",      0.0, "F8", "BondingModule/BondStage",
+        ("StageYPosition",              "mm",      0.0, "F8", "BondingModule/BondStage",
          "Stage Y-axis position"),
-        ("Stage_Theta",                 "mrad",    0.0, "F8", "BondingModule/BondStage",
+        ("StageTheta",                  "mrad",    0.0, "F8", "BondingModule/BondStage",
          "Stage theta rotation"),
         ("ChuckVacuumLevel",            "kPa",   -90.0, "F8", "BondingModule/BondStage",
          "Chuck vacuum level"),
@@ -219,7 +225,7 @@ def default_equipment_model() -> EquipmentModel:
         # ------------------------------------------------------------------ #
         # PreBondInspection
         # ------------------------------------------------------------------ #
-        ("ParticleCount_Surface",       "count",   3.0, "U4", "BondingModule/PreBondInspection",
+        ("ParticleCountSurface",        "count",   3.0, "U4", "BondingModule/PreBondInspection",
          "Surface particle count from pre-bond inspection scan"),
         ("MaxParticleSize",             "nm",     50.0, "F8", "BondingModule/PreBondInspection",
          "Maximum particle size detected during inspection"),
@@ -244,6 +250,13 @@ def default_equipment_model() -> EquipmentModel:
         # generated dynamically by the scenario engine using E164 format)
         simple_events=(
             "CycleCompleted",
+            "WaferLoaded",
+            "WaferUnloaded",
+            "DiePickComplete",
+            "AlignmentComplete",
+            "BondComplete",
+            "PreBondInspectionComplete",
+            "RecipeChanged",
             "ProcessStarted",
             "ProcessCompleted",
             "InspectionCompleted",
@@ -254,6 +267,13 @@ def default_equipment_model() -> EquipmentModel:
         # Phase 5: full exception catalog
         exceptions=(
             "HeadTemperatureHigh",
+            "AlignmentOutOfTolerance",
+            "BondForceDeviation",
+            "ParticleContamination",
+            "DiePickFailure",
+            "ChuckVacuumLoss",
+            "HeadTiltExcessive",
+            "WaferTransferError",
             "AlignmentDrift",
             "BondForceHigh",
             "ParticleCritical",
@@ -303,6 +323,12 @@ def default_equipment_model() -> EquipmentModel:
         # Phase 5: per-node event assignments (event_id → subsystem_path or equipment_name)
         # Events not listed here default to the equipment root node.
         event_node_assignments=(
+            ("WaferLoaded",                 "EFEM/WaferLoadPort_1"),
+            ("WaferUnloaded",               "EFEM/WaferLoadPort_1"),
+            ("DiePickComplete",             "BondingModule/DiePickAndPlace"),
+            ("AlignmentComplete",           "BondingModule/AlignmentSystem"),
+            ("BondComplete",                "BondingModule/BondHead"),
+            ("PreBondInspectionComplete",   "BondingModule/PreBondInspection"),
             ("InspectionCompleted",        "BondingModule/PreBondInspection"),
             ("BondForceDeviationDetected", "BondingModule/BondHead"),
             ("AlignmentFailed",            "BondingModule/AlignmentSystem"),
@@ -311,6 +337,13 @@ def default_equipment_model() -> EquipmentModel:
         # Phase 5: per-node exception assignments (exception_id → subsystem_path)
         exception_node_assignments=(
             ("HeadTemperatureHigh",        "BondingModule/BondHead"),
+            ("AlignmentOutOfTolerance",    "BondingModule/AlignmentSystem"),
+            ("BondForceDeviation",         "BondingModule/BondHead"),
+            ("ParticleContamination",      "BondingModule/PreBondInspection"),
+            ("DiePickFailure",             "BondingModule/DiePickAndPlace"),
+            ("ChuckVacuumLoss",            "BondingModule/BondStage"),
+            ("HeadTiltExcessive",          "BondingModule/BondHead"),
+            ("WaferTransferError",         "EFEM/AtmosphericRobot"),
             ("AlignmentDrift",             "BondingModule/AlignmentSystem"),
             ("BondForceHigh",              "BondingModule/BondHead"),
             ("ParticleCritical",           "BondingModule/PreBondInspection"),

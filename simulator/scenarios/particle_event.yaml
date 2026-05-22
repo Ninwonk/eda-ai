@@ -27,7 +27,7 @@ parameters:
     nominal: 0.8
     step_size: 0.02
     seed: 456
-  ParticleCount_Surface:
+  ParticleCountSurface:
     pattern: "step"
     nominal: 3.0
     step_at_tick: 60
@@ -37,7 +37,7 @@ parameters:
 exceptions:
   ParticleCountHigh:
     severity: "alarm"
-    threshold_parameter: "ParticleCount_Surface"
+    threshold_parameter: "ParticleCountSurface"
     set_threshold: 30.0
     clear_threshold: 10.0
 timeline:

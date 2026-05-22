@@ -7,6 +7,7 @@ import threading
 
 import grpc
 
+from simulator.config.profiles import SecurityProfileConfig
 from simulator.services.e132_grpc import add_e132_servicers
 from simulator.services.e134_grpc import add_e134_management_servicer
 from simulator.services.e125_grpc import add_e125_servicers
@@ -31,8 +32,11 @@ class Phase1GrpcServer:
         bind_address = f"{self.host}:{self.port}"
         if profile.insecure_grpc:
             bound_port = self._server.add_insecure_port(bind_address)
+            channel_credentials = None
         else:
-            raise RuntimeError("secure gRPC runtime requires certificate files; Phase 5 simulator validates TLS semantics only")
+            server_credentials = _build_server_credentials(profile)
+            bound_port = self._server.add_secure_port(bind_address, server_credentials)
+            channel_credentials = _build_channel_credentials(profile)
         if bound_port == 0:
             raise RuntimeError(f"failed to bind gRPC server to {bind_address}")
         self.port = bound_port
@@ -42,6 +46,7 @@ class Phase1GrpcServer:
             self._server,
             self.simulator,
             run_coro=self.run_coroutine,
+            channel_credentials=channel_credentials,
         )
 
     @property
@@ -53,6 +58,10 @@ class Phase1GrpcServer:
 
     def stop(self, grace: float | None = 1.0) -> None:
         self._server.stop(grace).wait()
+        try:
+            self.run_coroutine(self.simulator.shutdown())
+        except Exception:
+            pass
         self._loop.call_soon_threadsafe(self._loop.stop)
         self._loop_thread.join(timeout=2)
 
@@ -62,3 +71,40 @@ class Phase1GrpcServer:
     def _run_loop(self) -> None:
         asyncio.set_event_loop(self._loop)
         self._loop.run_forever()
+
+
+def _build_server_credentials(profile: SecurityProfileConfig) -> grpc.ServerCredentials:
+    with open(profile.server_certificate_path, "rb") as f:  # type: ignore[arg-type]
+        certificate_chain = f.read()
+    with open(profile.server_private_key_path, "rb") as f:  # type: ignore[arg-type]
+        private_key = f.read()
+    root_certificates: bytes | None = None
+    if profile.mtls_enabled and profile.client_ca_path:
+        with open(profile.client_ca_path, "rb") as f:
+            root_certificates = f.read()
+    return grpc.ssl_server_credentials(
+        [(private_key, certificate_chain)],
+        root_certificates=root_certificates,
+        require_client_auth=profile.mtls_enabled,
+    )
+
+
+def _build_channel_credentials(profile: SecurityProfileConfig) -> grpc.ChannelCredentials | None:
+    if profile.insecure_grpc or not profile.server_certificate_path:
+        return None
+    root_certificates: bytes | None = None
+    private_key: bytes | None = None
+    certificate_chain: bytes | None = None
+    if profile.client_ca_path:
+        with open(profile.client_ca_path, "rb") as f:
+            root_certificates = f.read()
+    if profile.mtls_enabled and profile.server_private_key_path and profile.server_certificate_path:
+        with open(profile.server_private_key_path, "rb") as f:
+            private_key = f.read()
+        with open(profile.server_certificate_path, "rb") as f:
+            certificate_chain = f.read()
+    return grpc.ssl_channel_credentials(
+        root_certificates=root_certificates,
+        private_key=private_key,
+        certificate_chain=certificate_chain,
+    )

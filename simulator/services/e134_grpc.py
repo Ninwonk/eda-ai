@@ -21,6 +21,8 @@ GENERATED_DIR = Path(__file__).resolve().parents[2] / "protos" / "generated"
 if str(GENERATED_DIR) not in sys.path:
     sys.path.insert(0, str(GENERATED_DIR))
 
+import semi_e132_02_1225_pb2 as e132_pb2  # noqa: E402
+import semi_e132_02_1225_pb2_grpc as e132_session_grpc  # noqa: E402
 import semi_e134_02_1225_pb2 as e134_pb2  # noqa: E402
 import semi_e134_02_1225_pb2_grpc as e134_grpc  # noqa: E402
 import semi_e179_1225_pb2 as e179_pb2  # noqa: E402
@@ -31,12 +33,15 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
         self,
         simulator: Phase1Simulator,
         run_coro: Callable,
+        channel_credentials=None,
     ) -> None:
         self._simulator = simulator
         self._run_coro = run_coro
+        self._channel_credentials = channel_credentials
 
     def DefinePlan(self, request, context):
         session_id = self._require_session(context)
+        trigger_type, trigger_event_name, trigger_window = _trigger_spec_from_plan(request.new_plan)
         try:
             plan = self._run_coro(
                 self._simulator.define_plan(
@@ -44,29 +49,100 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
                     plan_name=request.new_plan.plan_name,
                     parameters=_parameters_from_plan(request.new_plan),
                     sampling_interval_seconds=_sampling_interval_from_plan(request.new_plan),
+                    events=_events_from_plan(request.new_plan),
+                    exceptions=_exceptions_from_plan(request.new_plan),
+                    trigger_type=trigger_type,
+                    trigger_event_name=trigger_event_name,
+                    trigger_window_seconds=trigger_window,
                 )
             )
             return e134_pb2.DefinePlanResponseType(plan_defined=_plan_defined(plan))
+        except PermissionError as exc:
+            return e134_pb2.DefinePlanResponseType(
+                unauthorized_operation_error=e132_pb2.UnauthorizedOperationType(
+                    description=str(exc),
+                )
+            )
+        except (ValueError, KeyError) as exc:
+            return e134_pb2.DefinePlanResponseType(
+                error=e179_pb2.ErrorType(source="E134", code=-1, description=str(exc))
+            )
         except Exception as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            return e134_pb2.DefinePlanResponseType(
+                error=e179_pb2.ErrorType(source="E134", code=-1, description=str(exc))
+            )
 
     def ActivatePlan(self, request, context):
         session_id = self._require_session(context)
         try:
-            plan = self._run_coro(self._simulator.activate_plan(session_id, request.plan_id))
             consumer_endpoint = self._simulator.get_session(session_id).consumer_endpoint
             if consumer_endpoint:
-                client = E134ConsumerPushClient(consumer_endpoint)
+                # Verify Consumer is reachable via ConfirmConnection before completing activation.
+                if not _probe_consumer_connection(
+                    consumer_endpoint,
+                    timeout=5.0,
+                    channel_credentials=self._channel_credentials,
+                ):
+                    context.abort(
+                        grpc.StatusCode.UNAVAILABLE,
+                        "Consumer endpoint unreachable; ConfirmConnection failed",
+                    )
+                    return e134_pb2.ActivatePlanResponseType()
+
+                plan_id = request.plan_id
+                run_coro = self._run_coro
+                simulator = self._simulator
+                channel_credentials = self._channel_credentials
+
+                def _on_consumer_failed() -> None:
+                    run_coro(simulator.auto_deactivate_plan_on_consumer_timeout(plan_id))
+
+                def _on_consumer_suspended() -> None:
+                    run_coro(simulator.suspend_plan_consumer(plan_id))
+
+                def _on_consumer_resumed() -> None:
+                    run_coro(simulator.resume_plan_consumer(plan_id))
+
+                client = E134ConsumerPushClient(
+                    consumer_endpoint,
+                    on_failed=_on_consumer_failed,
+                    on_suspended=_on_consumer_suspended,
+                    on_resumed=_on_consumer_resumed,
+                    channel_credentials=channel_credentials,
+                    reconnect_window_seconds=simulator._reconnect_window_seconds,
+                )
+                _owner_session_id = session_id
+                _sim = self._simulator
+
+                async def _session_filtered_push(record: GeneratedRecord) -> None:
+                    # Only deliver records whose DCP is owned by this session.
+                    if record.plan_id:
+                        owner = _sim.get_plan_owner_session(record.plan_id)
+                        if owner is not None and owner != _owner_session_id:
+                            return
+                    await client.push(record)
+
                 self._run_coro(
                     self._simulator.register_consumer(
-                        f"endpoint:{consumer_endpoint}", client.push, client.close
+                        f"endpoint:{consumer_endpoint}", _session_filtered_push, client.close
                     )
                 )
+            plan = self._run_coro(self._simulator.activate_plan(session_id, request.plan_id))
             return e134_pb2.ActivatePlanResponseType(activated_plan=_plan_activated(plan))
+        except PermissionError as exc:
+            return e134_pb2.ActivatePlanResponseType(
+                unauthorized_operation_error=e132_pb2.UnauthorizedOperationType(
+                    description=str(exc),
+                )
+            )
         except KeyError as exc:
-            context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
+            return e134_pb2.ActivatePlanResponseType(
+                no_such_plan_error=str(exc)
+            )
         except Exception as exc:
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            return e134_pb2.ActivatePlanResponseType(
+                error=e179_pb2.ErrorType(source="E134", code=-1, description=str(exc))
+            )
 
     def DeactivatePlan(self, request, context):
         session_id = self._require_session(context)
@@ -98,12 +174,23 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
             plan = self._run_coro(self._simulator.get_plan_definition(session_id, request.plan_id))
             return e134_pb2.GetPlanDefinitionResponseType(plan_definition=_plan_definition(plan))
         except KeyError as exc:
-            context.abort(grpc.StatusCode.NOT_FOUND, str(exc))
+            return e134_pb2.GetPlanDefinitionResponseType(
+                no_such_plan_error=str(exc)
+            )
 
     def GetParameterValues(self, request, context):
         session_id = self._require_session(context)
         try:
-            values = self._run_coro(self._simulator.get_parameter_values(session_id))
+            requested_names: tuple[str, ...] | None = None
+            if hasattr(request, "parameter_requests") and request.parameter_requests:
+                requested_names = tuple(
+                    pr.parameter_name
+                    for pr in request.parameter_requests
+                    if pr.parameter_name
+                )
+            values = self._run_coro(
+                self._simulator.get_parameter_values(session_id, parameter_names=requested_names)
+            )
             timestamp = Timestamp()
             timestamp.GetCurrentTime()
             return e134_pb2.GetParameterValuesResponseType(
@@ -139,30 +226,211 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
     # ------------------------------------------------------------------
 
     def DataCollectionUsageStream(self, request_iterator, context):
-        """Server-side streaming data collection — not yet implemented."""
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, "DataCollectionUsageStream not implemented")
+        session_id = self._require_session(context)
+        try:
+            self._simulator._require_session(session_id, "dcp.read")
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+            return
+        self._run_coro(asyncio.sleep(0))
+        out: queue.Queue = queue.Queue(maxsize=500)
+        key = f"client-data:{session_id}"
+
+        async def _capture(record: GeneratedRecord) -> None:
+            if record.kind == "notification":
+                return
+            # Route only records whose DCP is owned by this session to enforce the
+            # "owning E132 session / designated Consumer" routing boundary.
+            if record.plan_id:
+                owner = self._simulator.get_plan_owner_session(record.plan_id)
+                if owner is not None and owner != session_id:
+                    return
+            try:
+                out.put_nowait(e134_pb2.DataCollectionUsageStreamResponse(new_data=_new_data(record)))
+            except queue.Full:
+                pass
+
+        self._run_coro(self._simulator.register_consumer(key, _capture))
+        done = threading.Event()
+
+        def _drain() -> None:
+            try:
+                for _ in request_iterator:
+                    pass
+            except grpc.RpcError:
+                pass
+            done.set()
+
+        threading.Thread(target=_drain, daemon=True).start()
+        try:
+            while context.is_active() and not done.is_set():
+                try:
+                    yield out.get(timeout=1.0)
+                except queue.Empty:
+                    continue
+        finally:
+            self._run_coro(self._simulator.unregister_consumer(key))
 
     def DataCollectionNotificationUsageStream(self, request_iterator, context):
-        """Notification usage stream — not yet implemented."""
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, "DataCollectionNotificationUsageStream not implemented")
+        session_id = self._require_session(context)
+        try:
+            self._simulator._require_session(session_id, "dcp.read")
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+            return
+        out: queue.Queue = queue.Queue(maxsize=500)
+        key = f"client-notify:{session_id}"
+
+        async def _capture(record: GeneratedRecord) -> None:
+            if record.kind != "notification":
+                return
+            # Notifications for a DCP (defined/activated/deactivated/deleted) are only
+            # relevant to the session that owns the DCP.
+            if record.plan_id:
+                owner = self._simulator.get_plan_owner_session(record.plan_id)
+                if owner is not None and owner != session_id:
+                    return
+            response = _notification_response(record)
+            if response is None:
+                return
+            try:
+                out.put_nowait(response)
+            except queue.Full:
+                pass
+
+        self._run_coro(self._simulator.register_consumer(key, _capture))
+        done = threading.Event()
+
+        def _drain() -> None:
+            try:
+                for _ in request_iterator:
+                    pass
+            except grpc.RpcError:
+                pass
+            done.set()
+
+        threading.Thread(target=_drain, daemon=True).start()
+        try:
+            while context.is_active() and not done.is_set():
+                try:
+                    yield out.get(timeout=1.0)
+                except queue.Empty:
+                    continue
+        finally:
+            self._run_coro(self._simulator.unregister_consumer(key))
 
     def GetCurrentDateTime(self, request, context):
         """Return equipment wall-clock time."""
+        session_id = self._require_session(context)
+        try:
+            self._simulator._require_session(session_id, "data.read.current")
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
         timestamp = Timestamp()
         timestamp.GetCurrentTime()
-        return e134_pb2.GetCurrentDateTimeResponseType(current_date_time=timestamp)
+        return e134_pb2.GetCurrentDateTimeResponseType(current_time=timestamp)
 
     def GetCurrentPerformanceStatus(self, request, context):
-        """Return current performance status — stub."""
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, "GetCurrentPerformanceStatus not implemented")
+        session_id = self._require_session(context)
+        try:
+            active_plan_ids = self._run_coro(self._simulator.list_active_plans(session_id))
+            active_plans = [
+                _plan_activated(self._run_coro(self._simulator.get_plan_definition(session_id, plan_id)))
+                for plan_id in active_plan_ids
+            ]
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+            return e134_pb2.GetCurrentPerformanceStatusResponseType()
+        timestamp = Timestamp()
+        timestamp.GetCurrentTime()
+        metrics = self._run_coro(self._simulator.get_metrics())
+        dcp_metrics = metrics.get("dcp", {})
+        hibernated_count = int(dcp_metrics.get("hibernated", 0))
+        suspended_count = int(dcp_metrics.get("suspended", 0))
+        threshold = getattr(self._simulator, "_performance_threshold", 5)
+        active_count = int(dcp_metrics.get("active", len(active_plans)))
+        degraded = active_count > threshold or hibernated_count > 0
+        description_parts = []
+        if hibernated_count > 0:
+            description_parts.append(f"{hibernated_count} plans hibernated")
+        if suspended_count > 0:
+            description_parts.append(f"{suspended_count} consumer(s) suspended")
+        if active_count > threshold:
+            description_parts.append(f"active plan count {active_count} exceeds threshold {threshold}")
+        description = "; ".join(description_parts) if description_parts else "Nominal"
+        affected = []
+        if degraded:
+            affected = [
+                e134_pb2.AffectedSystemType(
+                    equipment_component="E134DataCollection",
+                    description=description,
+                )
+            ]
+        return e134_pb2.GetCurrentPerformanceStatusResponseType(
+            status=e134_pb2.PerformanceStatusType(
+                time_last_evaluated=timestamp,
+                is_below_threshold=degraded,
+                description=description,
+                active_plans=active_plans,
+                affected_systems=affected,
+            )
+        )
 
     def GetObjTypeInstanceIds(self, request, context):
-        """Return object type instance IDs — stub."""
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, "GetObjTypeInstanceIds not implemented")
+        session_id = self._require_session(context)
+        try:
+            self._simulator._require_session(session_id, "objtype.read")
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+        results = []
+        modules = [m["module_id"] for m in self._simulator.model.modules]
+        for obj_type in request.obj_types:
+            requested = obj_type.obj_type_id.lower()
+            if requested in {"module", "subsystem", "equipmentnode", "equipment_node"}:
+                results.append(
+                    e134_pb2.ObjTypeResultType(
+                        source_id=obj_type.source_id or self._simulator.model.equipment_name,
+                        obj_type_id=obj_type.obj_type_id,
+                        obj_type_instances=e134_pb2.ArrayObjTypeInstanceType(instance_ids=modules),
+                    )
+                )
+            else:
+                results.append(
+                    e134_pb2.ObjTypeResultType(
+                        source_id=obj_type.source_id,
+                        obj_type_id=obj_type.obj_type_id,
+                        obj_type_request_error=e134_pb2.ObjTypeRequestErrorType(invalid_obj_type=True),
+                    )
+                )
+        return e134_pb2.GetObjTypeInstanceIdsResponseType(obj_type_results=results)
 
     def GetObjTypeAttributes(self, request, context):
-        """Return object type attributes — stub."""
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, "GetObjTypeAttributes not implemented")
+        session_id = self._require_session(context)
+        try:
+            self._simulator._require_session(session_id, "objtype.read")
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+        descriptions = {m["module_id"]: m.get("description", "") for m in self._simulator.model.modules}
+        values = []
+        attr_ids = list(request.attr_ids) or ["description"]
+        for obj_id in request.obj_ids:
+            attr_data = []
+            for attr_id in attr_ids:
+                value = descriptions.get(obj_id, "") if attr_id in {"description", "Description"} else obj_id
+                attr_data.append(
+                    e134_pb2.AttributeDataType(
+                        attribute_id=attr_id,
+                        attribute_value=_parameter_value(value),
+                    )
+                )
+            values.append(e134_pb2.ObjectAttributeValueType(obj_id=obj_id, attr_data_list=attr_data))
+        return e134_pb2.GetObjTypeAttributesResponseType(
+            obj_type_attribute_result=e134_pb2.ObjTypeAttributeResultType(
+                source_id=request.obj_type.source_id or self._simulator.model.equipment_name,
+                obj_type_id=request.obj_type.obj_type_id,
+                obj_type_attributes=e134_pb2.ArrayObjTypeAttributeType(obj_attribute_values=values),
+            )
+        )
 
     def _require_session(self, context) -> str:
         session_id = _metadata_value(context.invocation_metadata(), "session-id")
@@ -175,13 +443,35 @@ class E134ConsumerPushClient:
     """Push-side client that maintains a persistent gRPC stream with reconnect/backoff."""
 
     _SENTINEL = object()
+    # After this many consecutive stream failures the plan is marked failed.
+    _FAIL_AFTER_FAILURES = 3
 
-    def __init__(self, endpoint: str) -> None:
+    def __init__(
+        self,
+        endpoint: str,
+        on_failed: Callable[[], None] | None = None,
+        on_suspended: Callable[[], None] | None = None,
+        on_resumed: Callable[[], None] | None = None,
+        channel_credentials=None,
+        reconnect_window_seconds: float = 300.0,
+    ) -> None:
         self._endpoint = endpoint
-        self._channel = grpc.insecure_channel(endpoint)
+        if channel_credentials is not None:
+            self._channel = grpc.secure_channel(endpoint, channel_credentials)
+        else:
+            self._channel = grpc.insecure_channel(endpoint)
         self._stub = e134_grpc.E134DataCollectionConsumerStub(self._channel)
         self._queue: queue.Queue = queue.Queue(maxsize=500)
         self._closed = False
+        self._on_failed = on_failed
+        self._on_suspended = on_suspended
+        self._on_resumed = on_resumed
+        self._reconnect_window_seconds = reconnect_window_seconds
+        self._suspended = False
+        self._suspension_started_at: float | None = None
+        self._suspended_notified = False
+        self._consecutive_failures = 0
+        self._failed_notified = False
         self._thread = threading.Thread(
             target=self._stream_loop, daemon=True, name="e134-consumer-push"
         )
@@ -204,20 +494,69 @@ class E134ConsumerPushClient:
         for _ in self._stub.ConsumerDataCollectionUsageStream(self._request_generator()):
             pass
 
+    def _notify_failed(self) -> None:
+        if not self._failed_notified and self._on_failed is not None:
+            self._failed_notified = True
+            try:
+                self._on_failed()
+            except Exception:
+                pass
+
+    def _notify_suspended(self) -> None:
+        if not self._suspended_notified and self._on_suspended is not None:
+            self._suspended_notified = True
+            self._suspended = True
+            self._suspension_started_at = time.monotonic()
+            try:
+                self._on_suspended()
+            except Exception:
+                pass
+
+    def _notify_resumed(self) -> None:
+        if self._suspended and self._on_resumed is not None:
+            self._suspended = False
+            self._suspension_started_at = None
+            self._suspended_notified = False
+            try:
+                self._on_resumed()
+            except Exception:
+                pass
+
+    def _check_reconnect_window_exceeded(self) -> bool:
+        if self._suspension_started_at is None:
+            return False
+        return (time.monotonic() - self._suspension_started_at) > self._reconnect_window_seconds
+
     def _stream_loop(self) -> None:
         backoff = 1.0
         max_backoff = 30.0
         while not self._closed:
             try:
                 self._run_stream()
+                # Successful stream — reset all failure state
                 backoff = 1.0
+                self._consecutive_failures = 0
+                self._failed_notified = False
+                self._notify_resumed()
             except grpc.RpcError:
                 if self._closed:
+                    return
+                self._consecutive_failures += 1
+                if self._consecutive_failures >= 1:
+                    self._notify_suspended()
+                if self._check_reconnect_window_exceeded():
+                    self._notify_failed()
                     return
                 time.sleep(min(backoff, max_backoff))
                 backoff = min(backoff * 2, max_backoff)
             except Exception:
                 if self._closed:
+                    return
+                self._consecutive_failures += 1
+                if self._consecutive_failures >= 1:
+                    self._notify_suspended()
+                if self._check_reconnect_window_exceeded():
+                    self._notify_failed()
                     return
                 time.sleep(min(backoff, max_backoff))
                 backoff = min(backoff * 2, max_backoff)
@@ -243,20 +582,87 @@ def add_e134_management_servicer(
     server: grpc.Server,
     simulator: Phase1Simulator,
     run_coro: Callable,
+    channel_credentials=None,
 ) -> E134DataCollectionManagementServicer:
-    servicer = E134DataCollectionManagementServicer(simulator, run_coro)
+    servicer = E134DataCollectionManagementServicer(simulator, run_coro, channel_credentials)
     e134_grpc.add_E134DataCollectionManagementServicer_to_server(servicer, server)
     return servicer
+
+
+def _probe_consumer_connection(endpoint: str, timeout: float = 5.0, channel_credentials=None) -> bool:
+    """Call ConfirmConnection on the Consumer to verify reachability before activation."""
+    if channel_credentials is not None:
+        channel = grpc.secure_channel(endpoint, channel_credentials)
+    else:
+        channel = grpc.insecure_channel(endpoint)
+    try:
+        stub = e132_session_grpc.E132SessionConsumerStub(channel)
+        stub.ConfirmConnection(e132_pb2.ConfirmConnectionRequestType(), timeout=timeout)
+        return True
+    except grpc.RpcError:
+        return False
+    finally:
+        channel.close()
 
 
 def _parameters_from_plan(plan) -> tuple[str, ...]:
     parameters: list[str] = []
     for request in plan.requests:
         if request.HasField("cached_data_request"):
-            parameters.extend(parameter.parameter_name for parameter in request.cached_data_request.parameter_requests)
+            parameters.extend(p.parameter_name for p in request.cached_data_request.parameter_requests)
         elif request.HasField("event_request"):
-            parameters.extend(parameter.parameter_name for parameter in request.event_request.parameter_requests)
-    return tuple(parameters or DEFAULT_PARAMETERS)
+            parameters.extend(p.parameter_name for p in request.event_request.parameter_requests)
+        elif request.HasField("exception_request"):
+            parameters.extend(p.parameter_name for p in request.exception_request.parameter_requests)
+        elif request.HasField("trace_request"):
+            parameters.extend(p.parameter_name for p in request.trace_request.parameter_requests)
+    return tuple(dict.fromkeys(n for n in parameters if n) or DEFAULT_PARAMETERS)
+
+
+def _trigger_spec_from_plan(plan) -> tuple[str, str, float]:
+    """Extract trigger type, trigger event name, and window from a DataCollectionPlanType.
+
+    Returns (trigger_type, trigger_event_name, trigger_window_seconds).
+    trigger_type is one of: "time_frequency", "event_based", "composite".
+    """
+    event_triggers: list[str] = []
+    has_time_component = False
+
+    for request in plan.requests:
+        if request.HasField("cached_data_request"):
+            has_time_component = True
+        elif request.HasField("trace_request"):
+            tr = request.trace_request
+            has_time_component = True
+            for sel in tr.start_on:
+                if sel.HasField("event_triggers") and sel.event_triggers.event_name:
+                    event_triggers.append(sel.event_triggers.event_name)
+        elif request.HasField("event_request"):
+            if request.event_request.event_name:
+                event_triggers.append(request.event_request.event_name)
+
+    if event_triggers and has_time_component:
+        return "composite", event_triggers[0], 0.0
+    if event_triggers:
+        window = float(plan.buffer_time_in_seconds or 0)
+        return "event_based", event_triggers[0], window
+    return "time_frequency", "", 0.0
+
+
+def _events_from_plan(plan) -> tuple[str, ...]:
+    events: list[str] = []
+    for request in plan.requests:
+        if request.HasField("event_request") and request.event_request.event_name:
+            events.append(request.event_request.event_name)
+    return tuple(dict.fromkeys(events))
+
+
+def _exceptions_from_plan(plan) -> tuple[str, ...]:
+    exceptions: list[str] = []
+    for request in plan.requests:
+        if request.HasField("exception_request") and request.exception_request.exception_name:
+            exceptions.append(request.exception_request.exception_name)
+    return tuple(dict.fromkeys(exceptions))
 
 
 def _sampling_interval_from_plan(plan) -> float:
@@ -311,14 +717,81 @@ def _plan_activated(plan: PlanRecord):
 
 
 def _new_data_request(record: GeneratedRecord):
+    return e134_pb2.ConsumerDataCollectionUsageStreamRequest(new_data=_new_data(record))
+
+
+def _new_data(record: GeneratedRecord):
     timestamp = Timestamp()
     timestamp.FromJsonString(record.equipment_time)
-    new_data = e134_pb2.NewDataType(
+    return e134_pb2.NewDataType(
         report_time=timestamp,
         plan_id=record.plan_id or "",
         reports=[_report(record, timestamp)],
     )
-    return e134_pb2.ConsumerDataCollectionUsageStreamRequest(new_data=new_data)
+
+
+def _notification_response(record: GeneratedRecord):
+    timestamp = Timestamp()
+    timestamp.FromJsonString(record.equipment_time)
+    if record.name == "DCPDefined":
+        return e134_pb2.DataCollectionNotificationUsageStreamResponse(
+            dcp_defined_notification=e134_pb2.DCPDefinedType(
+                plan_id=record.plan_id or "",
+                plan_name=str(record.value or record.attributes.get("plan_name", "")),
+                time_defined=timestamp,
+                client_id_hash=str(record.attributes.get("session_id_hash", "")),
+                description="DCP defined",
+            )
+        )
+    if record.name == "DCPActivated":
+        return e134_pb2.DataCollectionNotificationUsageStreamResponse(
+            dcp_activation_notification=e134_pb2.DCPActivationType(
+                activation_notices=[
+                    e134_pb2.DCPActivatedType(
+                        plan_id=record.plan_id or "",
+                        plan_name=str(record.value or record.attributes.get("plan_name", "")),
+                        time_activated=timestamp,
+                        client_id_hash=str(record.attributes.get("session_id_hash", "")),
+                        description="DCP activated",
+                    )
+                ]
+            )
+        )
+    if record.name == "DCPDeactivated":
+        return e134_pb2.DataCollectionNotificationUsageStreamResponse(
+            dcp_deactivation_notification=e134_pb2.DCPDeactivationType(
+                deactivation_notice=[
+                    e134_pb2.DCPDeactivatedType(
+                        plan_id=record.plan_id or "",
+                        time_deactivated=timestamp,
+                        client_id_hash=str(record.attributes.get("session_id_hash", "")),
+                        reason="deactivated",
+                    )
+                ]
+            )
+        )
+    if record.name == "DCPDeleted":
+        return e134_pb2.DataCollectionNotificationUsageStreamResponse(
+            dcp_deleted_notification=e134_pb2.DCPDeletedType(
+                plan_id=record.plan_id or "",
+                time_deleted=timestamp,
+                client_id_hash=str(record.attributes.get("session_id_hash", "")),
+            )
+        )
+    if record.name == "DCPHibernated":
+        timestamp = Timestamp()
+        timestamp.GetCurrentTime()
+        return e134_pb2.DataCollectionNotificationUsageStreamResponse(
+            dcp_hibernation_notification=e134_pb2.DCPHibernationType(
+                hibernating_plans=[
+                    e134_pb2.DCPHibernatedType(
+                        plan_id=record.plan_id or "",
+                        time_hibernated=timestamp,
+                    )
+                ]
+            )
+        )
+    return None
 
 
 def _report(record: GeneratedRecord, timestamp: Timestamp):
@@ -380,13 +853,13 @@ def _array_parameter_value(value):
     array_value = e179_pb2.ArrayParameterValue()
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         array_value.item_type = e179_pb2.F8
-        array_value.array_double_item.array_elements.append(float(value))
+        array_value.array_double_item.array_elements.extend([float(value)] * 16)
     elif isinstance(value, bool):
         array_value.item_type = e179_pb2.BOOLEAN
-        array_value.array_bool_item.array_elements.append(value)
+        array_value.array_bool_item.array_elements.extend([value] * 16)
     else:
         array_value.item_type = e179_pb2.STRING
-        array_value.array_string_item.array_elements.append(str(value))
+        array_value.array_string_item.array_elements.extend([str(value)] * 16)
     return array_value
 
 

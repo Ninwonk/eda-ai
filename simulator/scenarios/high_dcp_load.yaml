@@ -26,7 +26,7 @@ parameters:
     nominal: 0.8
     step_size: 0.01
     seed: 2002
-  ParticleCount_Surface:
+  ParticleCountSurface:
     pattern: "random_walk"
     nominal: 3.0
     step_size: 0.5

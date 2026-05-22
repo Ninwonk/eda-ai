@@ -932,9 +932,10 @@ class EdaMcpAdapter:
                     "message": result.message,
                     "risk_summary": result.risk_summary,
                 }
+            plan_id = result if isinstance(result, str) else result.plan_id
             return {
                 "success": True,
-                "plan_id": result.plan_id,
+                "plan_id": plan_id,
                 "equipment_name": equipment_name,
                 "correlation_id": cid,
             }

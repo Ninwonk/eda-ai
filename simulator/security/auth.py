@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import dataclasses
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 
@@ -36,6 +37,7 @@ class PrincipalRecord:
     password_hash_version: str = "plain-v0"
     password_rotated_at: str | None = None
     password_rotation_count: int = 0
+    roles: frozenset[str] = field(default_factory=frozenset)
 
 
 class AuthService:
@@ -80,6 +82,10 @@ class AuthService:
     def principals(self) -> list[PrincipalRecord]:
         return list(self._principals.values())
 
+    @property
+    def policy(self) -> CredentialPolicy:
+        return self._policy
+
     def add_principal(self, record: PrincipalRecord) -> None:
         self._principals[record.principal_id] = record
 
@@ -98,17 +104,31 @@ class AuthService:
         if principal is None:
             raise AuthenticationError("unknown principal")
         self._ensure_not_last_admin(principal_id, privileges, removing=False, break_glass=break_glass)
-        self._principals[principal_id] = PrincipalRecord(
-            principal_id=principal.principal_id,
-            password=principal.password,
-            privileges=privileges,
-            salt=principal.salt,
-            failed_attempts=principal.failed_attempts,
-            locked_out=principal.locked_out,
-            password_hash_version=principal.password_hash_version,
-            password_rotated_at=principal.password_rotated_at,
-            password_rotation_count=principal.password_rotation_count,
+        self._principals[principal_id] = dataclasses.replace(principal, privileges=privileges)
+
+    def add_role_to_principal(self, principal_id: str, role_id: str) -> None:
+        principal = self._principals.get(principal_id)
+        if principal is None:
+            raise AuthenticationError("unknown principal")
+        self._principals[principal_id] = dataclasses.replace(
+            principal, roles=frozenset(principal.roles | {role_id})
         )
+
+    def remove_role_from_principal(self, principal_id: str, role_id: str) -> None:
+        principal = self._principals.get(principal_id)
+        if principal is None:
+            raise AuthenticationError("unknown principal")
+        self._principals[principal_id] = dataclasses.replace(
+            principal, roles=frozenset(principal.roles - {role_id})
+        )
+
+    def record_auth_success(self) -> None:
+        self._metrics["auth_successes_total"] += 1
+
+    def record_auth_failure(self, *, locked_out: bool = False) -> None:
+        self._metrics["auth_failures_total"] += 1
+        if locked_out:
+            self._metrics["auth_lockouts_total"] += 1
 
     def set_locked_out(self, principal_id: str, locked: bool) -> None:
         principal = self._principals.get(principal_id)

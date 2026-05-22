@@ -29,7 +29,7 @@ parameters:
     drift_rate_per_tick: 0.04
     threshold: 2.0
     exception_name: "AlignmentDrift"
-  ParticleCount_Surface:
+  ParticleCountSurface:
     pattern: "step"
     nominal: 3.0
     step_at_tick: 80
@@ -54,7 +54,7 @@ exceptions:
     clear_threshold: 1.5
   ParticleCountHigh:
     severity: "alarm"
-    threshold_parameter: "ParticleCount_Surface"
+    threshold_parameter: "ParticleCountSurface"
     set_threshold: 30.0
     clear_threshold: 10.0
 timeline:

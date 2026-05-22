@@ -1,0 +1,61 @@
+scenario_id: scenario-007
+name: FullWaferBonding
+duration_seconds: 5400
+seed: 7
+profile: simulator_extended
+tags:
+  - full-wafer
+  - production-flow
+initial_state:
+  equipment_state: OFFLINE
+  manufacturing_context:
+    lot_id: LOT-FWB-001
+    carrier_id: CARRIER-FWB-001
+    recipe_id: RECIPE-FULL-WAFER
+parameters:
+  BondForce:
+    pattern: sinusoidal
+    nominal: 120.0
+    amplitude: 2.0
+    period_ticks: 30
+  AlignmentAccuracy:
+    pattern: random_walk
+    nominal: 0.8
+    step_size: 0.03
+    min_value: 0.2
+    max_value: 2.0
+  ParticleCountSurface:
+    pattern: static
+    value: 3
+exceptions: {}
+timeline:
+  - at_second: 0
+    action: state_transition
+    state_machine: ControlState
+    from_state: OFFLINE
+    to_state: ATTEMPTING_ONLINE
+    transition: 1
+  - at_second: 5
+    action: state_transition
+    state_machine: ControlState
+    from_state: ATTEMPTING_ONLINE
+    to_state: ONLINE_REMOTE
+    transition: 2
+  - at_second: 30
+    action: emit_event
+    event_name: WaferLoaded
+  - at_second: 120
+    action: emit_event
+    event_name: DiePickComplete
+  - at_second: 180
+    action: emit_event
+    event_name: AlignmentComplete
+  - at_second: 240
+    action: emit_event
+    event_name: BondComplete
+  - at_second: 300
+    action: emit_event
+    event_name: PreBondInspectionComplete
+  - at_second: 5300
+    action: emit_event
+    event_name: WaferUnloaded

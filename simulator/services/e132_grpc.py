@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import threading
+import os
 from pathlib import Path
 from collections.abc import Callable
 
@@ -16,6 +17,7 @@ if str(GENERATED_DIR) not in sys.path:
 
 import semi_e132_02_1225_pb2 as e132_pb2  # noqa: E402
 import semi_e132_02_1225_pb2_grpc as e132_grpc  # noqa: E402
+import semi_e179_1225_pb2 as e179_pb2  # noqa: E402
 
 
 class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
@@ -24,7 +26,13 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
         self._run_coro = run_coro
 
     def GetEquipmentInformation(self, request, context):
+        # Validate equipment_id when provided
+        if request.equipment_id and request.equipment_id != self._simulator.model.equipment_name:
+            context.abort(grpc.StatusCode.NOT_FOUND, f"unknown equipment: {request.equipment_id}")
+            return e132_pb2.GetEquipmentInformationResponseType()
         principal_id = request.client_id
+        # Return empty salt for unknown principals (enumeration protection);
+        # EstablishSession will reject them after the challenge response check.
         salt = self._simulator.get_principal_salt(principal_id)
         challenge = self._simulator.get_or_create_challenge(principal_id)
         return e132_pb2.GetEquipmentInformationResponseType(
@@ -33,7 +41,22 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
         )
 
     def ChangeACLPassword(self, request, context):
+        caller_session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        if not caller_session_id:
+            return e132_pb2.ChangeACLPasswordResponseType(
+                error=e179_pb2.ErrorType(
+                    source="E132",
+                    code=-1,
+                    description="missing E132 session id",
+                )
+            )
         try:
+            caller_session = self._simulator.get_session(caller_session_id)
+            caller_principal = self._simulator._auth.get_principal(caller_session.principal_id)
+            if request.client_id == caller_session.principal_id:
+                self._simulator._auth.require(caller_principal, "security.password.change.self")
+            else:
+                self._simulator._auth.require(caller_principal, "security.password.change.any")
             self._run_coro(
                 self._simulator.change_acl_password_hash(
                     request.client_id,
@@ -43,7 +66,11 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
             )
             return e132_pb2.ChangeACLPasswordResponseType()
         except PermissionError as exc:
-            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+            return e132_pb2.ChangeACLPasswordResponseType(
+                unauthorized_operation_error=e132_pb2.UnauthorizedOperationType(
+                    description=str(exc),
+                )
+            )
 
     def IsEquipmentServerAlive(self, request, context):
         return e132_pb2.IsEquipmentServerAliveResponseType(
@@ -61,14 +88,38 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
             )
             return e132_pb2.EstablishSessionResponseType(session_id=session.session_id)
         except PermissionError as exc:
-            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+            return e132_pb2.EstablishSessionResponseType(
+                error=e179_pb2.ErrorType(
+                    source="E132",
+                    code=-1,
+                    description=str(exc),
+                )
+            )
 
     def CloseSession(self, request, context):
+        caller_session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        if not caller_session_id:
+            return e132_pb2.CloseSessionResponseType(
+                error=e179_pb2.ErrorType(
+                    source="E132",
+                    code=-1,
+                    description="missing E132 session id",
+                )
+            )
         try:
-            self._run_coro(self._simulator.close_session(request.session_id_to_close))
+            self._run_coro(
+                self._simulator.close_session(
+                    request.session_id_to_close,
+                    caller_session_id=caller_session_id,
+                )
+            )
             return e132_pb2.CloseSessionResponseType()
         except PermissionError as exc:
-            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
+            return e132_pb2.CloseSessionResponseType(
+                unauthorized_operation_error=e132_pb2.UnauthorizedOperationType(
+                    description=str(exc),
+                )
+            )
 
     def SessionUsageStream(self, request_iterator, context):
         session_id = _metadata_value(context.invocation_metadata(), "session-id")
@@ -87,10 +138,20 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
         except Exception:
             pass
 
+        ping_settings = self._simulator.get_session_ping_settings()
+        ping_interval = float(ping_settings["ping_interval"])
+        ping_response_timeout = float(ping_settings["ping_response_timeout"])
+        ping_maximum_failures = int(ping_settings["ping_maximum_failures"])
+
+        pong_received = threading.Event()
         done = threading.Event()
 
         def _drain_requests():
-            for _ in request_iterator:
+            try:
+                for req in request_iterator:
+                    if req.HasField("session_ping_answer_from_receiver"):
+                        pong_received.set()
+            except grpc.RpcError:
                 pass
             done.set()
 
@@ -100,23 +161,35 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
             session_established_notification=e132_pb2.SessionEstablishedNotificationType(from_frozen=False)
         )
 
+        consecutive_failures = 0
         try:
-            while not done.wait(timeout=30):
+            while not done.wait(timeout=ping_interval):
                 if not context.is_active():
                     return
                 try:
                     self._simulator.get_session(session_id)
                 except PermissionError:
                     return
+                pong_received.clear()
                 yield e132_pb2.SessionUsageStreamResponse(
                     session_ping_query_to_receiver=e132_pb2.SessionPingQueryType()
                 )
+                if not pong_received.wait(timeout=ping_response_timeout):
+                    consecutive_failures += 1
+                    if consecutive_failures >= ping_maximum_failures:
+                        return  # Max failures reached — close stream; grace period applies
+                else:
+                    consecutive_failures = 0
         finally:
-            # Schedule a grace-period close instead of immediately destroying the session.
-            # If the client reconnects within the grace period the pending close is cancelled.
-            # If CloseSession was already called the session is gone and this is a no-op.
+            # Grace period = 3 × ping_interval + 60 s (design doc §session-recovery).
+            # Client reconnecting within this window cancels the deferred close.
+            grace_seconds = 3.0 * ping_interval + 60.0
             try:
-                self._run_coro(self._simulator.mark_session_disconnected(session_id, grace_seconds=30.0))
+                coro = self._simulator.mark_session_disconnected(session_id, grace_seconds=grace_seconds)
+                try:
+                    self._run_coro(coro)
+                except Exception:
+                    coro.close()
             except Exception:
                 pass
 
@@ -181,25 +254,93 @@ class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):
         )
 
     def AddACLEntry(self, request, context):
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, "AddACLEntry not supported in Phase 1")
+        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        if not session_id:
+            context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
+        try:
+            self._simulator._require_session(session_id, "security.admin")  # type: ignore[arg-type]
+            entry = request.acl_entry
+            if entry.HasField("privilege_assignment"):
+                assignment = entry.privilege_assignment
+                subject = assignment.subject
+                if subject.HasField("principal"):
+                    principal_id = subject.principal.principal_id
+                elif subject.HasField("role"):
+                    principal_id = subject.role.role_id
+                else:
+                    raise ValueError("ACL subject is required")
+                self._run_coro(
+                    self._simulator.add_acl_privilege_assignment(
+                        principal_id,
+                        list(assignment.privileges),
+                    )
+                )
+            elif entry.HasField("role_assignment"):
+                principal_id = entry.role_assignment.principal.principal_id
+                role_id = entry.role_assignment.role.role_id
+                self._run_coro(self._simulator.add_acl_role_assignment(principal_id, role_id))
+            else:
+                raise ValueError("ACL assignment is required")
+            return e132_pb2.AddACLEntryResponseType()
+        except ValueError as exc:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
 
     def DeleteACLEntry(self, request, context):
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, "DeleteACLEntry not supported in Phase 1")
+        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        if not session_id:
+            context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
+        try:
+            self._simulator._require_session(session_id, "security.admin")  # type: ignore[arg-type]
+            self._run_coro(self._simulator.delete_acl_entry(request.subject_id))
+            return e132_pb2.DeleteACLEntryResponseType()
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
 
     def SetMaxSessions(self, request, context):
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, "SetMaxSessions not supported in Phase 1")
+        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        if not session_id:
+            context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
+        try:
+            self._simulator._require_session(session_id, "security.admin")  # type: ignore[arg-type]
+            self._simulator.set_max_sessions(request.max_sessions)
+            return e132_pb2.SetMaxSessionsResponseType(session_count=len(self._simulator.list_active_sessions()))
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
 
     def GetMaxSessions(self, request, context):
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, "GetMaxSessions not supported in Phase 1")
+        if not self._check_security_read(context):
+            return e132_pb2.GetMaxSessionsResponseType()
+        return e132_pb2.GetMaxSessionsResponseType(
+            max_session=self._simulator.get_max_sessions(),
+            session_count=len(self._simulator.list_active_sessions()),
+        )
 
     def SetSessionPingSettings(self, request, context):
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, "SetSessionPingSettings not supported in Phase 1")
+        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        if not session_id:
+            context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
+        try:
+            self._simulator._require_session(session_id, "security.admin")  # type: ignore[arg-type]
+            self._simulator.set_session_ping_settings(
+                request.ping_interval,
+                request.ping_response_timeout,
+                request.ping_maximum_failures,
+                request.ping_retry_interval,
+            )
+            return e132_pb2.SetSessionPingSettingsResponseType()
+        except PermissionError as exc:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
 
     def GetSessionPingSettings(self, request, context):
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, "GetSessionPingSettings not supported in Phase 1")
+        if not self._check_security_read(context):
+            return e132_pb2.GetSessionPingSettingsResponseType()
+        settings = self._simulator.get_session_ping_settings()
+        return e132_pb2.GetSessionPingSettingsResponseType(**settings)
 
     def GetNewSalt(self, request, context):
-        context.abort(grpc.StatusCode.UNIMPLEMENTED, "GetNewSalt not supported in Phase 1")
+        return e132_pb2.GetNewSaltResponseType(salt=os.urandom(16))
 
 
 class E132InterfaceDiscoveryServicer(e132_grpc.E132InterfaceDiscoveryServicer):

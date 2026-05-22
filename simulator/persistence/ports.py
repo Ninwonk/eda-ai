@@ -24,6 +24,7 @@ class SessionSnapshot:
     equipment_name: str
     status: str = "active"
     created_at: str = ""
+    consumer_endpoint: str | None = None
 
 
 @dataclass(frozen=True)

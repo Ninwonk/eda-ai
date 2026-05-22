@@ -202,6 +202,13 @@ class E132GrpcClient:
             response = self.session_management.EstablishSession(request)
         except grpc.RpcError as exc:
             raise translate_grpc_error(exc, equipment_name, "EstablishSession") from exc
+        # SEMI E132 structured error: check error_information oneof in response body
+        which = response.WhichOneof("error_information")
+        if which == "error":
+            from eda_sdk.errors import EdaAuthorizationError
+            raise EdaAuthorizationError(
+                f"EstablishSession rejected by {equipment_name}: {response.error.description}"
+            )
         return SessionInfo(
             session_id=response.session_id,
             principal_id=principal_id,

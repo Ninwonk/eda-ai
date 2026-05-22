@@ -24,7 +24,7 @@ async def test_sdk_reads_phase1_metadata_through_e125_grpc() -> None:
             "BondForce",
             "HeadTemperature",
             "AlignmentAccuracy",
-            "ParticleCount_Surface",
+            "ParticleCountSurface",
         }
         assert set(metadata["simple_events"]) >= {"CycleCompleted"}
         assert set(metadata["exceptions"]) >= {"HeadTemperatureHigh"}

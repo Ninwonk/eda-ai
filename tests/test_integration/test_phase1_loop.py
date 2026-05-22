@@ -85,22 +85,18 @@ async def test_phase1_dcp_lifecycle_and_metadata_surface() -> None:
         assert set(metadata["simple_events"]) >= {"CycleCompleted"}
         assert set(metadata["exceptions"]) >= {"HeadTemperatureHigh"}
 
-        plan = await sdk.define_plan(
-            plan_name="LifecyclePlan",
-            parameters=("BondForce",),
-            sampling_interval_seconds=0.05,
-        )
-        assert plan.plan_id in await sdk.list_defined_plans()
+        plan_id = await sdk.define_plan("LifecyclePlan", ("BondForce",), 0.05)
+        assert plan_id in await sdk.list_defined_plans()
 
-        await sdk.activate_plan(plan.plan_id or "")
-        assert plan.plan_id in await sdk.list_active_plans()
+        await sdk.activate_plan(plan_id)
+        assert plan_id in await sdk.list_active_plans()
         await sdk.wait_for_records(min_records=1, timeout_seconds=2)
 
-        await sdk.deactivate_plan(plan.plan_id or "")
-        assert plan.plan_id not in await sdk.list_active_plans()
+        await sdk.deactivate_plan(plan_id)
+        assert plan_id not in await sdk.list_active_plans()
 
-        await sdk.delete_plan(plan.plan_id or "")
-        assert plan.plan_id not in await sdk.list_defined_plans()
+        await sdk.delete_plan(plan_id)
+        assert plan_id not in await sdk.list_defined_plans()
     finally:
         grpc_server.run_coroutine(simulator.shutdown())
         grpc_server.stop()

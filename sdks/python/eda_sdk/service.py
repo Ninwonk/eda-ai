@@ -1012,15 +1012,27 @@ class EdaService:
 
     async def define_plan(
         self,
-        equipment_name_or_plan_name: str,
-        plan_def: PlanDefinition | tuple[str, ...] | list[str],
+        equipment_name_or_plan_name: str | None = None,
+        plan_def: PlanDefinition | tuple[str, ...] | list[str] | None = None,
         sampling_interval_seconds: float | None = None,
         *,
+        plan_name: str | None = None,
+        parameters: tuple[str, ...] | list[str] | None = None,
         equipment_name: str | None = None,
         plan_id: str | None = None,
     ) -> str:
         """Define a new data collection plan and return the equipment plan id."""
-        if isinstance(plan_def, PlanDefinition):
+        # Support keyword-only form: define_plan(plan_name=..., parameters=..., ...)
+        if plan_name is not None and parameters is not None:
+            eq = self._require_single_equipment(equipment_name)
+            resolved_plan = PlanDefinition(
+                plan_id=plan_id,
+                plan_name=plan_name,
+                equipment_name=eq,
+                parameters=tuple(parameters),
+                sampling_interval_seconds=sampling_interval_seconds or 1.0,
+            )
+        elif isinstance(plan_def, PlanDefinition):
             eq = self._require_single_equipment(equipment_name_or_plan_name)
             resolved_plan = plan_def
         else:
@@ -1029,7 +1041,7 @@ class EdaService:
                 plan_id=plan_id,
                 plan_name=equipment_name_or_plan_name,
                 equipment_name=eq,
-                parameters=tuple(plan_def),
+                parameters=tuple(plan_def) if plan_def is not None else (),
                 sampling_interval_seconds=sampling_interval_seconds or 1.0,
             )
         await self._ensure_connected(eq)
