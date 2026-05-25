@@ -1,5 +1,7 @@
 # Phase 2 Cross-Module Validation Plan
 
+> Historical document: retained for traceability. Current alpha scope and acceptance criteria live in [../../ALPHA.md](../../ALPHA.md).
+
 ## 1. Objective
 
 Phase 2 validates the completeness baseline across Simulator, Python SDK, and MCP Adapter.

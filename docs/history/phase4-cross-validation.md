@@ -1,5 +1,7 @@
 # Phase 4 Cross-Module Validation Plan
 
+> Historical document: retained for traceability. Current alpha scope and acceptance criteria live in [../../ALPHA.md](../../ALPHA.md).
+
 ## 1. Objective
 
 Phase 4 validates realistic simulation scenarios, manufacturing context, performance degradation, and notify-then-query behavior across Simulator, Python SDK, and MCP Adapter.

@@ -1,5 +1,7 @@
 # Phase 5 Cross-Module Validation Plan
 
+> Historical document: retained for traceability. Current alpha scope and acceptance criteria live in [../../ALPHA.md](../../ALPHA.md).
+
 ## 1. Objective
 
 Phase 5 validates production readiness evidence across Simulator, Python SDK, MCP Adapter, and shared SDK contract fixtures.

@@ -1,5 +1,7 @@
 # Phase 3 Cross-Module Validation Plan
 
+> Historical document: retained for traceability. Current alpha scope and acceptance criteria live in [../../ALPHA.md](../../ALPHA.md).
+
 ## 1. Objective
 
 Phase 3 validates durable ingestion, replay, transport identity, and delivery reliability across Simulator, Python SDK, and MCP Adapter.

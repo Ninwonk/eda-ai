@@ -363,8 +363,8 @@ The Phase 1 DCP builder should be constrained enough to avoid invalid E134 combi
 | Trigger type | DCP trigger model | Default to periodic collection |
 | Sampling interval | collection interval | Default `1s`; enforce simulator-supported minimum |
 | Parameter selector | parameter list | Choose from SDK metadata when available; allow manual entry for early Phase 1 |
-| Event selector | event trigger/list | Phase 1 uses the simulator-extension event envelope defined in [phase1-e2e-validation.md](phase1-e2e-validation.md#51-phase-1-event-and-exception-delivery-contract) |
-| Exception selector | exception trigger/list | Phase 1 uses the simulator-extension exception envelope defined in [phase1-e2e-validation.md](phase1-e2e-validation.md#51-phase-1-event-and-exception-delivery-contract) |
+| Event selector | event trigger/list | Phase 1 uses the simulator-extension event envelope defined in [history/phase1-e2e-validation.md](history/phase1-e2e-validation.md#51-phase-1-event-and-exception-delivery-contract) |
+| Exception selector | exception trigger/list | Phase 1 uses the simulator-extension exception envelope defined in [history/phase1-e2e-validation.md](history/phase1-e2e-validation.md#51-phase-1-event-and-exception-delivery-contract) |
 | Destination | E132 route | Consumer destination in Phase 1 |
 | Auto-activate | lifecycle option | Optional convenience after successful define |
 
@@ -458,7 +458,7 @@ Default behavior:
 ### 13.7.4 Event and Exception Flow
 
 1. Simulator scenario or parameter threshold creates an event or exception.
-2. Simulator pushes the record using the Phase 1 simulator-extension envelope defined in [phase1-e2e-validation.md §5.1](phase1-e2e-validation.md#51-phase-1-event-and-exception-delivery-contract).
+2. Simulator pushes the record using the Phase 1 simulator-extension envelope defined in [history/phase1-e2e-validation.md §5.1](history/phase1-e2e-validation.md#51-phase-1-event-and-exception-delivery-contract).
 3. SDK Consumer normalizes it into `EventRecord` or `ExceptionRecord`.
 4. SDK stores it in memory.
 5. SDK web app displays it in live lists and history query results.

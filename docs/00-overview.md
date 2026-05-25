@@ -22,15 +22,19 @@ The goal of this project is to bridge SEMI EDA with modern AI capabilities so th
 
 ### Project Positioning
 
-This project defines a **production-grade SEMI EDA Simulator and language-neutral EDA SDK contract**, with a Python reference SDK and adapters for AI-facing clients. The simulator is not a physical equipment adapter; from a client's point of view, however, it should behave like production EDA equipment: standards-aligned gRPC interfaces, E132 authentication and authorization, persistent sessions, secure transport, reliable operational data delivery, auditability, and predictable recovery after failures.
+This project currently defines an **alpha candidate** for a simulator-backed SEMI EDA + SDK + MCP loop. The implementation is useful and executable: the simulator exposes representative E125, E132, and E134 gRPC behavior; the Python SDK can establish sessions, manage DCPs, receive Consumer data, and query history; the MCP adapter exposes AI-facing query paths through governed SDK access.
 
-The first production baseline covers three pieces:
+The current implementation should not be described as production-grade, production-ready, formally SEMI-conformant, or ready for real equipment deployment. The production baseline below remains the target architecture and roadmap, not the current alpha claim.
 
-- An EDA server simulator that implements E125, E132, and E134 against the provided SEMI proto definitions.
-- A production-capable language-neutral SDK contract, first implemented by the Python `eda-sdk`, that authenticates securely, manages both EDA Client and Consumer roles, collects operational data reliably, and exposes protocol-agnostic domain APIs.
-- A thin MCP adapter that gives AI clients governed access to the SDK, with explicit read/write/admin boundaries instead of unrestricted equipment access.
+The alpha baseline covers three pieces:
 
-**Production Baseline:**
+- A local EDA server simulator that implements the E125/E132/E134 surfaces needed for internal end-to-end validation.
+- A Python `eda-sdk` reference implementation that provides the first executable SDK facade and history query path.
+- A thin MCP adapter that gives AI clients read-oriented, governed access to SDK history and runtime status in local validation profiles.
+
+Current alpha scope, non-scope, known limitations, and acceptance checks are defined in [../ALPHA.md](../ALPHA.md).
+
+**Target Production Baseline:**
 
 | Area | Baseline |
 |---|---|
@@ -57,7 +61,7 @@ The project is divided into eleven parts:
 - **Part 10 — Language-Neutral SDK Contract**: The required service surface, behavior, lifecycle, data, governance, and conformance contract for Python, C#, C++, and future SDKs. → See [10-sdk-contract.md](10-sdk-contract.md)
 - **Part 11 — Demo Web Applications**: Simulator-side diagnostics UI and SDK-side EDA demo UI for connecting to simulator gRPC endpoints, managing DCPs, displaying DCRs, and querying in-memory history. → See [11-web-demo-apps.md](11-web-demo-apps.md)
 
-The implementation roadmap is intentionally staged. The first deliverable is an interoperability baseline, followed by secure, reliable, and AI-governed baselines. This prevents the production-grade target from forcing every security, storage, governance, and failure-recovery concern into the first implementation increment.
+The implementation roadmap is intentionally staged. The current alpha focuses on a credible local simulator-backed loop. Production security, real equipment interoperability, enterprise credential management, formal conformance evidence, and durable production storage remain future work.
 
 ### Phase 1 MVP Boundary
 
@@ -70,7 +74,7 @@ The first MVP is a smallest useful end-to-end loop, not the final production bas
 
 Module-local MVP and delivery plans live under each module's `docs/` folder.
 
-Cross-module validation is defined in [phase1-e2e-validation.md](phase1-e2e-validation.md), [phase2-cross-validation.md](phase2-cross-validation.md), [phase3-cross-validation.md](phase3-cross-validation.md), [phase4-cross-validation.md](phase4-cross-validation.md), and [phase5-cross-validation.md](phase5-cross-validation.md).
+Historical cross-module validation plans are retained under [history/](history/). Current alpha acceptance criteria are defined in [../ALPHA.md](../ALPHA.md).
 
 The simulator and SDK demo web applications are defined in [11-web-demo-apps.md](11-web-demo-apps.md).
 
@@ -221,7 +225,7 @@ DCP write operations are not blindly retried after unknown outcomes. The SDK rec
 - **Governance tests**: MCP read/write/admin tool policy, approval hook behavior, rate limiting, and audit trail completeness.
 - **Contract tests**: Runtime reconciliation, data identity keys, hot-cache/query-store merge behavior, compatibility profiles, and cross-adapter governance consistency.
 
-## 7. Project Structure (Proposed)
+## 7. Project Structure
 
 ```
 eda-ai-project/
@@ -244,11 +248,7 @@ eda-ai-project/
 │   ├── 09-semi-conformance-matrix.md # Standard-by-standard conformance checklist
 │   ├── 10-sdk-contract.md           # Language-neutral SDK contract
 │   ├── 11-web-demo-apps.md          # Simulator and SDK demo web app design
-│   ├── phase1-e2e-validation.md     # Phase 1 cross-module validation
-│   ├── phase2-cross-validation.md   # Phase 2 cross-module validation
-│   ├── phase3-cross-validation.md   # Phase 3 cross-module validation
-│   ├── phase4-cross-validation.md   # Phase 4 cross-module validation
-│   └── phase5-cross-validation.md   # Phase 5 cross-module validation
+│   └── history/                     # Historical phase validation plans
 ├── pdfs/                            # SEMI standard reference PDFs
 ├── simulator/                       # Part 1 — EDA Server Simulator
 │   ├── docs/                        # Module-local MVP and delivery plans
@@ -340,17 +340,16 @@ The detailed module-level plans are maintained in:
 - [../mcp-server/docs/phase1-smallest-mvp.md](../mcp-server/docs/phase1-smallest-mvp.md) and [../mcp-server/docs/delivery-roadmap.md](../mcp-server/docs/delivery-roadmap.md)
 - [../agent/docs/phase1-smallest-mvp.md](../agent/docs/phase1-smallest-mvp.md) and [../agent/docs/delivery-roadmap.md](../agent/docs/delivery-roadmap.md)
 
-For Simulator, Python SDK, and MCP Adapter, each module roadmap links the detailed Phase 2 through Phase 5 design documents. Agent module stage documents are intentionally not expanded in this documentation pass.
+For Simulator, Python SDK, and MCP Adapter, each module roadmap links detailed phase design documents. Treat those phase documents as implementation history and target design context unless they are explicitly referenced by [../ALPHA.md](../ALPHA.md) as current alpha scope.
 
-### Phase-Based Delivery Plan
+### Alpha-Focused Delivery Plan
 
 | Phase | Scope | Main Outputs |
 |---|---|---|
-| Phase 1 — Smallest MVP | Simulator auth/ACL + in-memory session/DCP, generated DCR/event/exception push; SDK bootstrap connection/DCP/Consumer receive + in-memory history; MCP historical query validation | End-to-end demo for historical alarms/events/sensor data |
-| Phase 2 — Completeness Baseline | Full metadata coverage, richer query filters, controlled operator tools, simulator durable baseline | Broader E125/E134 behavior and safer demos |
-| Phase 3 — Durability & Reliability | SDK durable persistence behind reserved port, simulator delivery reliability, MCP transport/identity hardening | Restart-tolerant query and delivery behavior |
-| Phase 4 — Scenarios & Runtime Reliability | Rich simulation scenarios, notify-then-query support, SDK runtime recovery, and optional future Agent Client compatibility notes | Realistic monitoring and analysis workflows |
-| Phase 5 — Production Readiness | Governance, conformance evidence, production security, C#/C++ readiness | Production-grade architecture evidence |
+| Alpha cut | Honest documentation, P0 protocol fixes, alpha smoke harness, stable local quickstart | A repeatable simulator -> SDK -> MCP validation report |
+| Alpha hardening | API surface labels, SQLite restart/replay acceptance, Consumer disconnect behavior, deterministic scenarios | A narrower and testable alpha API |
+| Beta preparation | Real-equipment compatibility planning, secure profile stabilization, broader conformance evidence | Evidence suitable for selected equipment/vendor interoperability trials |
+| Production roadmap | Enterprise credentials, production mTLS operations, durable storage, observability, formal governance operations | Production deployment design and implementation backlog |
 
 ### Architecture Milestones
 

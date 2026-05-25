@@ -1,5 +1,7 @@
 # Phase 1 E2E Validation Plan
 
+> Historical document: retained for traceability. Current alpha scope and acceptance criteria live in [../../ALPHA.md](../../ALPHA.md).
+
 ## 1. Objective
 
 Phase 1 validates the smallest complete loop from simulator data generation to SDK in-memory history and MCP query results.
@@ -85,7 +87,7 @@ This decision keeps the first demo implementable while preserving the compatibil
 
 ## 6.1 Web Demo Checks
 
-The demo web applications defined in [11-web-demo-apps.md](11-web-demo-apps.md) are the primary manual/operator validation surfaces for the implemented Phase 1 simulator-to-SDK loop. They validate Simulator and SDK behavior from the two runtime viewpoints. MCP validation is separate and remains focused on read-only tool mapping over SDK history.
+The demo web applications defined in [../11-web-demo-apps.md](../11-web-demo-apps.md) are the primary manual/operator validation surfaces for the implemented Phase 1 simulator-to-SDK loop. They validate Simulator and SDK behavior from the two runtime viewpoints. MCP validation is separate and remains focused on read-only tool mapping over SDK history.
 
 | Check | Web App | Pass Criteria |
 |---|---|---|
