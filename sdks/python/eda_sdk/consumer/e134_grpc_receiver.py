@@ -419,8 +419,16 @@ def _generated_records_from_new_data(
       [0] = the sampled value (double, string, or bool)
       [1] = the parameter name as a string array
 
-    This convention is specific to the simulator; a production SDK would use
-    the request-ID-to-parameter mapping from the DCP definition instead.
+    Each CachedDataReport represents exactly ONE parameter sample.  We yield
+    exactly one DataRecord per report — never one record per plan parameter.
+
+    Resolution order for the parameter name:
+      1. Second array element of the cached report (simulator convention).
+      2. Fallback: ``cached_data_request_<id>`` synthetic name.
+
+    ``plan_parameters`` is retained in the signature for callers that still
+    pass it, but is no longer used for record generation; the simulator
+    convention carries authoritative per-report names.
     """
     eq_time = new_data.report_time.ToDatetime(tzinfo=timezone.utc).isoformat()
 
@@ -428,31 +436,13 @@ def _generated_records_from_new_data(
         if report.HasField("cached_data_report"):
             cached = report.cached_data_report
             values = _cached_parameter_values(cached)
-            if plan_parameters and values:
-                eq_time = new_data.report_time.ToDatetime(tzinfo=timezone.utc).isoformat()
-                for index, parameter_name in enumerate(plan_parameters):
-                    value = values[index] if index < len(values) else None
-                    seq = _next_sequence()
-                    yield GeneratedRecord(
-                        kind="data",
-                        equipment_name=equipment_name,
-                        plan_id=new_data.plan_id,
-                        name=parameter_name,
-                        value=value,
-                        equipment_time=eq_time,
-                        sequence=seq,
-                        attributes={
-                            "transport": "e134-grpc",
-                            "cached_data_request_id": cached.cached_data_request_id,
-                            "record_id": _grpc_record_id(equipment_name, new_data.plan_id, parameter_name, eq_time, cached.cached_data_request_id),
-                        },
-                    )
-                continue
 
+            # One record per CachedDataReport — extract value and name from
+            # the report itself (simulator convention).
             value = values[0] if values else None
             parameter_name = f"cached_data_request_{cached.cached_data_request_id}"
 
-            # Extract parameter name from the second array element (Phase 1 convention)
+            # Prefer the name carried in the second array element.
             if len(cached.parameter_array_values) > 1:
                 name_array = cached.parameter_array_values[1]
                 if name_array.array_string_item.array_elements:

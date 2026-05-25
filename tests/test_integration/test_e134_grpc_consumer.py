@@ -35,3 +35,64 @@ async def test_e134_grpc_dcp_and_consumer_push_loop() -> None:
         sdk.close()
         grpc_server.run_coroutine(simulator.shutdown())
         grpc_server.stop()
+
+
+@pytest.mark.asyncio
+async def test_multi_parameter_dcp_no_record_amplification() -> None:
+    """Each parameter in a multi-parameter DCP must produce its own records.
+
+    Regression test for the Consumer record amplification bug: a single
+    CachedDataReport for BondForce was incorrectly duplicated N times (once
+    per plan parameter) with wrong parameter names and mismatched values.
+
+    After the fix each CachedDataReport yields exactly one DataRecord whose
+    name matches the parameter carried by that report.
+    """
+    simulator = Phase1Simulator()
+    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server.start()
+    sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    try:
+        await sdk.connect()
+
+        # Use the default 4-parameter collection plan.
+        plan = await sdk.start_phase1_default_collection(sampling_interval_seconds=0.05)
+        plan_parameters = set(plan.parameters)
+
+        # Wait until all four parameters have at least one record each.
+        status = await sdk.wait_for_records(min_records=len(plan_parameters), timeout_seconds=4.0)
+        assert status.data_records >= len(plan_parameters), (
+            f"Expected at least {len(plan_parameters)} data records, got {status.data_records}"
+        )
+
+        # Query all records for the plan.
+        all_data = await sdk.query_collected_data(
+            DataQuery(equipment_name=DEFAULT_EQUIPMENT_NAME)
+        )
+        received_names = {r.parameter_name for r in all_data}
+
+        # Every record must carry a name that is in the plan's parameter set.
+        unexpected_names = received_names - plan_parameters
+        assert not unexpected_names, (
+            f"Records with unexpected parameter names (amplification bug): {unexpected_names}"
+        )
+
+        # Every plan parameter must appear at least once.
+        missing_names = plan_parameters - received_names
+        assert not missing_names, (
+            f"Plan parameters with no records received: {missing_names}"
+        )
+
+        # Cross-check: BondForce records should not carry HeadTemperature values.
+        # The simulator encodes nominal values per parameter; just verify that each
+        # BondForce record has a numeric value (not a name string from another param).
+        bond_force_records = [r for r in all_data if r.parameter_name == "BondForce"]
+        assert bond_force_records, "Expected at least one BondForce record"
+        for record in bond_force_records:
+            assert isinstance(record.value, (int, float)), (
+                f"BondForce record value should be numeric, got {type(record.value)}: {record.value!r}"
+            )
+    finally:
+        sdk.close()
+        grpc_server.run_coroutine(simulator.shutdown())
+        grpc_server.stop()
