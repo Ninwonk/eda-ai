@@ -94,30 +94,55 @@ class E134GrpcClient:
         plan_name: str,
         parameters: tuple[str, ...],
         sampling_interval_seconds: float,
+        events: tuple[str, ...] = (),
+        exceptions: tuple[str, ...] = (),
     ) -> PlanDefinition:
+        requests: list[Any] = []
+        if parameters:
+            requests.append(
+                e134_pb2.RequestType(
+                    cached_data_request=e134_pb2.CachedDataRequestType(
+                        cached_data_request_id=1,
+                        collection_interval=float(sampling_interval_seconds),
+                        collection_count=1,
+                        reporting_interval=1,
+                        is_cyclical=True,
+                        parameter_requests=[
+                            e134_pb2.ParameterRequestType(
+                                source_id=equipment_name,
+                                parameter_name=parameter,
+                            )
+                            for parameter in parameters
+                        ],
+                    )
+                )
+            )
+        for idx, event_name in enumerate(events, start=1):
+            requests.append(
+                e134_pb2.RequestType(
+                    event_request=e134_pb2.EventRequestType(
+                        event_request_id=idx,
+                        source_id=equipment_name,
+                        event_name=event_name,
+                    )
+                )
+            )
+        for idx, exception_name in enumerate(exceptions, start=1):
+            requests.append(
+                e134_pb2.RequestType(
+                    exception_request=e134_pb2.ExceptionRequestType(
+                        exception_request_id=idx,
+                        source_id=equipment_name,
+                        exception_name=exception_name,
+                    )
+                )
+            )
         response = self._stub.DefinePlan(
             e134_pb2.DefinePlanRequestType(
                 new_plan=e134_pb2.DataCollectionPlanType(
                     plan_name=plan_name,
                     buffer_time_in_seconds=max(int(sampling_interval_seconds), 1),
-                    requests=[
-                        e134_pb2.RequestType(
-                            cached_data_request=e134_pb2.CachedDataRequestType(
-                                cached_data_request_id=1,
-                                collection_interval=float(sampling_interval_seconds),
-                                collection_count=1,
-                                reporting_interval=1,
-                                is_cyclical=True,
-                                parameter_requests=[
-                                    e134_pb2.ParameterRequestType(
-                                        source_id=equipment_name,
-                                        parameter_name=parameter,
-                                    )
-                                    for parameter in parameters
-                                ],
-                            )
-                        )
-                    ],
+                    requests=requests,
                 )
             ),
             metadata=self._metadata(),
@@ -129,9 +154,19 @@ class E134GrpcClient:
             equipment_name=equipment_name,
             parameters=parameters,
             sampling_interval_seconds=sampling_interval_seconds,
+            events=events,
+            exceptions=exceptions,
         )
 
-    def activate_plan(self, plan_id: str, equipment_name: str, plan_name: str, parameters: tuple[str, ...]) -> PlanDefinition:
+    def activate_plan(
+        self,
+        plan_id: str,
+        equipment_name: str,
+        plan_name: str,
+        parameters: tuple[str, ...],
+        events: tuple[str, ...] = (),
+        exceptions: tuple[str, ...] = (),
+    ) -> PlanDefinition:
         response = self._stub.ActivatePlan(
             e134_pb2.ActivatePlanRequestType(plan_id=plan_id),
             metadata=self._metadata(),
@@ -143,6 +178,8 @@ class E134GrpcClient:
             equipment_name=equipment_name,
             parameters=parameters,
             sampling_interval_seconds=1.0,
+            events=events,
+            exceptions=exceptions,
         )
 
     def deactivate_plan(self, plan_id: str) -> None:
@@ -166,15 +203,25 @@ class E134GrpcClient:
         )
         plan = response.plan_definition
         parameters: list[str] = []
+        events: list[str] = []
+        exceptions: list[str] = []
         for request in plan.requests:
             if request.HasField("cached_data_request"):
                 parameters.extend(parameter.parameter_name for parameter in request.cached_data_request.parameter_requests)
+            elif request.HasField("event_request"):
+                if request.event_request.event_name:
+                    events.append(request.event_request.event_name)
+            elif request.HasField("exception_request"):
+                if request.exception_request.exception_name:
+                    exceptions.append(request.exception_request.exception_name)
         return PlanDefinition(
             plan_id=plan.plan_id,
             plan_name=plan.plan_name,
             equipment_name=equipment_name,
             parameters=tuple(parameters),
             sampling_interval_seconds=float(plan.buffer_time_in_seconds or 1),
+            events=tuple(events),
+            exceptions=tuple(exceptions),
         )
 
     def close(self) -> None:

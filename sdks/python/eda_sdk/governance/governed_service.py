@@ -983,6 +983,8 @@ class GovernedEdaService:
         plan_name: str | None = None,
         parameters: tuple[str, ...] | list[str] | None = None,
         equipment_name: str | None = None,
+        events: tuple[str, ...] | list[str] | None = None,
+        exceptions: tuple[str, ...] | list[str] | None = None,
         caller: CallerIdentity | None = None,
         approval_token: ApprovalToken | str | None = None,
     ) -> Any:
@@ -990,16 +992,22 @@ class GovernedEdaService:
         if plan_name is not None and parameters is not None:
             eq_name = equipment_name
             resolved_params = tuple(parameters)
+            resolved_events = tuple(events) if events else ()
+            resolved_exceptions = tuple(exceptions) if exceptions else ()
             args = {
                 "plan_name": plan_name,
                 "parameters": list(resolved_params),
                 "sampling_interval_seconds": sampling_interval_seconds or 1.0,
+                "events": list(resolved_events),
+                "exceptions": list(resolved_exceptions),
             }
             invoke = lambda: self._sdk.define_plan(
                 plan_name=plan_name,
                 parameters=resolved_params,
                 sampling_interval_seconds=sampling_interval_seconds or 1.0,
                 equipment_name=eq_name,
+                events=resolved_events,
+                exceptions=resolved_exceptions,
             )
         elif isinstance(parameters_or_plan_def, PlanDefinition):
             eq_name = plan_name_or_equipment_name

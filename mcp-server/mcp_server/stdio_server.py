@@ -293,9 +293,12 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "properties": {
             "plan_name": {"type": "string"},
-            "parameters": {"type": "array", "items": {"type": "string"}},
+            "parameters": {"type": "array", "items": {"type": "string"}, "description": "Parameter names to sample cyclically (SEMI E134 CachedDataRequest)."},
+            "events": {"type": "array", "items": {"type": "string"}, "description": "Simple event names to subscribe to (SEMI E134 EventRequest). Per E134, events are delivered only when subscribed via an active DCP.", "default": []},
+            "exceptions": {"type": "array", "items": {"type": "string"}, "description": "Exception/alarm names to subscribe to (SEMI E134 ExceptionRequest). Per E134, exceptions are delivered only when subscribed via an active DCP.", "default": []},
             "sampling_interval_seconds": {"type": "number"},
             "equipment_name": _EQ_PARAM,
+            "approval_token": {"type": "string", "description": "Scoped approval token for pre-approved operations."},
         },
         "required": ["plan_name", "parameters", "sampling_interval_seconds"],
         "additionalProperties": False,
@@ -305,6 +308,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "plan_id": {"type": "string"},
             "equipment_name": _EQ_PARAM,
+            "approval_token": {"type": "string", "description": "Scoped approval token for pre-approved operations."},
         },
         "required": ["plan_id"],
         "additionalProperties": False,
@@ -314,6 +318,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "plan_id": {"type": "string"},
             "equipment_name": _EQ_PARAM,
+            "approval_token": {"type": "string", "description": "Scoped approval token for pre-approved operations."},
         },
         "required": ["plan_id"],
         "additionalProperties": False,
@@ -323,6 +328,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "plan_id": {"type": "string"},
             "equipment_name": _EQ_PARAM,
+            "approval_token": {"type": "string", "description": "Scoped approval token for pre-approved operations."},
         },
         "required": ["plan_id"],
         "additionalProperties": False,
@@ -385,7 +391,7 @@ class MinimalMcpStdioServer:
                     {
                         "protocolVersion": "2024-11-05",
                         "serverInfo": {"name": "eda-phase2-mcp-server", "version": "0.2.0"},
-                        "capabilities": {"tools": {}},
+                        "capabilities": {"tools": {}, "resources": {}},
                     },
                 )
             if method == "tools/list":
@@ -404,6 +410,19 @@ class MinimalMcpStdioServer:
                         ]
                     },
                 )
+            if method == "resources/list":
+                templates = self._adapter.resource_templates()
+                return self._response(request_id, {"resources": templates})
+            if method == "resources/read":
+                params = request.get("params") or {}
+                uri = params.get("uri", "")
+                if not uri:
+                    return self._error(request_id, -32602, "missing required param: uri")
+                result = await self._adapter.read_resource(uri)
+                return self._response(
+                    request_id,
+                    {"contents": [result]},
+                )
             if method == "tools/call":
                 params = request.get("params") or {}
                 name = params.get("name")
@@ -421,7 +440,14 @@ class MinimalMcpStdioServer:
                 )
             return self._error(request_id, -32601, f"method not found: {method}")
         except McpAdapterError as exc:
-            code = -32602 if exc.kind in ("invalid_request", "bound_exceeded") else -32000
+            if exc.kind in ("invalid_request", "bound_exceeded"):
+                code = -32602
+            elif exc.kind in ("policy_denied", "approval_required"):
+                code = -32603
+            elif exc.kind == "rate_limited":
+                code = -32604
+            else:
+                code = -32000
             return self._error(request_id, code, str(exc))
         except Exception as exc:
             return self._error(request_id, -32000, f"internal error: {type(exc).__name__}")

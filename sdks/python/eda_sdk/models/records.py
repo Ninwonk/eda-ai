@@ -12,6 +12,8 @@ class PlanDefinition:
     equipment_name: str
     parameters: tuple[str, ...]
     sampling_interval_seconds: float
+    events: tuple[str, ...] = ()
+    exceptions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

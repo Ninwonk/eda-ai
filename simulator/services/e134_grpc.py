@@ -632,8 +632,10 @@ def _parameters_from_plan(plan, model=None) -> tuple[str, ...]:
             for p in request.event_request.parameter_requests:
                 parameters.append(_resolve_param(p, model))
         elif request.HasField("exception_request"):
-            for p in request.exception_request.parameter_requests:
-                parameters.append(_resolve_param(p, model))
+            # ExceptionRequestType has no parameter_requests (SEMI E134 §B.20):
+            # only exception_request_id / source_id / exception_name / severity.
+            # Exception subscription is name-keyed; no parameter sub-collection.
+            continue
         elif request.HasField("trace_request"):
             for p in request.trace_request.parameter_requests:
                 parameters.append(_resolve_param(p, model))

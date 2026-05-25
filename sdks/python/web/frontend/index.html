@@ -1057,15 +1057,46 @@
               <input type="text" id="fPlanName" value="DefaultPlan" placeholder="e.g. DefaultPlan">
             </div>
             <div class="form-group" style="margin-bottom:12px">
-              <label>Parameters</label>
+              <label style="display:flex;align-items:center;justify-content:space-between">
+                <span>Parameters <span id="paramSourceHint" style="color:var(--text-muted);font-weight:400;font-size:10px;text-transform:none;letter-spacing:0">(connect to load from equipment metadata)</span></span>
+                <span style="display:flex;gap:6px">
+                  <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:10px" onclick="selectAllParams(true)">All</button>
+                  <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:10px" onclick="selectAllParams(false)">None</button>
+                  <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:10px" onclick="loadDcpParameters(true)">Reload</button>
+                </span>
+              </label>
               <div class="checkbox-group" id="paramCheckboxes">
-                <label class="checkbox-item"><input type="checkbox" value="BondForce" checked> BondForce</label>
-                <label class="checkbox-item"><input type="checkbox" value="HeadTemperature" checked>
-                  HeadTemperature</label>
-                <label class="checkbox-item"><input type="checkbox" value="AlignmentAccuracy" checked>
-                  AlignmentAccuracy</label>
-                <label class="checkbox-item"><input type="checkbox" value="ParticleCountSurface" checked>
-                  ParticleCountSurface</label>
+                <div class="empty-state" style="height:60px;grid-column:1/-1">
+                  <span style="color:var(--text-muted);font-size:11px">Connect to equipment to discover parameters</span>
+                </div>
+              </div>
+            </div>
+            <div class="form-group" style="margin-bottom:12px">
+              <label style="display:flex;align-items:center;justify-content:space-between">
+                <span>Events <span id="eventSourceHint" style="color:var(--text-muted);font-weight:400;font-size:10px;text-transform:none;letter-spacing:0">(per E134, DCP subscribes to specific equipment events)</span></span>
+                <span style="display:flex;gap:6px">
+                  <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:10px" onclick="selectAllEvents(true)">All</button>
+                  <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:10px" onclick="selectAllEvents(false)">None</button>
+                </span>
+              </label>
+              <div class="checkbox-group" id="eventCheckboxes">
+                <div class="empty-state" style="height:50px;grid-column:1/-1">
+                  <span style="color:var(--text-muted);font-size:11px">Connect to equipment to discover events</span>
+                </div>
+              </div>
+            </div>
+            <div class="form-group" style="margin-bottom:12px">
+              <label style="display:flex;align-items:center;justify-content:space-between">
+                <span>Exceptions <span id="exceptionSourceHint" style="color:var(--text-muted);font-weight:400;font-size:10px;text-transform:none;letter-spacing:0">(per E134, DCP subscribes to specific equipment exceptions)</span></span>
+                <span style="display:flex;gap:6px">
+                  <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:10px" onclick="selectAllExceptions(true)">All</button>
+                  <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:10px" onclick="selectAllExceptions(false)">None</button>
+                </span>
+              </label>
+              <div class="checkbox-group" id="exceptionCheckboxes">
+                <div class="empty-state" style="height:50px;grid-column:1/-1">
+                  <span style="color:var(--text-muted);font-size:11px">Connect to equipment to discover exceptions</span>
+                </div>
               </div>
             </div>
             <div class="form-grid" style="margin-bottom:12px">
@@ -1442,7 +1473,7 @@
       document.querySelectorAll('.panel').forEach(p => {
         p.classList.toggle('active', p.id === 'panel-' + name);
       });
-      if (name === 'dcps' && state.connected) refreshDcps();
+      if (name === 'dcps' && state.connected) { loadDcpParameters(); refreshDcps(); }
       if (name === 'metadata' && state.connected) loadMetadataTab();
       if (name === 'status' && state.connected) refreshStatus();
       if (name === 'runtime' && state.connected) refreshRuntime();
@@ -1888,6 +1919,7 @@
           renderConnectionList(resp.data.connections || []);
           showSessionInfo(resp.data.connections || []);
           refreshRuntime().catch(() => { });
+          loadDcpParameters().catch(() => { });
         } else {
           document.getElementById('connBadge').textContent = 'ERROR';
           document.getElementById('connBadge').className = 'conn-badge error';
@@ -1996,6 +2028,113 @@
     // ============================================================
     // DCPs
     // ============================================================
+    const DEFAULT_DCP_PARAMS = ['BondForce', 'HeadTemperature', 'AlignmentAccuracy', 'ParticleCountSurface'];
+
+    function selectAllParams(checked) {
+      document.querySelectorAll('#paramCheckboxes input[type=checkbox]').forEach(cb => { cb.checked = checked; });
+    }
+
+    function selectAllEvents(checked) {
+      document.querySelectorAll('#eventCheckboxes input[type=checkbox]').forEach(cb => { cb.checked = checked; });
+    }
+
+    function selectAllExceptions(checked) {
+      document.querySelectorAll('#exceptionCheckboxes input[type=checkbox]').forEach(cb => { cb.checked = checked; });
+    }
+
+    function renderSimpleCheckboxes(divId, items, idField, labelField, defaultChecked) {
+      const div = document.getElementById(divId);
+      if (!items || items.length === 0) {
+        div.innerHTML = '<div class="empty-state" style="height:50px;grid-column:1/-1"><span style="color:var(--text-muted);font-size:11px">No items discovered from equipment metadata</span></div>';
+        return;
+      }
+      div.innerHTML = items.map(it => {
+        const id = it[idField] || it.name;
+        const label = it.name || it[idField];
+        const checked = defaultChecked ? 'checked' : '';
+        const tip = it.description ? ` title="${(it.description || '').replace(/"/g, '&quot;')}"` : '';
+        const sevHint = it.severity ? ` <span style="color:var(--text-muted);font-size:10px">[sev ${it.severity}]</span>` : '';
+        return `<label class="checkbox-item"${tip}><input type="checkbox" value="${id}" ${checked}> ${label}${sevHint}</label>`;
+      }).join('');
+    }
+
+    function renderParamCheckboxes(params, defaultChecked) {
+      const div = document.getElementById('paramCheckboxes');
+      if (!params || params.length === 0) {
+        div.innerHTML = '<div class="empty-state" style="height:60px;grid-column:1/-1"><span style="color:var(--text-muted);font-size:11px">No parameters discovered from equipment metadata</span></div>';
+        return;
+      }
+      div.innerHTML = params.map(p => {
+        const id = p.parameter_id || p.name;
+        const label = p.name || p.parameter_id;
+        const unit = p.unit_id ? ` <span style="color:var(--text-muted);font-size:10px">(${p.unit_id})</span>` : '';
+        const checked = defaultChecked.includes(id) || defaultChecked.length === 0 ? 'checked' : '';
+        const tip = p.description ? ` title="${(p.description || '').replace(/"/g, '&quot;')}"` : '';
+        return `<label class="checkbox-item"${tip}><input type="checkbox" value="${id}" ${checked}> ${label}${unit}</label>`;
+      }).join('');
+    }
+
+    async function loadDcpParameters(force) {
+      const hint = document.getElementById('paramSourceHint');
+      const evtHint = document.getElementById('eventSourceHint');
+      const excHint = document.getElementById('exceptionSourceHint');
+      const eq = state.connectedEquipment || document.getElementById('fEquipmentName').value.trim();
+      if (!state.connected || !eq) {
+        if (!force) return;
+        if (hint) hint.textContent = '(not connected — using defaults)';
+        renderParamCheckboxes(DEFAULT_DCP_PARAMS.map(n => ({ parameter_id: n, name: n })), DEFAULT_DCP_PARAMS);
+        return;
+      }
+      if (hint) hint.textContent = '(loading from equipment metadata…)';
+      if (evtHint) evtHint.textContent = '(loading…)';
+      if (excHint) excHint.textContent = '(loading…)';
+
+      // Parameters
+      try {
+        const resp = await apiFetch(`/api/connections/${encodeURIComponent(eq)}/metadata/parameters`);
+        if (resp.status === 'ok' && Array.isArray(resp.data) && resp.data.length > 0) {
+          renderParamCheckboxes(resp.data, DEFAULT_DCP_PARAMS);
+          if (hint) hint.textContent = `(${resp.data.length} parameters from ${eq})`;
+        } else {
+          renderParamCheckboxes(DEFAULT_DCP_PARAMS.map(n => ({ parameter_id: n, name: n })), DEFAULT_DCP_PARAMS);
+          if (hint) hint.textContent = '(metadata unavailable — using defaults)';
+        }
+      } catch (e) {
+        renderParamCheckboxes(DEFAULT_DCP_PARAMS.map(n => ({ parameter_id: n, name: n })), DEFAULT_DCP_PARAMS);
+        if (hint) hint.textContent = '(load failed — using defaults)';
+      }
+
+      // Events
+      try {
+        const resp = await apiFetch(`/api/connections/${encodeURIComponent(eq)}/metadata/events`);
+        if (resp.status === 'ok' && Array.isArray(resp.data) && resp.data.length > 0) {
+          renderSimpleCheckboxes('eventCheckboxes', resp.data, 'event_id', 'name', true);
+          if (evtHint) evtHint.textContent = `(${resp.data.length} events from ${eq})`;
+        } else {
+          renderSimpleCheckboxes('eventCheckboxes', [], 'event_id', 'name', true);
+          if (evtHint) evtHint.textContent = '(no events available)';
+        }
+      } catch (e) {
+        renderSimpleCheckboxes('eventCheckboxes', [], 'event_id', 'name', true);
+        if (evtHint) evtHint.textContent = '(load failed)';
+      }
+
+      // Exceptions
+      try {
+        const resp = await apiFetch(`/api/connections/${encodeURIComponent(eq)}/metadata/exceptions`);
+        if (resp.status === 'ok' && Array.isArray(resp.data) && resp.data.length > 0) {
+          renderSimpleCheckboxes('exceptionCheckboxes', resp.data, 'exception_id', 'name', true);
+          if (excHint) excHint.textContent = `(${resp.data.length} exceptions from ${eq})`;
+        } else {
+          renderSimpleCheckboxes('exceptionCheckboxes', [], 'exception_id', 'name', true);
+          if (excHint) excHint.textContent = '(no exceptions available)';
+        }
+      } catch (e) {
+        renderSimpleCheckboxes('exceptionCheckboxes', [], 'exception_id', 'name', true);
+        if (excHint) excHint.textContent = '(load failed)';
+      }
+    }
+
     async function refreshDcps() {
       const equipment_name = state.connectedEquipment || document.getElementById('fEquipmentName').value.trim() || 'HB-C2W-9000-A';
       try {
@@ -2039,15 +2178,20 @@
       const auto_activate = document.getElementById('fAutoActivate').checked;
 
       const checked = [...document.querySelectorAll('#paramCheckboxes input[type=checkbox]:checked')].map(c => c.value);
+      const checkedEvents = [...document.querySelectorAll('#eventCheckboxes input[type=checkbox]:checked')].map(c => c.value);
+      const checkedExceptions = [...document.querySelectorAll('#exceptionCheckboxes input[type=checkbox]:checked')].map(c => c.value);
       if (!plan_name) { showAlert('dcpAlert', 'error', 'Plan name is required.'); return; }
-      if (checked.length === 0) { showAlert('dcpAlert', 'error', 'Select at least one parameter.'); return; }
+      if (checked.length === 0 && checkedEvents.length === 0 && checkedExceptions.length === 0) {
+        showAlert('dcpAlert', 'error', 'Select at least one parameter, event, or exception.');
+        return;
+      }
 
       hideAlert('dcpAlert');
       try {
         const resp = await apiFetch(`/api/connections/${encodeURIComponent(equipment_name)}/dcps`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ plan_name, parameters: checked, sampling_interval_seconds, auto_activate }),
+          body: JSON.stringify({ plan_name, parameters: checked, events: checkedEvents, exceptions: checkedExceptions, sampling_interval_seconds, auto_activate }),
         });
         if (resp.status === 'ok') {
           // Check if governance approval is required
@@ -2478,6 +2622,7 @@
             renderConnectionList(resp.data);
             showSessionInfo(active);
             refreshRuntime().catch(() => { });
+            loadDcpParameters().catch(() => { });
           }
         }
       }).catch(() => { });

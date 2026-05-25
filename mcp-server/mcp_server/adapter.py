@@ -3,10 +3,26 @@ from __future__ import annotations
 import contextvars
 import inspect
 import secrets
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timezone
+from enum import Enum
 from typing import Any
 
+from eda_sdk.errors import (
+    EdaApprovalRequiredError,
+    EdaGovernanceConfigurationError,
+    EdaPolicyDeniedError,
+    EdaRateLimitedError,
+)
+
+# Governance exception types that must propagate to call_tool_with_audit
+# rather than being swallowed by the broad Exception handler in tool methods.
+_GOVERNANCE_EXCEPTIONS = (
+    EdaPolicyDeniedError,
+    EdaRateLimitedError,
+    EdaApprovalRequiredError,
+    EdaGovernanceConfigurationError,
+)
 from eda_sdk.models.records import (
     DataQuery,
     EventQuery,
@@ -285,6 +301,67 @@ class EdaMcpAdapter:
     def _is_governed(self) -> bool:
         return _GOVERNANCE_AVAILABLE and GovernedEdaService is not None and isinstance(self._sdk, GovernedEdaService)
 
+    # ------------------------------------------------------------------
+    # MCP Resource support
+    # ------------------------------------------------------------------
+
+    def resource_templates(self) -> list[dict[str, Any]]:
+        """Return the list of MCP resource templates (with URI patterns)."""
+        return [
+            {"uri": "eda://connections", "name": "EDA Connections", "mimeType": "application/json"},
+            {"uriTemplate": "eda://{equipment_name}/structure", "name": "Equipment Structure", "mimeType": "application/json"},
+            {"uriTemplate": "eda://{equipment_name}/parameters", "name": "Equipment Parameters", "mimeType": "application/json"},
+            {"uriTemplate": "eda://{equipment_name}/state-machines", "name": "Equipment State Machines", "mimeType": "application/json"},
+            {"uriTemplate": "eda://{equipment_name}/exceptions/current", "name": "Current Exceptions", "mimeType": "application/json"},
+            {"uriTemplate": "eda://{equipment_name}/plans/defined", "name": "Defined Plans", "mimeType": "application/json"},
+            {"uriTemplate": "eda://{equipment_name}/plans/active", "name": "Active Plans", "mimeType": "application/json"},
+            {"uriTemplate": "eda://{equipment_name}/consumer/status", "name": "Consumer Status", "mimeType": "application/json"},
+        ]
+
+    async def read_resource(self, uri: str) -> dict[str, Any]:
+        """Read an MCP resource by URI. Returns JSON-serializable content."""
+        import json as _json
+        import re
+
+        # eda://connections
+        if uri == "eda://connections":
+            connections = await self._sdk.list_connections(**self._caller_kwargs())
+            return {"uri": uri, "mimeType": "application/json", "text": _json.dumps({"connections": connections})}
+
+        # Parse equipment_name from URI: eda://{equipment_name}/...
+        m = re.match(r"^eda://([^/]+)/(.+)$", uri)
+        if not m:
+            raise McpAdapterError(f"unknown resource URI: {uri}", "invalid_request")
+        equipment_name = m.group(1)
+        path = m.group(2)
+
+        if path == "structure":
+            structure = await self._sdk.get_equipment_structure(equipment_name, **self._caller_kwargs())
+            return {"uri": uri, "mimeType": "application/json", "text": _json.dumps(metadata_to_dict(structure))}
+        elif path == "parameters":
+            params = await self._sdk.get_parameters_metadata(equipment_name, **self._caller_kwargs())
+            return {"uri": uri, "mimeType": "application/json", "text": _json.dumps([metadata_to_dict(p) for p in params])}
+        elif path == "state-machines":
+            sms = await self._sdk.get_state_machines(equipment_name, **self._caller_kwargs())
+            return {"uri": uri, "mimeType": "application/json", "text": _json.dumps([metadata_to_dict(sm) for sm in sms])}
+        elif path == "exceptions/current":
+            exceptions = await self._sdk.query_exceptions(
+                ExceptionQuery(equipment_name=equipment_name, state="set"),
+                **self._caller_kwargs(),
+            )
+            return {"uri": uri, "mimeType": "application/json", "text": _json.dumps([record_to_dict(e) for e in exceptions])}
+        elif path == "plans/defined":
+            plans = await self._sdk.list_defined_plans(equipment_name, **self._caller_kwargs())
+            return {"uri": uri, "mimeType": "application/json", "text": _json.dumps({"plans": plans})}
+        elif path == "plans/active":
+            plans = await self._sdk.list_active_plans(equipment_name, **self._caller_kwargs())
+            return {"uri": uri, "mimeType": "application/json", "text": _json.dumps({"plans": plans})}
+        elif path == "consumer/status":
+            status = self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs())
+            return {"uri": uri, "mimeType": "application/json", "text": _json.dumps(record_to_dict(status))}
+        else:
+            raise McpAdapterError(f"unknown resource path: {path}", "invalid_request")
+
     def _caller_kwargs(self) -> dict[str, Any]:
         """Return {'caller': identity} for SDK calls when governance is active, else empty dict.
 
@@ -362,6 +439,56 @@ class EdaMcpAdapter:
                 {"arguments": _safe_argument_summary(kwargs), "error": str(e)},
             )
             raise
+        except EdaPolicyDeniedError as e:
+            self._increment_metric("tool_failures_total")
+            self._increment_metric("failures_by_kind", "policy_denied")
+            self._increment_metric("governance_decisions", "denied")
+            self._record_audit(
+                tool_name,
+                "denied",
+                identity,
+                {"arguments": _safe_argument_summary(kwargs), "error": str(e), "reason": e.reason},
+            )
+            raise McpAdapterError(
+                f"policy denied: {e.reason}", "policy_denied"
+            ) from e
+        except EdaApprovalRequiredError as e:
+            self._increment_metric("tool_failures_total")
+            self._increment_metric("failures_by_kind", "approval_required")
+            self._increment_metric("governance_decisions", "approval_required")
+            self._record_audit(
+                tool_name,
+                "approval_required",
+                identity,
+                {"arguments": _safe_argument_summary(kwargs), "correlation_id": e.correlation_id},
+            )
+            raise McpAdapterError(
+                f"approval required: correlation_id={e.correlation_id}", "approval_required"
+            ) from e
+        except EdaRateLimitedError as e:
+            self._increment_metric("tool_failures_total")
+            self._increment_metric("failures_by_kind", "rate_limited")
+            self._increment_metric("governance_decisions", "rate_limited")
+            self._record_audit(
+                tool_name,
+                "rate_limited",
+                identity,
+                {"arguments": _safe_argument_summary(kwargs), "retry_after": e.retry_after_seconds},
+            )
+            raise McpAdapterError(
+                f"rate limited: retry after {e.retry_after_seconds}s", "rate_limited"
+            ) from e
+        except EdaGovernanceConfigurationError as e:
+            self._increment_metric("tool_failures_total")
+            self._increment_metric("failures_by_kind", "governance_config")
+            self._increment_metric("governance_decisions", "error")
+            self._record_audit(
+                tool_name,
+                "error",
+                identity,
+                {"arguments": _safe_argument_summary(kwargs), "error": str(e)},
+            )
+            raise McpAdapterError(str(e), "governance_config") from e
         except Exception as e:
             self._increment_metric("tool_failures_total")
             self._increment_metric("failures_by_kind", type(e).__name__)
@@ -425,6 +552,8 @@ class EdaMcpAdapter:
             return {"connections": await self._sdk.list_connections(**self._caller_kwargs()), "correlation_id": cid}
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -437,6 +566,8 @@ class EdaMcpAdapter:
             }
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -454,30 +585,35 @@ class EdaMcpAdapter:
         try:
             self._validate_time_bounds(start_time, end_time)
             resolved_limit, truncated = self._validate_limit(limit)
+            resolved_time_basis = time_basis or self._config.query_defaults.default_time_basis
             records = await self._sdk.query_collected_data(
                 DataQuery(
                     equipment_name=equipment_name,
                     plan_id=plan_id,
                     parameter_names=tuple(parameter_names or ()),
                     time_range=_time_range(start_time, end_time),
+                    time_basis=resolved_time_basis,
+                    limit=resolved_limit,
                 ),
                 **self._caller_kwargs(),
             )
-            if resolved_limit is not None:
-                records = records[:resolved_limit]
+            if resolved_limit is not None and len(records) > resolved_limit:
+                records = records[-resolved_limit:]
             return {
                 "equipment_name": equipment_name,
                 "records": [record_to_dict(record) for record in records],
                 "summary": _summarize_data(records),
                 "retention_limited": False,
                 "correlation_id": cid,
-                "time_basis": time_basis or self._config.query_defaults.default_time_basis,
+                "time_basis": resolved_time_basis,
                 "truncated": truncated,
             }
         except McpAdapterError:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -494,28 +630,33 @@ class EdaMcpAdapter:
         try:
             self._validate_time_bounds(start_time, end_time)
             resolved_limit, truncated = self._validate_limit(limit)
+            resolved_time_basis = time_basis or self._config.query_defaults.default_time_basis
             records = await self._sdk.query_events(
                 EventQuery(
                     equipment_name=equipment_name,
                     event_name=event_name,
                     time_range=_time_range(start_time, end_time),
+                    time_basis=resolved_time_basis,
+                    limit=resolved_limit,
                 ),
                 **self._caller_kwargs(),
             )
-            if resolved_limit is not None:
-                records = records[:resolved_limit]
+            if resolved_limit is not None and len(records) > resolved_limit:
+                records = records[-resolved_limit:]
             return {
                 "equipment_name": equipment_name,
                 "records": [record_to_dict(record) for record in records],
                 "retention_limited": False,
                 "correlation_id": cid,
-                "time_basis": time_basis or self._config.query_defaults.default_time_basis,
+                "time_basis": resolved_time_basis,
                 "truncated": truncated,
             }
         except McpAdapterError:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -533,30 +674,35 @@ class EdaMcpAdapter:
         try:
             self._validate_time_bounds(start_time, end_time)
             resolved_limit, truncated = self._validate_limit(limit)
+            resolved_time_basis = time_basis or self._config.query_defaults.default_time_basis
             records = await self._sdk.query_exceptions(
                 ExceptionQuery(
                     equipment_name=equipment_name,
                     severity=severity,
                     time_range=_time_range(start_time, end_time),
+                    time_basis=resolved_time_basis,
+                    limit=resolved_limit,
                 ),
                 **self._caller_kwargs(),
             )
             if state is not None:
                 records = [r for r in records if r.state == state]
-            if resolved_limit is not None:
-                records = records[:resolved_limit]
+            if resolved_limit is not None and len(records) > resolved_limit:
+                records = records[-resolved_limit:]
             return {
                 "equipment_name": equipment_name,
                 "records": [record_to_dict(record) for record in records],
                 "retention_limited": False,
                 "correlation_id": cid,
-                "time_basis": time_basis or self._config.query_defaults.default_time_basis,
+                "time_basis": resolved_time_basis,
                 "truncated": truncated,
             }
         except McpAdapterError:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -574,30 +720,35 @@ class EdaMcpAdapter:
         try:
             self._validate_time_bounds(start_time, end_time)
             resolved_limit, truncated = self._validate_limit(limit)
+            resolved_time_basis = time_basis or self._config.query_defaults.default_time_basis
             records = await self._sdk.query_notifications(
                 NotificationQuery(
                     equipment_name=equipment_name,
                     notification_type=notification_type,
                     time_range=_time_range(start_time, end_time),
+                    time_basis=resolved_time_basis,
+                    limit=resolved_limit,
                 ),
                 **self._caller_kwargs(),
             )
             if plan_id is not None:
                 records = [r for r in records if r.plan_id == plan_id]
-            if resolved_limit is not None:
-                records = records[:resolved_limit]
+            if resolved_limit is not None and len(records) > resolved_limit:
+                records = records[-resolved_limit:]
             return {
                 "equipment_name": equipment_name,
                 "records": [record_to_dict(record) for record in records],
                 "retention_limited": False,
                 "correlation_id": cid,
-                "time_basis": time_basis or self._config.query_defaults.default_time_basis,
+                "time_basis": resolved_time_basis,
                 "truncated": truncated,
             }
         except McpAdapterError:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -619,6 +770,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -631,6 +784,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -643,6 +798,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -661,6 +818,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -673,6 +832,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -693,6 +854,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -715,6 +878,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -735,6 +900,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -751,6 +918,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -771,6 +940,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -791,6 +962,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -807,6 +980,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -823,6 +998,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -839,6 +1016,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -849,24 +1028,28 @@ class EdaMcpAdapter:
     async def eda_list_defined_plans(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            plans = await self._sdk.list_defined_plans(**self._caller_kwargs())
+            plans = await self._sdk.list_defined_plans(equipment_name, **self._caller_kwargs())
             return {"plans": plans, "equipment_name": equipment_name, "correlation_id": cid}
         except McpAdapterError:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
     async def eda_list_active_plans(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            plans = await self._sdk.list_active_plans(**self._caller_kwargs())
+            plans = await self._sdk.list_active_plans(equipment_name, **self._caller_kwargs())
             return {"plans": plans, "equipment_name": equipment_name, "correlation_id": cid}
         except McpAdapterError:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -877,7 +1060,9 @@ class EdaMcpAdapter:
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            plan = await self._sdk.get_plan_definition(plan_id, **self._caller_kwargs())
+            # SDK signature: get_plan_definition(equipment_name, plan_id)
+            # _require_single_equipment resolves None to the default single equipment
+            plan = await self._sdk.get_plan_definition(equipment_name, plan_id, **self._caller_kwargs())
             return {
                 "plan": record_to_dict(plan),
                 "equipment_name": equipment_name,
@@ -887,6 +1072,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -894,7 +1081,7 @@ class EdaMcpAdapter:
         cid = _new_correlation_id()
         try:
             status = record_to_dict(self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs()))
-            active_plans = await self._sdk.list_active_plans(**self._caller_kwargs())
+            active_plans = await self._sdk.list_active_plans(equipment_name, **self._caller_kwargs())
             return {
                 "consumer_status": status,
                 "active_plans": active_plans,
@@ -905,6 +1092,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -918,11 +1107,23 @@ class EdaMcpAdapter:
         parameters: list[str],
         sampling_interval_seconds: float,
         equipment_name: str | None = None,
+        approval_token: str | None = None,
+        events: list[str] | None = None,
+        exceptions: list[str] | None = None,
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
+            call_kwargs = self._caller_kwargs()
+            if approval_token is not None:
+                call_kwargs["approval_token"] = approval_token
             result = await self._sdk.define_plan(
-                plan_name, parameters, sampling_interval_seconds, **self._caller_kwargs()
+                plan_name=plan_name,
+                parameters=tuple(parameters),
+                sampling_interval_seconds=sampling_interval_seconds,
+                equipment_name=equipment_name,
+                events=tuple(events) if events else (),
+                exceptions=tuple(exceptions) if exceptions else (),
+                **call_kwargs,
             )
             if _GOVERNANCE_AVAILABLE and ApprovalRequired is not None and isinstance(result, ApprovalRequired):
                 return {
@@ -943,6 +1144,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -950,10 +1153,19 @@ class EdaMcpAdapter:
         self,
         plan_id: str,
         equipment_name: str | None = None,
+        approval_token: str | None = None,
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            result = await self._sdk.activate_plan(plan_id, **self._caller_kwargs())
+            call_kwargs = self._caller_kwargs()
+            if approval_token is not None:
+                call_kwargs["approval_token"] = approval_token
+            # GovernedEdaService.activate_plan(equipment_name, plan_id, ...)
+            # When equipment_name is None, pass only plan_id so SDK resolves the default equipment
+            if equipment_name is not None:
+                result = await self._sdk.activate_plan(equipment_name, plan_id, **call_kwargs)
+            else:
+                result = await self._sdk.activate_plan(plan_id, **call_kwargs)
             if _GOVERNANCE_AVAILABLE and ApprovalRequired is not None and isinstance(result, ApprovalRequired):
                 return {
                     "approval_required": True,
@@ -972,6 +1184,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -979,10 +1193,17 @@ class EdaMcpAdapter:
         self,
         plan_id: str,
         equipment_name: str | None = None,
+        approval_token: str | None = None,
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            result = await self._sdk.deactivate_plan(plan_id, **self._caller_kwargs())
+            call_kwargs = self._caller_kwargs()
+            if approval_token is not None:
+                call_kwargs["approval_token"] = approval_token
+            if equipment_name is not None:
+                result = await self._sdk.deactivate_plan(equipment_name, plan_id, **call_kwargs)
+            else:
+                result = await self._sdk.deactivate_plan(plan_id, **call_kwargs)
             if _GOVERNANCE_AVAILABLE and ApprovalRequired is not None and isinstance(result, ApprovalRequired):
                 return {
                     "approval_required": True,
@@ -1001,6 +1222,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -1008,10 +1231,17 @@ class EdaMcpAdapter:
         self,
         plan_id: str,
         equipment_name: str | None = None,
+        approval_token: str | None = None,
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            result = await self._sdk.delete_plan(plan_id, **self._caller_kwargs())
+            call_kwargs = self._caller_kwargs()
+            if approval_token is not None:
+                call_kwargs["approval_token"] = approval_token
+            if equipment_name is not None:
+                result = await self._sdk.delete_plan(equipment_name, plan_id, **call_kwargs)
+            else:
+                result = await self._sdk.delete_plan(plan_id, **call_kwargs)
             if _GOVERNANCE_AVAILABLE and ApprovalRequired is not None and isinstance(result, ApprovalRequired):
                 return {
                     "approval_required": True,
@@ -1030,6 +1260,8 @@ class EdaMcpAdapter:
             raise
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
         except Exception as exc:
             raise McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error") from exc
 
@@ -1309,3 +1541,23 @@ def _operation_class_for_tool(tool_name: str) -> str:
     if tool_name == "eda_health_check":
         return "diagnostic"
     return "unknown"
+
+
+def _json_safe(obj: Any) -> Any:
+    """Recursively convert a value to a JSON-serializable form.
+
+    Handles dataclasses (via asdict), Enum values, datetime, and nested structures.
+    """
+    if obj is None or isinstance(obj, (str, int, float, bool)):
+        return obj
+    if isinstance(obj, Enum):
+        return obj.value
+    if isinstance(obj, datetime):
+        return obj.isoformat()
+    if hasattr(obj, "__dataclass_fields__"):
+        return {k: _json_safe(v) for k, v in asdict(obj).items()}
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(item) for item in obj]
+    return str(obj)

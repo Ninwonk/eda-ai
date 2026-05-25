@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 import uuid
+from enum import Enum
 from typing import Any
 
 import grpc
@@ -47,8 +48,21 @@ def _friendly_error(exc: Exception) -> str:
     return str(exc)
 
 
+def json_safe(value: Any) -> Any:
+    """Convert SDK model objects into JSON-serializable values."""
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        value = dataclasses.asdict(value)
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, dict):
+        return {str(k): json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [json_safe(item) for item in value]
+    return value
+
+
 def make_ok(data: Any, request_id: str | None = None) -> dict[str, Any]:
-    result: dict[str, Any] = {"request_id": request_id or str(uuid.uuid4()), "status": "ok", "data": data}
+    result: dict[str, Any] = {"request_id": request_id or str(uuid.uuid4()), "status": "ok", "data": json_safe(data)}
     return result
 
 
@@ -303,14 +317,25 @@ class DcpController:
         parameters: list[str],
         sampling_interval_seconds: float,
         auto_activate: bool,
+        events: list[str] | None = None,
+        exceptions: list[str] | None = None,
         request_id: str | None = None,
     ) -> dict[str, Any]:
+        events = events or []
+        exceptions = exceptions or []
         sdk, err = self._require_sdk(request_id)
         if err:
             return err
         assert sdk is not None
         try:
-            plan_or_approval = await sdk.define_plan(plan_name, tuple(parameters), sampling_interval_seconds)
+            plan_or_approval = await sdk.define_plan(
+                plan_name=plan_name,
+                parameters=tuple(parameters),
+                sampling_interval_seconds=sampling_interval_seconds,
+                events=tuple(events),
+                exceptions=tuple(exceptions),
+                equipment_name=equipment_name,
+            )
             if isinstance(plan_or_approval, ApprovalRequired):
                 token = str(uuid.uuid4())
                 self._pending_approvals[token] = {
@@ -320,6 +345,8 @@ class DcpController:
                     "parameters": parameters,
                     "sampling_interval_seconds": sampling_interval_seconds,
                     "auto_activate": auto_activate,
+                    "events": events,
+                    "exceptions": exceptions,
                     "correlation_id": plan_or_approval.correlation_id,
                 }
                 return make_ok(
@@ -332,12 +359,29 @@ class DcpController:
                     request_id,
                 )
             plan = plan_or_approval
+            # plan may be a plan_id string (governed path) or a PlanDefinition.
+            if isinstance(plan, str):
+                plan_id_val: str | None = plan
+                plan_name_val = plan_name
+                plan_params = list(parameters)
+                plan_events = list(events)
+                plan_exceptions = list(exceptions)
+                eq_name_val = equipment_name
+            else:
+                plan_id_val = plan.plan_id
+                plan_name_val = plan.plan_name
+                plan_params = list(plan.parameters)
+                plan_events = list(getattr(plan, "events", ()) or events)
+                plan_exceptions = list(getattr(plan, "exceptions", ()) or exceptions)
+                eq_name_val = plan.equipment_name
             result = {
-                "plan_id": plan.plan_id,
-                "plan_name": plan.plan_name,
-                "equipment_name": plan.equipment_name,
-                "parameters": list(plan.parameters),
-                "sampling_interval_seconds": plan.sampling_interval_seconds,
+                "plan_id": plan_id_val,
+                "plan_name": plan_name_val,
+                "equipment_name": eq_name_val,
+                "parameters": plan_params,
+                "events": plan_events,
+                "exceptions": plan_exceptions,
+                "sampling_interval_seconds": sampling_interval_seconds,
                 "active": False,
             }
             if auto_activate and plan.plan_id:
@@ -497,18 +541,23 @@ class DcpController:
         try:
             if operation == "define_plan":
                 plan = await sdk_raw.define_plan(
-                    pending["plan_name"],
-                    tuple(pending["parameters"]),
-                    pending["sampling_interval_seconds"],
+                    plan_name=pending["plan_name"],
+                    parameters=tuple(pending["parameters"]),
+                    sampling_interval_seconds=pending["sampling_interval_seconds"],
+                    events=tuple(pending.get("events", []) or []),
+                    exceptions=tuple(pending.get("exceptions", []) or []),
+                    equipment_name=pending.get("equipment_name"),
                 )
+                plan_id_val = plan if isinstance(plan, str) else plan.plan_id
+                plan_name_val = pending["plan_name"] if isinstance(plan, str) else plan.plan_name
                 result: dict[str, Any] = {
                     "approved": True,
-                    "plan_id": plan.plan_id,
-                    "plan_name": plan.plan_name,
+                    "plan_id": plan_id_val,
+                    "plan_name": plan_name_val,
                     "active": False,
                 }
-                if pending.get("auto_activate") and plan.plan_id:
-                    await sdk_raw.activate_plan(plan.plan_id)
+                if pending.get("auto_activate") and plan_id_val:
+                    await sdk_raw.activate_plan(plan_id_val)
                     result["active"] = True
                 return make_ok(result, request_id)
             elif operation == "activate_plan":
@@ -581,6 +630,32 @@ class MetadataController:
             types = await sdk.get_type_definitions(equipment_name)
             return make_ok(
                 [{"type_id": t.type_id, "category": t.base_type, "description": t.description} for t in types],
+                request_id,
+            )
+        except Exception as exc:
+            return make_error("METADATA_FAILED", _friendly_error(exc), request_id)
+
+    async def get_events(self, equipment_name: str, request_id: str | None = None) -> dict[str, Any]:
+        sdk, err = self._require_sdk(request_id)
+        if err:
+            return err
+        try:
+            events = await sdk.get_events_metadata(equipment_name)
+            return make_ok(
+                [{"event_id": e.event_id, "name": e.event_id, "description": e.description, "node_id": e.node_id} for e in events],
+                request_id,
+            )
+        except Exception as exc:
+            return make_error("METADATA_FAILED", _friendly_error(exc), request_id)
+
+    async def get_exceptions(self, equipment_name: str, request_id: str | None = None) -> dict[str, Any]:
+        sdk, err = self._require_sdk(request_id)
+        if err:
+            return err
+        try:
+            exceptions = await sdk.get_exceptions_metadata(equipment_name)
+            return make_ok(
+                [{"exception_id": e.exception_id, "name": e.exception_id, "description": e.description, "severity": e.severity, "node_id": e.node_id} for e in exceptions],
                 request_id,
             )
         except Exception as exc:

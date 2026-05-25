@@ -1046,6 +1046,8 @@ class EdaService:
         parameters: tuple[str, ...] | list[str] | None = None,
         equipment_name: str | None = None,
         plan_id: str | None = None,
+        events: tuple[str, ...] | list[str] | None = None,
+        exceptions: tuple[str, ...] | list[str] | None = None,
     ) -> str:
         """Define a new data collection plan and return the equipment plan id."""
         # Support keyword-only form: define_plan(plan_name=..., parameters=..., ...)
@@ -1057,6 +1059,8 @@ class EdaService:
                 equipment_name=eq,
                 parameters=tuple(parameters),
                 sampling_interval_seconds=sampling_interval_seconds or 1.0,
+                events=tuple(events) if events else (),
+                exceptions=tuple(exceptions) if exceptions else (),
             )
         elif isinstance(plan_def, PlanDefinition):
             eq = self._require_single_equipment(equipment_name_or_plan_name)
@@ -1069,6 +1073,8 @@ class EdaService:
                 equipment_name=eq,
                 parameters=tuple(plan_def) if plan_def is not None else (),
                 sampling_interval_seconds=sampling_interval_seconds or 1.0,
+                events=tuple(events) if events else (),
+                exceptions=tuple(exceptions) if exceptions else (),
             )
         await self._ensure_connected(eq)
         self._assert_not_degraded(eq, "define_plan")
@@ -1077,6 +1083,8 @@ class EdaService:
             resolved_plan.plan_name,
             resolved_plan.parameters,
             resolved_plan.sampling_interval_seconds,
+            events=resolved_plan.events,
+            exceptions=resolved_plan.exceptions,
         )
         self._update_plan_projection(eq, plan, "DEFINED")
         self._consumer.remember_plan_parameters(eq, plan.plan_id, plan.parameters)
@@ -1099,6 +1107,8 @@ class EdaService:
             eq,
             plan.plan_name,
             plan.parameters,
+            events=plan.events,
+            exceptions=plan.exceptions,
         )
         self._update_plan_projection(eq, activated, "ACTIVE")
         self._consumer.remember_plan_parameters(eq, activated.plan_id, activated.parameters)

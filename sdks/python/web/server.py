@@ -103,6 +103,8 @@ class DefineDcpRequest(BaseModel):
     parameters: list[str]
     sampling_interval_seconds: float = 1.0
     auto_activate: bool = False
+    events: list[str] = []
+    exceptions: list[str] = []
     request_id: str = ""
 
 
@@ -288,6 +290,16 @@ def create_app() -> FastAPI:
         result = await meta_ctrl.get_revision(equipment_name, request_id or None)
         return JSONResponse(result)
 
+    @app.get("/api/connections/{equipment_name}/metadata/events")
+    async def get_metadata_events(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await meta_ctrl.get_events(equipment_name, request_id or None)
+        return JSONResponse(result)
+
+    @app.get("/api/connections/{equipment_name}/metadata/exceptions")
+    async def get_metadata_exceptions(equipment_name: str, request_id: str = "") -> JSONResponse:
+        result = await meta_ctrl.get_exceptions(equipment_name, request_id or None)
+        return JSONResponse(result)
+
     # ------------------------------------------------------------------
     # DCP endpoints
     # ------------------------------------------------------------------
@@ -306,6 +318,8 @@ def create_app() -> FastAPI:
             parameters=body.parameters,
             sampling_interval_seconds=body.sampling_interval_seconds,
             auto_activate=body.auto_activate,
+            events=body.events,
+            exceptions=body.exceptions,
             request_id=body.request_id or str(uuid.uuid4()),
         )
         status_code = 200 if result["status"] == "ok" else 400

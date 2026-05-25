@@ -10,6 +10,8 @@ from typing import Any
 
 from fastapi import WebSocket
 
+from web.controllers import json_safe
+
 logger = logging.getLogger(__name__)
 
 
@@ -44,7 +46,7 @@ class LiveUpdateBridge:
         clock_drifts: list[dict[str, Any]] = []
         if sdk is not None:
             try:
-                connections = await sdk.list_connections()
+                connections = json_safe(await sdk.list_connections())
             except Exception:
                 pass
             try:
