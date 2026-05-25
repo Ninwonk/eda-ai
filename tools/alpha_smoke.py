@@ -363,18 +363,34 @@ async def run_smoke(
             }
         )
 
-        failures = [
+        mcp_failures = [
             name
             for name, result in report["mcp_queries"].items()
             if result != "pass"
         ]
-        if failures:
+        if mcp_failures:
             report["errors"].append(
-                f"MCP query checks failed: {', '.join(failures)}"
+                f"MCP query checks failed: {', '.join(mcp_failures)}"
             )
-        else:
+
+        # Always run governance probe so CI evidence is always collected.
+        gov = await _run_governance_probe(sdk)
+        report["governance"] = gov
+
+        # Validate governance evidence requirements AFTER the probe completes.
+        if not gov.get("enabled"):
+            report["errors"].append("governance_probe_error: governance not enabled")
+        if not gov.get("allowed_query_ok"):
+            report["errors"].append("governance_probe_error: no allowed query recorded")
+        if not gov.get("approval_required_triggered"):
+            report["errors"].append(
+                "governance_probe_error: approval_required not triggered "
+                "(governance.decisions.approval_required must be >= 1)"
+            )
+
+        # Set final status only after ALL checks are evaluated.
+        if not report["errors"]:
             report["status"] = "pass"
-            report["governance"] = await _run_governance_probe(sdk)
 
     except Exception as exc:
         report["errors"].append(f"{type(exc).__name__}: {exc}")
