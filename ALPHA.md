@@ -35,7 +35,7 @@ EDA with AI Alpha is a repeatable local validation package for:
 | Real equipment production connection | The current validation target is the local simulator. |
 | Formal SEMI conformance certification | Current evidence is internal compatibility/conformance evidence only. |
 | Enterprise credential vault | Credential provider abstractions exist, but a full vault integration is future work. |
-| Production mTLS deployment | TLS/mTLS may be used as an experimental local profile, not a production guarantee. |
+| mTLS production deployment | SDK/simulator support is present, but alpha evidence gates default to one-way TLS profile only; mTLS requires additional certificate orchestration and validation work before claiming production readiness. |
 | Multi-language SDK delivery | Shared fixtures can guide future C# and C++ SDKs; those SDKs are not alpha deliverables. |
 | InfluxDB production history backend | Current alpha validation centers on memory and SQLite-backed local persistence. |
 | Autonomous agent operations | Agent work remains exploratory. MCP/governance boundaries should be validated before write-capable agent workflows. |
@@ -82,6 +82,7 @@ Expected command:
 
 ```powershell
 uv run python tools/alpha_smoke.py
+uv run python tools/alpha_smoke.py --config config/simulator_tls_demo.yaml
 uv run python sdk_demo.py --config config/local_dev.yaml --smoke
 uv run python mcp_demo.py --config config/local_dev.yaml --smoke
 ```
@@ -164,7 +165,7 @@ Additional gate checks:
 | P0 | Alpha smoke harness | One command produces a pass/fail JSON report. |
 | P1 | API surface freeze | SDK and MCP APIs are labeled stable, experimental, or internal. |
 | P1 | SQLite restart and Consumer replay acceptance | Restart and disconnect behavior is documented and testable. |
-| P2 | TLS/mTLS demo profile | Local secure profile runs and remains clearly marked experimental. |
+| P2 | TLS/mTLS demo profile | TLS demo smoke evidence runs in CI; mTLS remains a follow-on hardening/operationalization task. |
 | P2 | Governance demo evidence | Approval, rate limit, and audit outcomes are visible in a JSON report or demo UI. |
 
 ## Documentation Policy

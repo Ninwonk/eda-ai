@@ -131,7 +131,7 @@ All three demos load configuration from `config/*.yaml`:
 
 - `config/local_dev.yaml` (default)
 - `config/simulator_extended.yaml`
-- `config/simulator_tls_demo.yaml` (experimental TLS profile; requires certificate files)
+- `config/simulator_tls_demo.yaml` (experimental TLS profile; requires certificate files; one-way TLS enabled by default, mTLS remains configurable)
 
 Each demo bootstraps an in-process simulator and exposes a web frontend for live exploration.
 
@@ -148,6 +148,7 @@ Before tagging `0.1.0-alpha`, the documentation and tests should converge on the
 | P0 | Add alpha smoke harness | `uv run python tools/alpha_smoke.py` runs simulator -> SDK -> MCP query and emits a JSON report. |
 | P1 | Freeze alpha API surface | SDK/MCP APIs are marked stable, experimental, or internal for alpha users. |
 | P1 | Add SQLite restart/replay acceptance | Restart and Consumer disconnect behavior are testable and documented. |
+| P2 | TLS + governance gate closure | Run `tools/alpha_smoke.py` for both local and TLS profiles and require governance decision evidence (`allowed` + `approval_required`) in report outputs. |
 
 ## Documentation Map
 
