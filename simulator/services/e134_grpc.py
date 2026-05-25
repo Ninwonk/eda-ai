@@ -618,28 +618,24 @@ def _probe_consumer_connection(endpoint: str, timeout: float = 5.0, channel_cred
 
 
 def _parameters_from_plan(plan, model=None) -> tuple[str, ...]:
-    """Extract parameter names from a DCP plan definition.
+    """Extract cyclical sampling parameter names from a DCP plan definition.
 
-    When ``model`` is provided, resolves locator-relative names using source_id
-    (equipment node path) to canonical parameter names.
+    Per SEMI E134, only ``CachedDataRequestType.parameter_requests`` describes
+    cyclical sampling. ``EventRequestType.parameter_requests`` is the
+    snapshot-on-event payload (delivered as part of the EventReport, not as a
+    cyclical signal) and ``TraceRequestType.parameter_requests`` is a
+    trigger-bounded burst sampling — neither is treated as cyclical here.
+    ``ExceptionRequestType`` has no parameter sub-collection at all.
+
+    Returns an empty tuple when the plan does not cyclically sample anything
+    (e.g. event/exception-only plans, valid per E134).
     """
     parameters: list[str] = []
     for request in plan.requests:
         if request.HasField("cached_data_request"):
             for p in request.cached_data_request.parameter_requests:
                 parameters.append(_resolve_param(p, model))
-        elif request.HasField("event_request"):
-            for p in request.event_request.parameter_requests:
-                parameters.append(_resolve_param(p, model))
-        elif request.HasField("exception_request"):
-            # ExceptionRequestType has no parameter_requests (SEMI E134 §B.20):
-            # only exception_request_id / source_id / exception_name / severity.
-            # Exception subscription is name-keyed; no parameter sub-collection.
-            continue
-        elif request.HasField("trace_request"):
-            for p in request.trace_request.parameter_requests:
-                parameters.append(_resolve_param(p, model))
-    return tuple(dict.fromkeys(n for n in parameters if n) or DEFAULT_PARAMETERS)
+    return tuple(dict.fromkeys(n for n in parameters if n))
 
 
 def _resolve_param(param_req, model) -> str:

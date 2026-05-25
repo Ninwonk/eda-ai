@@ -1007,17 +1007,26 @@ class EdaService:
             await self.connect(equipment_name)
         self._assert_not_degraded(equipment_name, "start_phase1_default_collection")
         client = self._require_e134_client(equipment_name)
+        # The Phase-1 default plan explicitly subscribes to the legacy demo
+        # event/exception pair. Without an explicit subscription the simulator
+        # delivers nothing per SEMI E134.
+        default_events = ("CycleCompleted",)
+        default_exceptions = ("HeadTemperatureHigh",)
         plan = client.define_plan(
             equipment_name=equipment_name,
             plan_name=DEFAULT_PLAN_NAME,
             parameters=DEFAULT_PARAMETERS,
             sampling_interval_seconds=sampling_interval_seconds,
+            events=default_events,
+            exceptions=default_exceptions,
         )
         active = client.activate_plan(
             plan.plan_id or "",
             equipment_name=equipment_name,
             plan_name=plan.plan_name,
             parameters=plan.parameters,
+            events=plan.events or default_events,
+            exceptions=plan.exceptions or default_exceptions,
         )
         self._active_plans[equipment_name] = active
         self._consumer.remember_plan_parameters(

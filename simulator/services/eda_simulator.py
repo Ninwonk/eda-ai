@@ -66,8 +66,8 @@ class PlanRecord:
     parameters: tuple[str, ...]
     sampling_interval_seconds: float
     owner_session_id: str
-    events: tuple[str, ...] = ("CycleCompleted",)
-    exceptions: tuple[str, ...] = ("HeadTemperatureHigh",)
+    events: tuple[str, ...] = ()
+    exceptions: tuple[str, ...] = ()
     active: bool = False
     # "active" | "suspended" | "hibernated" | "failed"
     consumer_status: str = "active"
@@ -571,6 +571,13 @@ class Phase1Simulator:
         unknown_exc = sorted(set(exceptions) - known_exceptions)
         if unknown_exc:
             raise ValueError(f"unknown exceptions: {', '.join(unknown_exc)}")
+        # Per SEMI E134, a plan must request at least one data item: a parameter,
+        # an event, or an exception. Reject empty plans explicitly rather than
+        # silently fabricating defaults.
+        if not parameters and not events and not exceptions:
+            raise ValueError(
+                "plan must include at least one parameter, event, or exception subscription"
+            )
         # Register asyncio.Event for event-based/composite triggers
         if trigger_type in {"event_based", "composite"} and trigger_event_name:
             if trigger_event_name not in self._trigger_events:
@@ -582,8 +589,8 @@ class Phase1Simulator:
             parameters=tuple(parameters),
             sampling_interval_seconds=sampling_interval_seconds,
             owner_session_id=session.session_id,
-            events=events or ("CycleCompleted",),
-            exceptions=exceptions or ("HeadTemperatureHigh",),
+            events=tuple(events),
+            exceptions=tuple(exceptions),
             trigger_type=trigger_type,
             trigger_event_name=trigger_event_name,
             trigger_window_seconds=trigger_window_seconds,
@@ -1097,17 +1104,21 @@ class Phase1Simulator:
             nonlocal tick
             tick += 1
 
-            # Collect scenario-emitted events/exceptions (advance once per tick)
+            # Collect scenario-emitted events/exceptions (advance once per tick).
+            # Scenario advancement must not depend on plan.parameters: an
+            # event/exception-only DCP (valid per SEMI E134) still needs scenario
+            # ticks to deliver the events/exceptions it subscribed to.
             scenario_emitted: list[dict] = []
-            first_param = plan.parameters[0] if plan.parameters else None
-            if first_param is not None:
-                if self._scenario_tick_task is None and self._scenario_engine.get_active_scenario() is not None:
-                    scenario_emitted = self._scenario_engine.advance_tick(plan.sampling_interval_seconds)
-                else:
-                    result = self._scenario_engine.apply_to_plan_generator(
-                        first_param, tick, plan.sampling_interval_seconds
-                    )
-                    scenario_emitted = result.get("emitted", [])
+            if self._scenario_tick_task is None and self._scenario_engine.get_active_scenario() is not None:
+                scenario_emitted = self._scenario_engine.advance_tick(plan.sampling_interval_seconds)
+            elif plan.parameters:
+                # Per-parameter generator path requires a reference parameter; only
+                # used when no centralized scenario tick task is driving advancement.
+                first_param = plan.parameters[0]
+                result = self._scenario_engine.apply_to_plan_generator(
+                    first_param, tick, plan.sampling_interval_seconds
+                )
+                scenario_emitted = result.get("emitted", [])
 
             # Publish data records (scenario-driven or sinusoidal fallback)
             for parameter_name in plan.parameters:
