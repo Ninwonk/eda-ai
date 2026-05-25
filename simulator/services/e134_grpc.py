@@ -203,6 +203,12 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
             values = self._run_coro(
                 self._simulator.get_parameter_values(session_id, parameter_names=requested_names)
             )
+            if requested_names is not None:
+                values = {
+                    name: values[name]
+                    for name in requested_names
+                    if name in values
+                }
             timestamp = Timestamp()
             timestamp.GetCurrentTime()
             return e134_pb2.GetParameterValuesResponseType(

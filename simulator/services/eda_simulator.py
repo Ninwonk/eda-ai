@@ -253,8 +253,13 @@ class Phase1Simulator:
         if time.monotonic() - issued_at > 60.0:
             await self._audit("auth", "challenge_authenticate_failure", principal_id, {"reason": "challenge expired"})
             raise PermissionError("challenge expired")
-        # sha256(challenge + sha256(salt + password))
-        password_hash = hashlib.sha256(principal.salt + principal.password.encode("utf-8")).digest()
+        # sha256(challenge + sha256(salt + password)). E132 password rotation
+        # stores the inner password hash directly; local-dev principals may
+        # still store plaintext and derive the inner hash here.
+        if principal.password_hash_version == "e132-sha256-v1":
+            password_hash = bytes.fromhex(principal.password)
+        else:
+            password_hash = hashlib.sha256(principal.salt + principal.password.encode("utf-8")).digest()
         expected = hashlib.sha256(challenge + password_hash).digest()
         if challenge_password_hash != expected:
             principal.failed_attempts += 1
@@ -389,8 +394,7 @@ class Phase1Simulator:
         )
 
     async def change_acl_password_hash(self, principal_id: str, salt: bytes, acl_password_hash: bytes) -> None:
-        new_password = acl_password_hash.hex()
-        principal = self._auth.set_password(principal_id, new_password)
+        principal = self._auth.set_e132_password_hash(principal_id, salt, acl_password_hash)
         await self._persist_principal(principal_id)
         await self._audit(
             "security",

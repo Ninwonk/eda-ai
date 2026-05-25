@@ -344,19 +344,20 @@ class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):
 
 
 class E132InterfaceDiscoveryServicer(e132_grpc.E132InterfaceDiscoveryServicer):
-    def __init__(self, simulator: Phase1Simulator, endpoint: str) -> None:
+    def __init__(self, simulator: Phase1Simulator, endpoint: str, secure_connection: bool = False) -> None:
         self._simulator = simulator
         self._endpoint = endpoint
+        self._secure_connection = secure_connection
 
     def GetInterfaces(self, request, context):
         session_group = e132_pb2.SessionGroupType(
             name="phase1-default",
             description="Phase 1 E132/E125/E134 interface group",
-            session_manager=_interface("E132SessionManagement", self._endpoint, "E132.2"),
-            security_admin=_interface("E132SecurityAdmin", self._endpoint, "E132.2"),
+            session_manager=_interface("E132SessionManagement", self._endpoint, "E132.2", self._secure_connection),
+            security_admin=_interface("E132SecurityAdmin", self._endpoint, "E132.2", self._secure_connection),
             interface_descriptions=[
-                _interface("E125EquipmentMetadataManagement", self._endpoint, "E125.2"),
-                _interface("E134DataCollectionManagement", self._endpoint, "E134.2"),
+                _interface("E125EquipmentMetadataManagement", self._endpoint, "E125.2", self._secure_connection),
+                _interface("E134DataCollectionManagement", self._endpoint, "E134.2", self._secure_connection),
             ],
         )
         return e132_pb2.GetInterfacesResponseType(
@@ -370,13 +371,27 @@ class E132InterfaceDiscoveryServicer(e132_grpc.E132InterfaceDiscoveryServicer):
         )
 
 
-def add_e132_servicers(server: grpc.Server, simulator: Phase1Simulator, endpoint: str, run_coro: Callable) -> None:
+def add_e132_servicers(
+    server: grpc.Server,
+    simulator: Phase1Simulator,
+    endpoint: str,
+    run_coro: Callable,
+    secure_connection: bool = False,
+) -> None:
     e132_grpc.add_E132SessionManagementServicer_to_server(E132SessionManagementServicer(simulator, run_coro), server)
     e132_grpc.add_E132SecurityAdminServicer_to_server(E132SecurityAdminServicer(simulator, run_coro), server)
-    e132_grpc.add_E132InterfaceDiscoveryServicer_to_server(E132InterfaceDiscoveryServicer(simulator, endpoint), server)
+    e132_grpc.add_E132InterfaceDiscoveryServicer_to_server(
+        E132InterfaceDiscoveryServicer(simulator, endpoint, secure_connection),
+        server,
+    )
 
 
-def _interface(name: str, endpoint: str, standard: str) -> e132_pb2.InterfaceDescriptionType:
+def _interface(
+    name: str,
+    endpoint: str,
+    standard: str,
+    secure_connection: bool = False,
+) -> e132_pb2.InterfaceDescriptionType:
     host, port = endpoint.rsplit(":", 1)
     return e132_pb2.InterfaceDescriptionType(
         name=name,
@@ -384,7 +399,7 @@ def _interface(name: str, endpoint: str, standard: str) -> e132_pb2.InterfaceDes
         connection_port=e132_pb2.PortConfigurationType(
             target_address=host,
             port_number=int(port),
-            use_secure_connection=False,
+            use_secure_connection=secure_connection,
         ),
         standard=standard,
         standard_name=f"SEMI {standard}",

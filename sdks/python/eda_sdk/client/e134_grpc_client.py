@@ -64,6 +64,33 @@ def _raise_if_response_error(response: Any, response_name: str = "") -> None:
         )
 
 
+def _parameter_value_item(parameter_value: Any) -> Any:
+    which = parameter_value.WhichOneof("value")
+    if which is None:
+        return None
+    if which in {
+        "float_item",
+        "double_item",
+        "sint32_item",
+        "sint64_item",
+        "uint32_item",
+        "uint64_item",
+        "string_item",
+        "boolean_item",
+        "bytes_item",
+        "fixed32_item",
+        "fixed64_item",
+        "sfixed32_item",
+        "sfixed64_item",
+    }:
+        return getattr(parameter_value, which)
+    if which == "date_time_item":
+        return parameter_value.date_time_item.ToDatetime(tzinfo=timezone.utc)
+    if which == "no_value_item":
+        return None
+    return getattr(parameter_value, which)
+
+
 @dataclass
 class E134GrpcClient:
     endpoint: str
@@ -267,19 +294,16 @@ class E134GrpcClient:
                 logger.debug("GetParameterValues not available for %s: %s", equipment_name, exc.details())
                 return []
             raise
+        response_names = param_names or ["" for _ in response.parameter_values]
         results: list[dict[str, Any]] = []
-        for pv in response.parameter_values:
-            value: Any = None
-            unit: str = ""
-            if pv.HasField("double_value"):
-                value = pv.double_value
-            elif pv.HasField("long_value"):
-                value = pv.long_value
-            elif pv.HasField("string_value"):
-                value = pv.string_value
-            elif pv.HasField("boolean_value"):
-                value = pv.boolean_value
-            results.append({"name": pv.parameter_name, "value": value, "unit": unit})
+        for name, pv in zip(response_names, response.parameter_values):
+            results.append(
+                {
+                    "name": name,
+                    "value": _parameter_value_item(pv),
+                    "unit": "",
+                }
+            )
         return results
 
     def get_current_performance_status(self) -> dict[str, Any] | None:

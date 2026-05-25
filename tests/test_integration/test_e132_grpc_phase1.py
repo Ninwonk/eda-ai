@@ -6,8 +6,12 @@ import pytest
 from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME
 from eda_sdk.errors import EdaAuthorizationError
 from eda_sdk.service import EdaService
+from simulator.config.defaults import SDK_PRIVILEGES
 from simulator import Phase1Simulator
+from simulator.security.auth import PrincipalRecord
+from simulator.services.e132_grpc import E132InterfaceDiscoveryServicer
 from simulator.services.grpc_runtime import Phase1GrpcServer
+import semi_e132_02_1225_pb2 as e132_pb2
 
 
 @pytest.mark.asyncio
@@ -64,13 +68,99 @@ async def test_sdk_close_closes_e132_session() -> None:
     try:
         await sdk.connect()
         assert len(simulator.list_active_sessions()) == 1
+        session_id = simulator.list_active_sessions()[0].session_id
 
         sdk.close()
 
         assert simulator.list_active_sessions() == []
+        assert session_id not in simulator._sessions
     finally:
         await simulator.shutdown()
         grpc_server.stop()
+
+
+@pytest.mark.asyncio
+async def test_e132_grpc_password_rotation_uses_session_management_rpc() -> None:
+    principal_id = "password-admin"
+    original_password = "admin-secret"
+    simulator = Phase1Simulator(
+        principals=[
+            PrincipalRecord(
+                principal_id=principal_id,
+                password=original_password,
+                privileges=frozenset(SDK_PRIVILEGES | {"security.password.change.self"}),
+            )
+        ]
+    )
+    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server.start()
+    sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    rotated_password = "rotated-secret"
+    try:
+        await sdk.connect(principal_id=principal_id, password=original_password)
+        await sdk.rotate_acl_password(
+            DEFAULT_EQUIPMENT_NAME,
+            credential_ref=rotated_password,
+            principal_id=principal_id,
+        )
+        sdk.close()
+
+        old_password_sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+        with pytest.raises((grpc.RpcError, EdaAuthorizationError)):
+            await old_password_sdk.connect(principal_id=principal_id, password=original_password)
+
+        new_password_sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+        await new_password_sdk.connect(principal_id=principal_id, password=rotated_password)
+        assert len(simulator.list_active_sessions()) == 1
+        new_password_sdk.close()
+    finally:
+        sdk.close()
+        await simulator.shutdown()
+        grpc_server.stop()
+
+
+@pytest.mark.asyncio
+async def test_e134_get_parameter_values_returns_requested_names_and_values() -> None:
+    simulator = Phase1Simulator()
+    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server.start()
+    sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    try:
+        await sdk.connect()
+
+        values = await sdk.read_parameters(
+            DEFAULT_EQUIPMENT_NAME,
+            param_names=["HeadTemperature", "BondForce"],
+        )
+
+        assert [value.parameter_name for value in values] == ["HeadTemperature", "BondForce"]
+        assert all(isinstance(value.value, float) for value in values)
+    finally:
+        sdk.close()
+        await simulator.shutdown()
+        grpc_server.stop()
+
+
+def test_interface_discovery_reports_secure_connection_flag_from_runtime_profile() -> None:
+    simulator = Phase1Simulator()
+    servicer = E132InterfaceDiscoveryServicer(
+        simulator,
+        "eda.example.test:443",
+        secure_connection=True,
+    )
+
+    response = servicer.GetInterfaces(e132_pb2.GetInterfacesRequestType(), context=None)
+    group = response.equipment_interface_descriptions[0].session_groups[0]
+    descriptions = [
+        group.session_manager,
+        group.security_admin,
+        *group.interface_descriptions,
+    ]
+
+    assert all(
+        description.connection_port.use_secure_connection
+        for description in descriptions
+    )
 
 
 @pytest.mark.asyncio

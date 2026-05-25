@@ -40,7 +40,13 @@ class Phase1GrpcServer:
         if bound_port == 0:
             raise RuntimeError(f"failed to bind gRPC server to {bind_address}")
         self.port = bound_port
-        add_e132_servicers(self._server, self.simulator, self.endpoint, self.run_coroutine)
+        add_e132_servicers(
+            self._server,
+            self.simulator,
+            self.endpoint,
+            self.run_coroutine,
+            secure_connection=not profile.insecure_grpc,
+        )
         add_e125_servicers(self._server, self.simulator)
         add_e134_management_servicer(
             self._server,

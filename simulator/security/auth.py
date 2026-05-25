@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -61,7 +62,7 @@ class AuthService:
         if principal.locked_out:
             self._metrics["auth_failures_total"] += 1
             raise AuthenticationError("principal account is locked out")
-        if principal.password != password:
+        if not self._password_matches(principal, password):
             principal.failed_attempts += 1
             self._metrics["auth_failures_total"] += 1
             if principal.failed_attempts >= self._policy.lockout_threshold:
@@ -72,6 +73,12 @@ class AuthService:
         principal.failed_attempts = 0
         self._metrics["auth_successes_total"] += 1
         return principal
+
+    def _password_matches(self, principal: PrincipalRecord, password: str) -> bool:
+        if principal.password_hash_version == "e132-sha256-v1":
+            digest = hashlib.sha256(principal.salt + password.encode("utf-8")).hexdigest()
+            return principal.password == digest
+        return principal.password == password
 
     def get_principal(self, principal_id: str) -> PrincipalRecord:
         principal = self._principals.get(principal_id)
@@ -148,6 +155,16 @@ class AuthService:
         principal = self.get_principal(principal_id)
         principal.password = new_password
         principal.password_hash_version = self._policy.current_hash_version
+        principal.password_rotated_at = datetime.now(UTC).isoformat()
+        principal.password_rotation_count += 1
+        self._metrics["password_rotations_total"] += 1
+        return principal
+
+    def set_e132_password_hash(self, principal_id: str, salt: bytes, password_hash: bytes) -> PrincipalRecord:
+        principal = self.get_principal(principal_id)
+        principal.salt = salt
+        principal.password = password_hash.hex()
+        principal.password_hash_version = "e132-sha256-v1"
         principal.password_rotated_at = datetime.now(UTC).isoformat()
         principal.password_rotation_count += 1
         self._metrics["password_rotations_total"] += 1

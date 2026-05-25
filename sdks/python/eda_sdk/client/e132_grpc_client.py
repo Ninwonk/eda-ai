@@ -106,6 +106,37 @@ def _interface_info_from_description(
     )
 
 
+class _SemiStructuredRpcError(grpc.RpcError):
+    """Raised when a SEMI E132 response carries a structured error field."""
+
+    def __init__(self, status_code: grpc.StatusCode, details: str) -> None:
+        super().__init__(details)
+        self._code = status_code
+        self._details = details
+
+    def code(self) -> grpc.StatusCode:
+        return self._code
+
+    def details(self) -> str:
+        return self._details
+
+
+def _raise_if_response_error(response, response_name: str = "") -> None:
+    which = response.WhichOneof("error_information")
+    if which is None:
+        return
+    if which == "unauthorized_operation_error":
+        raise _SemiStructuredRpcError(
+            grpc.StatusCode.PERMISSION_DENIED,
+            response.unauthorized_operation_error.description or "unauthorized operation",
+        )
+    if which == "error":
+        raise _SemiStructuredRpcError(
+            grpc.StatusCode.INVALID_ARGUMENT,
+            response.error.description or f"error in {response_name}",
+        )
+
+
 class E132GrpcClient:
     def __init__(
         self,
@@ -217,7 +248,11 @@ class E132GrpcClient:
         )
 
     def close_session(self, session_id: str) -> None:
-        self.session_management.CloseSession(e132_pb2.CloseSessionRequestType(session_id_to_close=session_id))
+        response = self.session_management.CloseSession(
+            e132_pb2.CloseSessionRequestType(session_id_to_close=session_id),
+            metadata=(("session-id", session_id),),
+        )
+        _raise_if_response_error(response, "CloseSession")
 
     def list_defined_privileges(self, session_id: str | None = None) -> list[str]:
         meta = [("session-id", session_id)] if session_id else []
@@ -269,7 +304,7 @@ class E132GrpcClient:
         )
         salt = bytes(salt_response.salt)
         password_hash = hashlib.sha256(salt + new_password.encode("utf-8")).digest()
-        self.security_admin.ChangeACLPassword(
+        response = self.session_management.ChangeACLPassword(
             e132_pb2.ChangeACLPasswordRequestType(
                 client_id=client_id,
                 salt=salt,
@@ -277,6 +312,7 @@ class E132GrpcClient:
             ),
             metadata=meta,
         )
+        _raise_if_response_error(response, "ChangeACLPassword")
 
     def close(self) -> None:
         for session_id in list(self._keepalive_threads):
