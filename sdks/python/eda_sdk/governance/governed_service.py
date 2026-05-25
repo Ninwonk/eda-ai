@@ -426,6 +426,9 @@ _OPERATION_CLASSIFICATION: dict[str, OperationClass] = {
     "wait_for_records": OperationClass.DIAGNOSTIC,
     "start_phase1_default_collection": OperationClass.DATA_COLLECTION_WRITE,
     "stop_phase1_default_collection": OperationClass.DATA_COLLECTION_WRITE,
+    # Preferred aliases (no phase1_ prefix)
+    "start_default_collection": OperationClass.DATA_COLLECTION_WRITE,
+    "stop_default_collection": OperationClass.DATA_COLLECTION_WRITE,
     "define_plan": OperationClass.DATA_COLLECTION_WRITE,
     "activate_plan": OperationClass.DATA_COLLECTION_WRITE,
     "deactivate_plan": OperationClass.DATA_COLLECTION_WRITE,
@@ -1156,6 +1159,42 @@ class GovernedEdaService:
             equipment_name,
             {},
             lambda: self._sdk.stop_phase1_default_collection(equipment_name),
+            caller=caller,
+            approval_token=approval_token,
+        )
+
+    # Preferred aliases — no phase1_ prefix.
+    async def start_default_collection(
+        self,
+        equipment_name: str | None = None,
+        sampling_interval_seconds: float = 1.0,
+        *,
+        caller: CallerIdentity | None = None,
+        approval_token: ApprovalToken | str | None = None,
+    ) -> Any:
+        """Alias for start_phase1_default_collection; prefer this name in new code."""
+        return await self._call(
+            "start_default_collection",
+            equipment_name,
+            {"sampling_interval_seconds": sampling_interval_seconds},
+            lambda: self._sdk.start_default_collection(equipment_name, sampling_interval_seconds),
+            caller=caller,
+            approval_token=approval_token,
+        )
+
+    async def stop_default_collection(
+        self,
+        equipment_name: str | None = None,
+        *,
+        caller: CallerIdentity | None = None,
+        approval_token: ApprovalToken | str | None = None,
+    ) -> Any:
+        """Alias for stop_phase1_default_collection; prefer this name in new code."""
+        return await self._call(
+            "stop_default_collection",
+            equipment_name,
+            {},
+            lambda: self._sdk.stop_default_collection(equipment_name),
             caller=caller,
             approval_token=approval_token,
         )

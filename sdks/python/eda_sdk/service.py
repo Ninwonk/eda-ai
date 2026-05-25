@@ -1070,6 +1070,35 @@ class EdaService:
             self._update_plan_projection(equipment_name, active, "DEACTIVATED")
             self._active_plans[equipment_name] = None
 
+    # ------------------------------------------------------------------
+    # Compatibility aliases — prefer these names in new code.
+    # The phase1_ prefix is a historical artefact; the methods are not
+    # specific to any protocol phase.
+    # ------------------------------------------------------------------
+
+    async def start_default_collection(
+        self,
+        equipment_name: str = DEFAULT_EQUIPMENT_NAME,
+        sampling_interval_seconds: float = 1.0,
+    ) -> PlanDefinition:
+        """Start the default data collection plan.
+
+        Alias for :meth:`start_phase1_default_collection`.  Prefer this name
+        in new code; the ``phase1_`` prefix is a historical artefact.
+        """
+        return await self.start_phase1_default_collection(
+            equipment_name=equipment_name,
+            sampling_interval_seconds=sampling_interval_seconds,
+        )
+
+    async def stop_default_collection(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> None:
+        """Stop the default data collection plan.
+
+        Alias for :meth:`stop_phase1_default_collection`.  Prefer this name
+        in new code; the ``phase1_`` prefix is a historical artefact.
+        """
+        return await self.stop_phase1_default_collection(equipment_name=equipment_name)
+
     async def define_plan(
         self,
         equipment_name_or_plan_name: str | None = None,

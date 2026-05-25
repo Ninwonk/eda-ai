@@ -1,0 +1,79 @@
+"""Milestone B — compatibility alias tests.
+
+Verifies that start_default_collection / stop_default_collection work as
+drop-in replacements for the phase1_ prefixed methods on both EdaService
+and GovernedEdaService.
+"""
+from __future__ import annotations
+
+import pytest
+
+from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME
+from eda_sdk.models.records import DataQuery
+from eda_sdk.service import EdaService
+from simulator import Phase1Simulator
+from simulator.services.grpc_runtime import Phase1GrpcServer
+
+
+@pytest.mark.asyncio
+async def test_start_default_collection_alias_works() -> None:
+    """start_default_collection() is equivalent to start_phase1_default_collection()."""
+    simulator = Phase1Simulator()
+    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server.start()
+    sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    try:
+        plan = await sdk.start_default_collection(sampling_interval_seconds=0.05)
+        status = await sdk.wait_for_records(min_records=4, timeout_seconds=3.0)
+        data = await sdk.query_collected_data(
+            DataQuery(equipment_name=DEFAULT_EQUIPMENT_NAME, parameter_names=("BondForce",))
+        )
+        assert plan.plan_name == "Phase1DefaultCollection"
+        assert status.data_records >= 4
+        assert data
+    finally:
+        sdk.close()
+        grpc_server.run_coroutine(simulator.shutdown())
+        grpc_server.stop()
+
+
+@pytest.mark.asyncio
+async def test_stop_default_collection_alias_works() -> None:
+    """stop_default_collection() deactivates the plan started by start_default_collection()."""
+    simulator = Phase1Simulator()
+    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server.start()
+    sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    try:
+        plan = await sdk.start_default_collection(sampling_interval_seconds=0.05)
+        await sdk.wait_for_records(min_records=2, timeout_seconds=3.0)
+
+        # stop via alias — should not raise
+        await sdk.stop_default_collection()
+
+        active_plans = await sdk.list_active_plans()
+        assert plan.plan_id not in active_plans, (
+            f"Plan {plan.plan_id} should be deactivated after stop_default_collection()"
+        )
+    finally:
+        sdk.close()
+        grpc_server.run_coroutine(simulator.shutdown())
+        grpc_server.stop()
+
+
+def test_alias_methods_exist_on_eda_service() -> None:
+    """EdaService exposes both alias and original method names."""
+    assert callable(getattr(EdaService, "start_default_collection", None))
+    assert callable(getattr(EdaService, "stop_default_collection", None))
+    assert callable(getattr(EdaService, "start_phase1_default_collection", None))
+    assert callable(getattr(EdaService, "stop_phase1_default_collection", None))
+
+
+def test_alias_methods_exist_on_governed_service() -> None:
+    """GovernedEdaService exposes both alias and original method names."""
+    from eda_sdk.governance.governed_service import GovernedEdaService
+
+    assert callable(getattr(GovernedEdaService, "start_default_collection", None))
+    assert callable(getattr(GovernedEdaService, "stop_default_collection", None))
+    assert callable(getattr(GovernedEdaService, "start_phase1_default_collection", None))
+    assert callable(getattr(GovernedEdaService, "stop_phase1_default_collection", None))
