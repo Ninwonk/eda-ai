@@ -58,7 +58,7 @@ async def test_phase5_evidence_surfaces_are_cross_module_consistent() -> None:
     assert simulator_evidence["audit_redaction"]["plaintext_passwords_exported"] is False
     assert "E132SessionManagement" in simulator_evidence["service_rpc_coverage"]
 
-    assert sdk_status["status"] == "reference_ready"
+    assert sdk_status["status"] == "alpha_internal_evidence"
     assert sdk_info["fixture_categories"] == ["domain", "error", "governance", "profile", "replay"]
     assert sdk_info["alpha_api_surface_version"] == "alpha-api-v1"
     assert "query_collected_data" in alpha_surface["classification"]["sdk"]["stable"]

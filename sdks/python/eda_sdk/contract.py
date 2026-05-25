@@ -117,18 +117,40 @@ def get_alpha_api_surface() -> dict[str, Any]:
 
 def get_conformance_status() -> dict[str, Any]:
     return {
-        "status": "reference_ready",
+        "status": "alpha_internal_evidence",
+        "scope": "simulator-backed local validation",
         "language": "python",
         "checked_at": datetime.now(UTC).isoformat(),
         "contract_info": get_sdk_contract_info(),
         "evidence": {
-            "governed_facade": True,
-            "approval_scope": True,
-            "rate_limit": True,
-            "audit_redaction": True,
-            "degraded_read_only": True,
-            "contract_fixtures": True,
-            "alpha_api_surface": True,
+            "governed_facade": {
+                "result": True,
+                "notes": "GovernedEdaService wraps EdaService with OperationClass classification and policy enforcement",
+            },
+            "approval_scope": {
+                "result": True,
+                "notes": "InMemoryApprovalProvider validates scoped tokens against operation, equipment, caller, argument hash, expiry, reuse",
+            },
+            "rate_limit": {
+                "result": True,
+                "notes": "WindowRateLimiter enforces per-caller limits; HTTP transport adds TokenBucket per client",
+            },
+            "audit_redaction": {
+                "result": True,
+                "notes": "AuditEvent emission with argument redaction for sensitive fields; verified by test_phase5_governance.py",
+            },
+            "degraded_read_only": {
+                "result": True,
+                "notes": "ConnectionRegistry DEGRADED_READ_ONLY state blocks write operations during active recovery",
+            },
+            "contract_fixtures": {
+                "result": True,
+                "notes": "sdks/contract/ exports language-neutral JSON fixtures for domain models, errors, governance, profiles, replay",
+            },
+            "alpha_api_surface": {
+                "result": True,
+                "notes": "ALPHA_API_SURFACE classifies stable/experimental/internal MCP tool names; version-locked at ALPHA_API_SURFACE_VERSION",
+            },
         },
     }
 

@@ -1515,14 +1515,35 @@ class EdaService:
     ) -> list[ParameterValue]:
         """Return the current parameter values via E134 GetParameterValues.
 
+        When ``param_names`` is ``None``, the method auto-fetches the equipment's
+        parameter list from E125 metadata so that a well-formed request is sent
+        instead of an empty ``ParameterRequestType``.
+
         Falls back to the most-recent collected values from the history store
         when the equipment does not support GetParameterValues.
         """
         eq = equipment_name or DEFAULT_EQUIPMENT_NAME
+
+        # Auto-populate param_names from E125 metadata when not provided.
+        resolved_names = param_names
+        if resolved_names is None:
+            try:
+                session_id = self._sessions.get(eq)
+                param_defs = self._get_e125_client(eq).get_parameters(eq, session_id=session_id)
+                if param_defs:
+                    resolved_names = [p.parameter_id for p in param_defs]
+            except Exception:
+                logger.debug(
+                    "Could not auto-fetch parameter names for %s from E125; "
+                    "falling back to empty GetParameterValues request",
+                    eq,
+                    exc_info=True,
+                )
+
         e134_client = self._e134_clients.get(eq)
         if e134_client is not None:
             try:
-                live_values = e134_client.get_parameter_values(eq, param_names)
+                live_values = e134_client.get_parameter_values(eq, resolved_names)
                 if live_values:
                     results: list[ParameterValue] = []
                     for v in live_values:

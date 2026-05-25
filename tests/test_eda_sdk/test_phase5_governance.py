@@ -199,8 +199,9 @@ def test_contract_info_status_and_fixture_export(tmp_path) -> None:
     assert {"domain", "error", "governance", "profile", "replay"} <= set(info["fixture_categories"])
 
     status = get_conformance_status()
-    assert status["status"] == "reference_ready"
-    assert status["evidence"]["governed_facade"] is True
+    assert status["status"] == "alpha_internal_evidence"
+    assert status["scope"] == "simulator-backed local validation"
+    assert status["evidence"]["governed_facade"]["result"] is True
 
     written = export_contract_fixture_set(tmp_path)
     assert {"manifest", "domain", "error", "governance", "profile", "replay"} == set(written)
