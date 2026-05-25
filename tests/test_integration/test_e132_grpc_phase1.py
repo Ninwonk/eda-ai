@@ -73,8 +73,54 @@ async def test_sdk_close_closes_e132_session() -> None:
 
         sdk.close()
 
+        # In-memory registry must be cleared
         assert simulator.list_active_sessions() == []
         assert session_id not in simulator._sessions
+
+        # Persistence snapshot must record status="closed" so SQLite-backed
+        # history reflects the final state.
+        snapshot = simulator.persistence._sessions.get(session_id)
+        assert snapshot is not None, (
+            "close_session() must write a SessionSnapshot to persistence"
+        )
+        assert snapshot.status == "closed", (
+            f"Expected persistence snapshot status='closed', got {snapshot.status!r}"
+        )
+    finally:
+        sdk.close()
+        await simulator.shutdown()
+        grpc_server.stop()
+
+
+@pytest.mark.asyncio
+async def test_close_session_persists_closed_status_directly() -> None:
+    """close_session() must persist status='closed' before removing from _sessions.
+
+    Regression test: the original close_session() only popped from _sessions and
+    emitted an audit event, but never called persistence.save_session_snapshot().
+    This meant the SQLite-backed history never saw the 'closed' status.
+    """
+    simulator = Phase1Simulator()
+    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server.start()
+    sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    try:
+        await sdk.connect()
+        session_id = simulator.list_active_sessions()[0].session_id
+
+        # Call close_session directly (bypassing the SDK to test the simulator path)
+        grpc_server.run_coroutine(
+            simulator.close_session(session_id, caller_session_id=session_id)
+        )
+
+        # Not in _sessions map any more
+        assert session_id not in simulator._sessions
+
+        # Persistence snapshot must exist with status='closed'
+        snapshot = simulator.persistence._sessions.get(session_id)
+        assert snapshot is not None, "close_session() must persist a closed snapshot"
+        assert snapshot.status == "closed", f"Got {snapshot.status!r}"
+        assert snapshot.session_id == session_id
     finally:
         sdk.close()
         await simulator.shutdown()

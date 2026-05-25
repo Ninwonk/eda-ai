@@ -515,6 +515,19 @@ class Phase1Simulator:
                     owner_session_id=plan.owner_session_id,
                 )
             )
+        # Persist the closed status before removing from the in-memory map so
+        # that SQLite-backed history reflects the final state even if the
+        # process is queried between close and the next persist cycle.
+        await self.persistence.save_session_snapshot(
+            SessionSnapshot(
+                session_id=session.session_id,
+                principal_id=session.principal_id,
+                equipment_name=session.equipment_name,
+                status="closed",
+                created_at=session.established_at.isoformat(),
+                consumer_endpoint=session.consumer_endpoint,
+            )
+        )
         self._sessions.pop(session.session_id, None)
         await self._audit("session", "closed", session.principal_id, {"session_id_redacted": _redact(session.session_id)})
 
