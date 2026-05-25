@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
+from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME
 from eda_sdk.governance.governed_service import GovernedEdaService, GovernancePolicy
 from eda_sdk.service import EdaService
 from eda_sdk.store.sqlite_persistence import SqliteSdkPersistence
@@ -21,6 +22,7 @@ from eda_sdk.store.sqlite_persistence import SqliteSdkPersistence
 logger = logging.getLogger(__name__)
 
 FRONTEND_DIR = Path(__file__).parent / "frontend"
+ROOT = Path(__file__).resolve().parents[3]
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +222,86 @@ def create_app() -> FastAPI:
                 "contract_info": get_sdk_contract_info(),
                 "conformance_status": get_conformance_status(),
                 "phase5_status": _sdk_registry.phase5_status(),
+            },
+            request_id or None,
+        ))
+
+    @app.get("/api/alpha/readiness")
+    async def alpha_readiness(request_id: str = "") -> JSONResponse:
+        """Composite Alpha Readiness panel endpoint.
+
+        Returns a single snapshot covering:
+          - active compatibility profile
+          - session / connection status
+          - total records collected
+          - DCP active state (any plan active?)
+          - latest smoke report path (if bootstrap_report.json exists)
+        """
+        import datetime as _dt
+        from eda_sdk import get_conformance_status
+        from web.controllers import make_ok
+
+        sdk = _sdk_registry.get()
+        p5 = _sdk_registry.phase5_status()
+        eq = DEFAULT_EQUIPMENT_NAME
+
+        session_status = "disconnected"
+        records_count = 0
+        dcp_active = False
+
+        if sdk is not None:
+            try:
+                consumer_status = sdk.get_consumer_status(eq)
+                records_count = consumer_status.data_records
+                session_status = "connected"
+            except Exception:
+                session_status = "degraded"
+
+            try:
+                active_plan_ids = await sdk.list_active_plans(eq)
+                dcp_active = len(active_plan_ids) > 0
+            except Exception:
+                dcp_active = False
+
+        # Check for latest smoke report
+        smoke_report_path: str | None = None
+        smoke_report_status: str | None = None
+        report_candidates = [
+            ROOT / "bootstrap_report.json",
+            ROOT / "smoke_report.json",
+        ]
+        for candidate in report_candidates:
+            if candidate.exists():
+                smoke_report_path = str(candidate.relative_to(ROOT))
+                try:
+                    import json as _json
+                    data = _json.loads(candidate.read_text(encoding="utf-8"))
+                    smoke_report_status = (
+                        data.get("status")
+                        or data.get("overall_status")
+                        or data.get("smoke_report", {}).get("status")
+                    )
+                except Exception:
+                    pass
+                break
+
+        conformance = get_conformance_status()
+
+        return JSONResponse(make_ok(
+            {
+                "checked_at": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+                "active_profile": p5.get("compatibility_profile", "unknown"),
+                "sdk_connected": p5.get("connected", False),
+                "session_status": session_status,
+                "records_count": records_count,
+                "dcp_active": dcp_active,
+                "equipment_name": eq,
+                "conformance_status": conformance.get("status"),
+                "conformance_scope": conformance.get("scope"),
+                "smoke_report_path": smoke_report_path,
+                "smoke_report_status": smoke_report_status,
+                "governance_boundary": p5.get("governance_boundary"),
+                "writes_bypass_governance": p5.get("writes_bypass_governance", True),
             },
             request_id or None,
         ))

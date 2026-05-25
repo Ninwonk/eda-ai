@@ -983,6 +983,7 @@
     <div class="tab" onclick="switchTab('status')">Status</div>
     <div class="tab" onclick="switchTab('runtime')">Runtime</div>
     <div class="tab" onclick="switchTab('governance')">Governance</div>
+    <div class="tab" onclick="switchTab('alpha')" style="border-left:1px solid var(--border)">⚡ Alpha</div>
   </div>
 
   <div class="content">
@@ -1427,6 +1428,70 @@
       </div>
     </div>
 
+    <!-- Alpha Readiness Panel -->
+    <div class="panel" id="panel-alpha">
+      <div class="card" style="margin-bottom:14px">
+        <div class="card-title" style="display:flex;align-items:center;gap:10px">
+          Alpha Readiness
+          <button class="btn btn-outline btn-sm" onclick="loadAlphaReadiness()" style="margin-left:auto">Refresh</button>
+        </div>
+        <div id="alphaReadinessContent">
+          <div class="empty-state" style="height:80px"><span>Loading&hellip;</span></div>
+        </div>
+      </div>
+
+      <div class="two-col" style="margin-bottom:14px">
+        <div class="card">
+          <div class="card-title">Connection &amp; DCP State</div>
+          <div id="alphaConnState">
+            <div class="empty-state" style="height:60px"><span>Loading&hellip;</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">Conformance &amp; Governance</div>
+          <div id="alphaConformance">
+            <div class="empty-state" style="height:60px"><span>Loading&hellip;</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Latest Smoke Report</div>
+        <div id="alphaSmokeReport">
+          <div class="empty-state" style="height:60px">
+            <div class="empty-icon">&#128203;</div>
+            <span>No smoke report found — run <code style="color:var(--accent-cyan)">uv run python tools/bootstrap_alpha_demo.py</code></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:14px;background:rgba(0,180,216,0.04);border-color:rgba(0,180,216,0.2)">
+        <div class="card-title" style="color:var(--accent-blue)">Quick-start Commands</div>
+        <div style="display:flex;flex-direction:column;gap:8px;font-family:monospace;font-size:12px">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="color:var(--text-muted);min-width:180px">Generate proto stubs</span>
+            <code style="color:var(--accent-cyan);background:rgba(0,0,0,0.3);padding:3px 8px;border-radius:4px">uv run python tools/generate_proto.py</code>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="color:var(--text-muted);min-width:180px">Generate demo certs</span>
+            <code style="color:var(--accent-cyan);background:rgba(0,0,0,0.3);padding:3px 8px;border-radius:4px">uv run python tools/generate_demo_certs.py</code>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="color:var(--text-muted);min-width:180px">Full bootstrap + smoke</span>
+            <code style="color:var(--accent-cyan);background:rgba(0,0,0,0.3);padding:3px 8px;border-radius:4px">uv run python tools/bootstrap_alpha_demo.py</code>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="color:var(--text-muted);min-width:180px">Basic SDK example</span>
+            <code style="color:var(--accent-cyan);background:rgba(0,0,0,0.3);padding:3px 8px;border-radius:4px">uv run python examples/basic_sdk_query.py</code>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="color:var(--text-muted);min-width:180px">Troubleshooting</span>
+            <code style="color:var(--accent-cyan);background:rgba(0,0,0,0.3);padding:3px 8px;border-radius:4px">docs/troubleshooting.md</code>
+          </div>
+        </div>
+      </div>
+    </div>
+
   </div>
 
   <!-- Approval Modal -->
@@ -1467,7 +1532,7 @@
     // ============================================================
     function switchTab(name) {
       document.querySelectorAll('.tab').forEach((t, i) => {
-        const names = ['connection', 'dcps', 'metadata', 'live', 'history', 'status', 'runtime', 'governance'];
+        const names = ['connection', 'dcps', 'metadata', 'live', 'history', 'status', 'runtime', 'governance', 'alpha'];
         t.classList.toggle('active', names[i] === name);
       });
       document.querySelectorAll('.panel').forEach(p => {
@@ -1478,6 +1543,7 @@
       if (name === 'status' && state.connected) refreshStatus();
       if (name === 'runtime' && state.connected) refreshRuntime();
       if (name === 'governance') loadGovernance();
+      if (name === 'alpha') loadAlphaReadiness();
     }
 
     // ============================================================
@@ -2718,6 +2784,135 @@
       } catch (e) {
         el.innerHTML = `<div class="alert alert-error">${esc5(e.message)}</div>`;
       }
+    }
+    // ============================================================
+    // Alpha Readiness Panel
+    // ============================================================
+    async function loadAlphaReadiness() {
+      try {
+        const resp = await fetch('/api/alpha/readiness');
+        const json = await resp.json();
+        const d = json.data || {};
+        _renderAlphaMain(d);
+        _renderAlphaConnState(d);
+        _renderAlphaConformance(d);
+        _renderAlphaSmokeReport(d);
+      } catch (e) {
+        document.getElementById('alphaReadinessContent').innerHTML =
+          `<div class="alert alert-error">${esc5(e.message)}</div>`;
+      }
+    }
+
+    function _renderAlphaMain(d) {
+      const el = document.getElementById('alphaReadinessContent');
+      const profileColor = 'var(--accent-blue)';
+      const sessionColor = d.session_status === 'connected' ? 'var(--accent-green)'
+        : d.session_status === 'degraded' ? 'var(--accent-orange)' : 'var(--accent-red)';
+      const dcpColor = d.dcp_active ? 'var(--accent-green)' : 'var(--text-muted)';
+      const ts = (d.checked_at || '').replace('T', ' ').slice(0, 19);
+      el.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;padding:4px 0">
+          <div style="text-align:center;padding:12px;background:rgba(0,0,0,0.2);border-radius:6px;border:1px solid var(--border)">
+            <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px">ACTIVE PROFILE</div>
+            <div style="font-size:15px;font-weight:600;color:${profileColor}">${esc5(d.active_profile || '–')}</div>
+          </div>
+          <div style="text-align:center;padding:12px;background:rgba(0,0,0,0.2);border-radius:6px;border:1px solid var(--border)">
+            <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px">SESSION STATUS</div>
+            <div style="font-size:15px;font-weight:600;color:${sessionColor}">${esc5(d.session_status || '–')}</div>
+          </div>
+          <div style="text-align:center;padding:12px;background:rgba(0,0,0,0.2);border-radius:6px;border:1px solid var(--border)">
+            <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px">RECORDS COLLECTED</div>
+            <div style="font-size:15px;font-weight:600;color:var(--accent-cyan)">${esc5(String(d.records_count ?? '–'))}</div>
+          </div>
+          <div style="text-align:center;padding:12px;background:rgba(0,0,0,0.2);border-radius:6px;border:1px solid var(--border)">
+            <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px">DCP ACTIVE</div>
+            <div style="font-size:15px;font-weight:600;color:${dcpColor}">${d.dcp_active ? 'Yes' : 'No'}</div>
+          </div>
+        </div>
+        <div style="font-size:10px;color:var(--text-muted);margin-top:6px;text-align:right">Checked at ${esc5(ts)} UTC</div>`;
+    }
+
+    function _renderAlphaConnState(d) {
+      const el = document.getElementById('alphaConnState');
+      const connColor = d.sdk_connected ? 'var(--accent-green)' : 'var(--accent-orange)';
+      const dcpColor  = d.dcp_active    ? 'var(--accent-green)' : 'var(--text-muted)';
+      el.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <div class="info-item">
+            <div class="info-label">SDK Connected</div>
+            <div class="info-value" style="color:${connColor}">${esc5(String(d.sdk_connected ?? '–'))}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">Equipment</div>
+            <div class="info-value" style="font-size:11px">${esc5(d.equipment_name || '–')}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">DCP Active</div>
+            <div class="info-value" style="color:${dcpColor}">${d.dcp_active ? 'Yes — collecting data' : 'No — call start_default_collection()'}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">Records Received</div>
+            <div class="info-value">${esc5(String(d.records_count ?? 0))}</div>
+          </div>
+        </div>`;
+    }
+
+    function _renderAlphaConformance(d) {
+      const el = document.getElementById('alphaConformance');
+      const cStatus = d.conformance_status || '–';
+      const cColor = cStatus === 'alpha_internal_evidence' ? 'var(--accent-orange)'
+        : cStatus === 'reference_ready' ? 'var(--accent-green)' : 'var(--text-muted)';
+      const govBypass = d.writes_bypass_governance;
+      const govColor = govBypass ? 'var(--accent-red)' : 'var(--accent-green)';
+      el.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <div class="info-item">
+            <div class="info-label">Conformance Status</div>
+            <div class="info-value" style="color:${cColor}">${esc5(cStatus)}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">Scope</div>
+            <div class="info-value" style="font-size:11px">${esc5(d.conformance_scope || '–')}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">Governance Boundary</div>
+            <div class="info-value" style="font-size:11px">${esc5(d.governance_boundary || '–')}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">Writes Bypass Governance</div>
+            <div class="info-value" style="color:${govColor}">${esc5(String(govBypass ?? '–'))}</div>
+          </div>
+        </div>`;
+    }
+
+    function _renderAlphaSmokeReport(d) {
+      const el = document.getElementById('alphaSmokeReport');
+      if (!d.smoke_report_path) {
+        el.innerHTML = `
+          <div class="empty-state" style="height:60px">
+            <div class="empty-icon">&#128203;</div>
+            <span>No smoke report found &mdash; run
+              <code style="color:var(--accent-cyan)">uv run python tools/bootstrap_alpha_demo.py</code>
+            </span>
+          </div>`;
+        return;
+      }
+      const statusColor = d.smoke_report_status === 'pass' ? 'var(--accent-green)'
+        : d.smoke_report_status === 'fail' ? 'var(--accent-red)' : 'var(--text-muted)';
+      el.innerHTML = `
+        <div style="display:flex;align-items:center;gap:16px;padding:8px 0">
+          <div>
+            <div style="font-size:11px;color:var(--text-muted)">Report file</div>
+            <div style="font-size:12px;color:var(--accent-blue);font-family:monospace">${esc5(d.smoke_report_path)}</div>
+          </div>
+          <div style="margin-left:auto;text-align:right">
+            <div style="font-size:11px;color:var(--text-muted)">Last result</div>
+            <div style="font-size:16px;font-weight:700;color:${statusColor}">${esc5((d.smoke_report_status || '–').toUpperCase())}</div>
+          </div>
+        </div>
+        <div style="font-size:11px;color:var(--text-muted);margin-top:4px">
+          Re-run: <code style="color:var(--accent-cyan)">uv run python tools/bootstrap_alpha_demo.py --report-json bootstrap_report.json</code>
+        </div>`;
     }
   </script>
 </body>
