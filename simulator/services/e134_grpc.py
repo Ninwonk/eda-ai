@@ -155,13 +155,29 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
 
     def DeactivatePlan(self, request, context):
         session_id = self._require_session(context)
-        self._run_coro(self._simulator.deactivate_plan(session_id, request.plan_id))
-        return e134_pb2.DeactivatePlanResponseType()
+        try:
+            self._run_coro(self._simulator.deactivate_plan(session_id, request.plan_id))
+            return e134_pb2.DeactivatePlanResponseType()
+        except KeyError as exc:
+            return e134_pb2.DeactivatePlanResponseType(no_such_plan_error=str(exc))
+        except ValueError as exc:
+            return e134_pb2.DeactivatePlanResponseType(dcp_not_active_error=str(exc))
+        except PermissionError as exc:
+            return e134_pb2.DeactivatePlanResponseType(
+                unauthorized_operation_error=e134_pb2.UnauthorizedOperationType(description=str(exc))
+            )
 
     def DeletePlan(self, request, context):
         session_id = self._require_session(context)
-        self._run_coro(self._simulator.delete_plan(session_id, request.plan_id))
-        return e134_pb2.DeletePlanResponseType()
+        try:
+            self._run_coro(self._simulator.delete_plan(session_id, request.plan_id))
+            return e134_pb2.DeletePlanResponseType()
+        except KeyError as exc:
+            return e134_pb2.DeletePlanResponseType(no_such_plan_error=str(exc))
+        except PermissionError as exc:
+            return e134_pb2.DeletePlanResponseType(
+                unauthorized_operation_error=e134_pb2.UnauthorizedOperationType(description=str(exc))
+            )
 
     def GetDefinedPlanIds(self, request, context):
         session_id = self._require_session(context)

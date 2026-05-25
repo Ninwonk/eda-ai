@@ -62,6 +62,16 @@ def _raise_if_response_error(response: Any, response_name: str = "") -> None:
             grpc.StatusCode.INVALID_ARGUMENT,
             f"invalid plan in {response_name}",
         )
+    if which == "dcp_not_active_error":
+        raise _SemiStructuredRpcError(
+            grpc.StatusCode.FAILED_PRECONDITION,
+            response.dcp_not_active_error or "DCP is not active",
+        )
+    if which == "dcp_is_active_error":
+        raise _SemiStructuredRpcError(
+            grpc.StatusCode.FAILED_PRECONDITION,
+            response.dcp_is_active_error or "DCP is still active",
+        )
 
 
 def _parameter_value_item(parameter_value: Any) -> Any:
@@ -210,10 +220,16 @@ class E134GrpcClient:
         )
 
     def deactivate_plan(self, plan_id: str) -> None:
-        self._stub.DeactivatePlan(e134_pb2.DeactivatePlanRequestType(plan_id=plan_id), metadata=self._metadata())
+        response = self._stub.DeactivatePlan(
+            e134_pb2.DeactivatePlanRequestType(plan_id=plan_id), metadata=self._metadata()
+        )
+        _raise_if_response_error(response, "DeactivatePlan")
 
     def delete_plan(self, plan_id: str) -> None:
-        self._stub.DeletePlan(e134_pb2.DeletePlanRequestType(plan_id=plan_id), metadata=self._metadata())
+        response = self._stub.DeletePlan(
+            e134_pb2.DeletePlanRequestType(plan_id=plan_id), metadata=self._metadata()
+        )
+        _raise_if_response_error(response, "DeletePlan")
 
     def list_defined_plans(self) -> list[str]:
         response = self._stub.GetDefinedPlanIds(e134_pb2.GetDefinedPlanIdsRequestType(), metadata=self._metadata())
