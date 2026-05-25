@@ -1331,8 +1331,11 @@ class Phase1Simulator:
                     break
                 continue
             mfg_attrs = self._scenario_engine.get_mfg_attributes()
-            # Use any active plan_id for context, or empty string if no plans
-            plan_id = next(iter(self._plans), "")
+            # Use the first *active* plan_id for routing context; empty string
+            # if no plans are active so records don't reach deactivated-plan consumers.
+            plan_id = next(
+                (pid for pid, p in self._plans.items() if p.active), ""
+            )
             for record_dict in emitted:
                 kind = record_dict.get("kind", "event")
                 name = record_dict.get("name", "")
@@ -1362,8 +1365,15 @@ class Phase1Simulator:
             self._scenario_tick_task.cancel()
             self._scenario_tick_task = None
         self._scenario_engine.start_scenario(scenario_id, seed=seed)
-        # Start the independent tick loop
-        self._scenario_tick_task = asyncio.create_task(self._scenario_tick_loop())
+        # Start the independent tick loop only when an event loop is already running.
+        # When called from a sync bootstrap context, the DCP generator fallback
+        # (see _scenario_tick_task is None branch in _run_dcp_generator) advances
+        # ticks instead; the task is created lazily on the next async call.
+        try:
+            asyncio.get_running_loop()
+            self._scenario_tick_task = asyncio.create_task(self._scenario_tick_loop())
+        except RuntimeError:
+            pass
         return self._scenario_engine.get_scenario_status()
 
     def stop_scenario(self, scenario_id: str | None = None) -> None:
@@ -1408,6 +1418,13 @@ class Phase1Simulator:
         record = dataclasses.replace(record, attributes=attrs)
         await self.persistence.save_generated_record(record)
         self._delivery_metrics["generated_records_total"] += 1
+        # Do not push records for deactivated plans to consumers.
+        # Notifications (DCPActivated/Deactivated) are exempt — they carry lifecycle
+        # state that consumers must see even as the plan transitions to inactive.
+        if record.plan_id and record.kind != "notification":
+            plan = self._plans.get(record.plan_id)
+            if plan is not None and not plan.active:
+                return
         for consumer in list(self._consumers.values()):
             await consumer(record)
             self._delivery_metrics["delivered_records_total"] += 1
