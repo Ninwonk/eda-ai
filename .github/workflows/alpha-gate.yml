@@ -37,6 +37,9 @@ jobs:
       - name: Run alpha smoke
         run: uv run python tools/alpha_smoke.py --config config/local_dev.yaml --report-json /tmp/alpha-smoke-local.json
 
+      - name: Generate TLS demo certificates
+        run: uv run python tools/generate_demo_certs.py
+
       - name: Run alpha smoke (TLS profile)
         run: uv run python tools/alpha_smoke.py --config config/simulator_tls_demo.yaml --report-json /tmp/alpha-smoke-tls.json
 
@@ -51,13 +54,18 @@ jobs:
               payload = json.loads(path.read_text(encoding="utf-8"))
               if payload.get("status") != "pass":
                   raise SystemExit(f"{path} smoke status is not pass")
-              if not payload.get("governance", {}).get("enabled"):
-                  raise SystemExit(f"{path} missing governance evidence")
-              decisions = payload["governance"].get("decisions", {})
-              required = {"allowed", "approval_required"}
-              missing = required - set(decisions)
-              if missing:
-                  raise SystemExit(f"{path} missing governance decisions: {', '.join(sorted(missing))}")
+              gov = payload.get("governance", {})
+              if not gov.get("enabled"):
+                  raise SystemExit(f"{path} missing governance evidence: enabled is not True")
+              decisions = gov.get("decisions", {})
+              allowed = decisions.get("allowed", 0)
+              approval_required = decisions.get("approval_required", 0)
+              if allowed < 1:
+                  raise SystemExit(f"{path} governance.decisions.allowed={allowed} (must be >= 1)")
+              if approval_required < 1:
+                  raise SystemExit(f"{path} governance.decisions.approval_required={approval_required} (must be >= 1)")
+              if not gov.get("approval_required_triggered"):
+                  raise SystemExit(f"{path} governance.approval_required_triggered is not True")
           print("alpha smoke evidence validated")
           PY
 
