@@ -384,14 +384,14 @@ class DcpController:
                 "sampling_interval_seconds": sampling_interval_seconds,
                 "active": False,
             }
-            if auto_activate and plan.plan_id:
-                activate_result = await sdk.activate_plan(plan.plan_id)
+            if auto_activate and plan_id_val:
+                activate_result = await sdk.activate_plan(plan_id_val)
                 if isinstance(activate_result, ApprovalRequired):
                     token = str(uuid.uuid4())
                     self._pending_approvals[token] = {
                         "operation": "activate_plan",
                         "equipment_name": equipment_name,
-                        "plan_id": plan.plan_id,
+                        "plan_id": plan_id_val,
                         "correlation_id": activate_result.correlation_id,
                     }
                     result["activation_approval_required"] = True
@@ -453,7 +453,8 @@ class DcpController:
             return make_ok(
                 {
                     "plan_id": plan.plan_id,
-                    "plan_name": plan.plan_name,
+                    "equipment_name": plan.equipment_name,
+                    "state": plan.state,
                     "active": True,
                 },
                 request_id,

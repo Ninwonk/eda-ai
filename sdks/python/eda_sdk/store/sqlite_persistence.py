@@ -117,8 +117,11 @@ class SqliteSdkPersistence:
         await self._ensure_column("event_records", "received_at", "TEXT")
         await self._ensure_column("exception_records", "received_at", "TEXT")
         await self._ensure_column("notification_records", "received_at", "TEXT")
+        await self._ensure_column("data_records", "received_at", "TEXT")
+        await self._ensure_column("data_records", "unit", "TEXT")
         await self._ensure_column("data_records", "locator", "TEXT")
         await self._ensure_column("data_records", "node_id", "TEXT")
+        await self._ensure_column("data_records", "attributes", "TEXT")
         await self._db.commit()
         # Sync counters from DB (useful when reopening an existing DB)
         await self._sync_counts()
@@ -303,7 +306,14 @@ class SqliteSdkPersistence:
         records: list[DataRecord] = []
         async with self._db.execute(sql, params) as cur:
             async for row in cur:
-                raw_value = json.loads(row[4]) if row[4] is not None else None
+                raw_val = row[4]
+                if raw_val is None:
+                    raw_value = None
+                elif isinstance(raw_val, str):
+                    raw_value = json.loads(raw_val)
+                else:
+                    # SQLite may return numeric values directly
+                    raw_value = raw_val
                 records.append(
                     DataRecord(
                         record_id=row[0],
