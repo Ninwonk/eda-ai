@@ -9,8 +9,8 @@ for _p in (_ROOT / "sdks" / "python",):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from tools.smoke_dependency_check import MissingSmokeDependenciesError, require_smoke_dependencies
 from tools.demo_config import DEFAULT_DEMO_CONFIG_PATH, load_demo_config
-from tools.alpha_smoke import run_smoke
 from web.server import SdkWebServer
 
 
@@ -24,10 +24,18 @@ def _sdk_demo_config_value(cfg: dict, *parts):
 
 
 def _run_smoke(config_path: str) -> None:
+    try:
+        require_smoke_dependencies(context="sdk_demo.py")
+    except MissingSmokeDependenciesError as exc:
+        print(exc)
+        raise SystemExit(1)
+
     cfg = load_demo_config(config_path)
     smoke_cfg = cfg.get("smoke", {})
     if not isinstance(smoke_cfg, dict):
         smoke_cfg = {}
+
+    from tools.alpha_smoke import run_smoke
 
     report = asyncio.run(
         run_smoke(

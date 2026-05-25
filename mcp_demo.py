@@ -22,6 +22,27 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+from tools.smoke_dependency_check import MissingSmokeDependenciesError, require_smoke_dependencies
+
+
+def _is_smoke_mode_requested() -> bool:
+    return "--smoke" in sys.argv
+
+
+if _is_smoke_mode_requested():
+    try:
+        require_smoke_dependencies(
+            context="mcp_demo.py",
+            extra_requirements=(
+                ("fastapi", "fastapi"),
+                ("uvicorn", "uvicorn"),
+                ("pydantic", "pydantic"),
+            ),
+        )
+    except MissingSmokeDependenciesError as exc:
+        print(exc)
+        raise SystemExit(1)
+
 # Make sure sdks/python and mcp-server are importable when running from project root
 _ROOT = Path(__file__).resolve().parent
 for _p in (_ROOT / "sdks" / "python", _ROOT / "mcp-server"):
