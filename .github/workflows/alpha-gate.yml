@@ -1,0 +1,41 @@
+name: alpha-gate
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  alpha-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.4.18"
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Generate protobufs
+        run: uv run python tools/generate_proto.py
+
+      - name: Check generated proto diff
+        run: git diff --exit-code -- protos/generated
+
+      - name: Run test suite
+        run: uv run pytest
+
+      - name: Run alpha smoke
+        run: uv run python tools/alpha_smoke.py --config config/local_dev.yaml
+
+      - name: Validate alpha gate metadata
+        run: uv run python tools/validate_alpha_gate.py

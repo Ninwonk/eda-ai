@@ -8,6 +8,7 @@ import time
 import tomllib
 from pathlib import Path
 from typing import Any
+from simulator.scenario.engine import ScenarioEngine
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,13 @@ from eda_sdk.service import EdaService  # noqa: E402
 from mcp_server.adapter import EdaMcpAdapter  # noqa: E402
 from simulator import Phase1Simulator  # noqa: E402
 from simulator.services.grpc_runtime import Phase1GrpcServer  # noqa: E402
+from tools.demo_config import (
+    DEFAULT_DEMO_CONFIG_PATH,
+    DEFAULT_SCENARIO_ID,
+    load_demo_config,
+    resolve_demo_seed,
+    resolve_simulator_profile,
+)
 
 
 def _project_version() -> str:
@@ -71,6 +79,7 @@ async def _query_until(
 
 async def run_smoke(
     *,
+    config_path: str | Path | None = None,
     min_data_records: int = 10,
     min_event_records: int = 1,
     min_exception_records: int = 1,
@@ -79,11 +88,40 @@ async def run_smoke(
 ) -> dict[str, Any]:
     """Run the local alpha simulator -> SDK -> MCP smoke check."""
 
-    simulator = Phase1Simulator()
+    cfg = load_demo_config(config_path)
+    simulator_cfg = cfg.get("simulator", {})
+    if not isinstance(simulator_cfg, dict):
+        simulator_cfg = {}
+    security_profile = resolve_simulator_profile(cfg)
+
+    validation = security_profile.validate()
+    if not validation.valid:
+        raise RuntimeError(f"Invalid simulator security profile: {'; '.join(validation.errors)}")
+
+    scenario_library = Path(str(simulator_cfg.get("scenario_library", "simulator/scenarios")))
+    engine = ScenarioEngine()
+    if scenario_library.exists():
+        engine.load_scenarios_from_directory(scenario_library)
+
+    simulator = Phase1Simulator(
+        scenario_engine=engine,
+        security_profile=security_profile,
+    )
+    if simulator_cfg.get("auto_start_scenario", True):
+        scenario_id = str(simulator_cfg.get("scenario_id", DEFAULT_SCENARIO_ID))
+        scenario_seed = resolve_demo_seed(cfg, "simulator", "scenario_seed")
+        simulator.start_scenario(scenario_id, seed=scenario_seed)
+        print(f"[alpha_smoke] Started scenario={scenario_id} seed={scenario_seed}")
+
     profile = simulator.security_profile.profile
     report = _empty_report(profile)
     started_at = time.perf_counter()
-    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server = Phase1GrpcServer(
+        simulator,
+        host=str(simulator_cfg.get("host", "127.0.0.1")),
+        port=int(simulator_cfg.get("grpc_port", 50051)),
+        # security profile is bound via scenario config on server startup
+    )
     sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
 
     try:
@@ -187,16 +225,50 @@ async def run_smoke(
 
 
 def main() -> int:
+    pre_parser = argparse.ArgumentParser(add_help=False)
+    pre_parser.add_argument(
+        "--config",
+        default=str(DEFAULT_DEMO_CONFIG_PATH),
+        help="Demo config file path.",
+    )
+    pre_args, unknown = pre_parser.parse_known_args()
+    cfg = load_demo_config(pre_args.config)
+    smoke_cfg = cfg.get("smoke", {})
+    if not isinstance(smoke_cfg, dict):
+        smoke_cfg = {}
+
     parser = argparse.ArgumentParser(description="Run the alpha EDA smoke check.")
-    parser.add_argument("--min-data-records", type=int, default=10)
-    parser.add_argument("--min-events", type=int, default=1)
-    parser.add_argument("--min-exceptions", type=int, default=1)
-    parser.add_argument("--timeout-seconds", type=float, default=8.0)
-    parser.add_argument("--sampling-interval-seconds", type=float, default=0.05)
-    args = parser.parse_args()
+    parser.add_argument(
+        "--config",
+        default=pre_args.config,
+        help="Demo config file path.",
+    )
+    parser.add_argument(
+        "--min-data-records",
+        type=int,
+        default=int(smoke_cfg.get("min_data_records", 10)),
+    )
+    parser.add_argument("--min-events", type=int, default=int(smoke_cfg.get("min_events", 1)))
+    parser.add_argument(
+        "--min-exceptions",
+        type=int,
+        default=int(smoke_cfg.get("min_exceptions", 1)),
+    )
+    parser.add_argument(
+        "--timeout-seconds",
+        type=float,
+        default=float(smoke_cfg.get("timeout_seconds", 8.0)),
+    )
+    parser.add_argument(
+        "--sampling-interval-seconds",
+        type=float,
+        default=float(smoke_cfg.get("sampling_interval_seconds", 0.05)),
+    )
+    args = parser.parse_args(unknown)
 
     report = asyncio.run(
         run_smoke(
+            config_path=args.config,
             min_data_records=args.min_data_records,
             min_event_records=args.min_events,
             min_exception_records=args.min_exceptions,

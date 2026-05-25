@@ -1,0 +1,42 @@
+name: local_dev
+meta:
+  name: local_dev
+  seed: 42
+
+simulator:
+  host: 127.0.0.1
+  grpc_port: 50051
+  web_port: 51080
+  security_profile: local_dev
+  insecure_grpc: true
+  tls_enabled: false
+  mtls_enabled: false
+  allow_nonlocal_local_dev: false
+  scenario_library: simulator/scenarios
+  scenario_id: scenario-001
+  scenario_seed: 42
+  auto_start_scenario: true
+
+sdk_demo:
+  host: 127.0.0.1
+  web_port: 52080
+  grpc_host: 127.0.0.1
+  grpc_port: 50051
+  consumer_port: 50100
+  principal_id: phase1-sdk
+  password: phase1-secret
+  compatibility_profile: local_dev
+
+mcp_demo:
+  host: 127.0.0.1
+  web_port: 53080
+  principal_id: phase1-sdk
+  password: phase1-secret
+  compatibility_profile: local_dev
+
+smoke:
+  min_data_records: 10
+  min_events: 1
+  min_exceptions: 1
+  timeout_seconds: 8.0
+  sampling_interval_seconds: 0.05

@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import argparse
 import random
 import sys
 import threading
@@ -37,7 +38,15 @@ from mcp_server.adapter import EdaMcpAdapter, McpAdapterError
 from mcp_server.notification_manager import NotificationManager, NotificationPayload
 from mcp_server.stdio_server import TOOL_DESCRIPTIONS, TOOL_SCHEMAS
 from simulator import Phase1Simulator
+from simulator.scenario.engine import ScenarioEngine
 from simulator.services.grpc_runtime import Phase1GrpcServer
+from tools.demo_config import (
+    DEFAULT_DEMO_CONFIG_PATH,
+    DEFAULT_SCENARIO_ID,
+    load_demo_config,
+    resolve_demo_seed,
+    resolve_simulator_profile,
+)
 
 # ---------------------------------------------------------------------------
 # Global state (set up before uvicorn starts)
@@ -277,16 +286,52 @@ async def index() -> str:
 # Bootstrap
 # ---------------------------------------------------------------------------
 
-def _bootstrap() -> None:
+def _bootstrap(config_path: str | None) -> None:
     """Start simulator + gRPC server + SDK + NotificationManager. Run in a dedicated asyncio thread."""
     global _adapter, _nm, _loop
+
+    demo_cfg = load_demo_config(config_path)
+    simulator_cfg = demo_cfg.get("simulator", {})
+    if not isinstance(simulator_cfg, dict):
+        simulator_cfg = {}
+    mcp_cfg = demo_cfg.get("mcp_demo", {})
+    if not isinstance(mcp_cfg, dict):
+        mcp_cfg = {}
+
+    simulator_host = str(simulator_cfg.get("host", "127.0.0.1"))
+    simulator_port = int(simulator_cfg.get("grpc_port", 50051))
+    mcp_web_host = str(mcp_cfg.get("host", "127.0.0.1"))
+    mcp_web_port = int(mcp_cfg.get("web_port", 53080))
+
+    security_profile = resolve_simulator_profile(demo_cfg)
+    validation = security_profile.validate()
+    if not validation.valid:
+        raise RuntimeError(f"Invalid simulator security profile: {'; '.join(validation.errors)}")
 
     _loop = asyncio.new_event_loop()
 
     async def _run() -> None:
         global _adapter, _nm
-        simulator = Phase1Simulator()
-        grpc_server = Phase1GrpcServer(simulator, port=50051)
+        scenario_library = Path(str(simulator_cfg.get("scenario_library", "simulator/scenarios")))
+        engine = ScenarioEngine()
+        if scenario_library.exists():
+            engine.load_scenarios_from_directory(scenario_library)
+
+        simulator = Phase1Simulator(
+            scenario_engine=engine,
+            security_profile=security_profile,
+        )
+        if simulator_cfg.get("auto_start_scenario", True):
+            scenario_id = str(simulator_cfg.get("scenario_id", DEFAULT_SCENARIO_ID))
+            scenario_seed = resolve_demo_seed(demo_cfg, "simulator", "scenario_seed")
+            simulator.start_scenario(scenario_id, seed=scenario_seed)
+            print(f"[mcp_demo] Started scenario={scenario_id} seed={scenario_seed}")
+
+        grpc_server = Phase1GrpcServer(
+            simulator,
+            host=simulator_host,
+            port=simulator_port,
+        )
         grpc_server.start()
         sdk = EdaService(
             e132_endpoint=grpc_server.endpoint,
@@ -305,7 +350,9 @@ def _bootstrap() -> None:
         print(f"[mcp_demo] Simulator gRPC running on {grpc_server.endpoint}")
         print("[mcp_demo] SDK connected and collecting data")
         print("[mcp_demo] NotificationManager ready (publishing every 5s)")
-        print("[mcp_demo] MCP adapter ready — open http://127.0.0.1:53080")
+        print(
+            f"[mcp_demo] MCP adapter ready — open http://{mcp_web_host}:{mcp_web_port}"
+        )
 
         # keep the loop alive so the SDK Consumer keeps receiving
         try:
@@ -904,8 +951,28 @@ setInterval(refreshStats, 10000);
 # ---------------------------------------------------------------------------
 
 def main() -> None:
-    _bootstrap()
-    uvicorn.run(app, host="127.0.0.1", port=53080, log_level="warning")
+    parser = argparse.ArgumentParser(description="Run MCP HTTP playground demo.")
+    parser.add_argument(
+        "--config",
+        default=str(DEFAULT_DEMO_CONFIG_PATH),
+        help="Demo config file path.",
+    )
+    args = parser.parse_args()
+    cfg = load_demo_config(args.config)
+    mcp_cfg = cfg.get("mcp_demo", {})
+    if not isinstance(mcp_cfg, dict):
+        mcp_cfg = {}
+
+    host = str(mcp_cfg.get("host", "127.0.0.1"))
+    port = int(mcp_cfg.get("web_port", 53080))
+
+    print(
+        "[mcp_demo] configuration: "
+        f"host={host}, port={port}, profile={mcp_cfg.get('compatibility_profile', 'local_dev')}"
+    )
+
+    _bootstrap(args.config)
+    uvicorn.run(app, host=host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":

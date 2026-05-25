@@ -3,6 +3,7 @@
 ## Status
 
 **Alpha candidate.** This repository contains a local, simulator-backed SEMI EDA + SDK + MCP implementation that can validate the core EDA -> SDK -> AI-query loop.
+Alpha version: 0.1.0
 
 Alpha is intended for internal engineering validation, demo workflows, and contract hardening. It is not a production deployment baseline and should not be used to claim real equipment interoperability, SEMI certification, or enterprise security readiness.
 
@@ -115,10 +116,17 @@ uv run pytest
 Run the local demos:
 
 ```powershell
-uv run python simulator_demo.py
-uv run python sdk_demo.py
-uv run python mcp_demo.py
+uv run python simulator_demo.py --config config/local_dev.yaml
+uv run python sdk_demo.py --config config/local_dev.yaml
+uv run python mcp_demo.py --config config/local_dev.yaml
+uv run python simulator_demo.py --config config/simulator_tls_demo.yaml   # experimental TLS profile
 ```
+
+Supported config files:
+
+- `config/local_dev.yaml`
+- `config/simulator_extended.yaml`
+- `config/simulator_tls_demo.yaml` (experimental)
 
 Run the local MCP stdio server:
 

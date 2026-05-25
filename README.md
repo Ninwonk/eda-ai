@@ -9,6 +9,7 @@ Simulator -> Python SDK -> Governed SDK facade -> MCP adapter / demo clients
 ## Current State
 
 **Status:** Alpha candidate for internal, local, simulator-driven validation.
+Alpha version: 0.1.0
 
 The repository is no longer an empty scaffold: it can run a useful end-to-end EDA simulator, Python SDK, and MCP/Web query path. It should not yet be described as production-grade, production-ready, formally SEMI-conformant, or ready for real equipment deployment.
 
@@ -116,10 +117,19 @@ The stdio server bootstraps an in-process simulator and SDK, then serves MCP que
 Three interactive demo servers are available:
 
 ```powershell
-uv run python simulator_demo.py   # Simulator diagnostics UI  -> http://localhost:51080
-uv run python sdk_demo.py         # SDK data explorer UI      -> http://localhost:52080
-uv run python mcp_demo.py         # MCP HTTP playground       -> http://localhost:53080
+uv run python simulator_demo.py --config config/local_dev.yaml   # Diagnostics UI        -> http://localhost:51080
+uv run python sdk_demo.py --config config/local_dev.yaml         # SDK explorer UI       -> http://localhost:52080
+uv run python mcp_demo.py --config config/local_dev.yaml         # MCP HTTP playground  -> http://localhost:53080
+uv run python simulator_demo.py --config config/simulator_extended.yaml # Alternate port profile
 ```
+
+### Demo configuration
+
+All three demos load configuration from `config/*.yaml`:
+
+- `config/local_dev.yaml` (default)
+- `config/simulator_extended.yaml`
+- `config/simulator_tls_demo.yaml` (experimental TLS profile; requires certificate files)
 
 Each demo bootstraps an in-process simulator and exposes a web frontend for live exploration.
 
