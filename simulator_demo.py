@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import sys
 from pathlib import Path
 
 from simulator.scenario.engine import ScenarioEngine
@@ -31,10 +33,51 @@ def _configure_scenario_library(cfg: dict) -> ScenarioEngine:
     return engine
 
 
+def _run_smoke(config_path: str) -> None:
+    from tools.smoke_dependency_check import MissingSmokeDependenciesError, require_smoke_dependencies
+
+    try:
+        require_smoke_dependencies(context="simulator_demo.py")
+    except MissingSmokeDependenciesError as exc:
+        print(exc)
+        raise SystemExit(1)
+
+    cfg = load_demo_config(config_path)
+    smoke_cfg = cfg.get("smoke", {})
+    if not isinstance(smoke_cfg, dict):
+        smoke_cfg = {}
+
+    from tools.alpha_smoke import run_smoke
+
+    report = asyncio.run(
+        run_smoke(
+            config_path=config_path,
+            min_data_records=int(smoke_cfg.get("min_data_records", 10)),
+            min_event_records=int(smoke_cfg.get("min_events", 1)),
+            min_exception_records=int(smoke_cfg.get("min_exceptions", 1)),
+            timeout_seconds=float(smoke_cfg.get("timeout_seconds", 8.0)),
+            sampling_interval_seconds=float(smoke_cfg.get("sampling_interval_seconds", 0.05)),
+        )
+    )
+    import json
+
+    print(json.dumps(report, indent=2, sort_keys=True))
+    raise SystemExit(0 if report["status"] == "pass" else 1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run simulator diagnostics demo.")
     parser.add_argument("--config", default=str(DEFAULT_DEMO_CONFIG_PATH), help="Demo config file path.")
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Run smoke bootstrap check and exit (no interactive UI).",
+    )
     args = parser.parse_args()
+
+    if args.smoke:
+        _run_smoke(args.config)
+        return
 
     cfg = load_demo_config(args.config)
     simulator_cfg = cfg.get("simulator", {})
@@ -53,13 +96,19 @@ def main() -> None:
     engine = _configure_scenario_library(cfg)
     simulator = Phase1Simulator(scenario_engine=engine, security_profile=security_profile)
 
+    # Build the gRPC server first so its event loop is available before we
+    # try to schedule the scenario tick task.
+    grpc_server = Phase1GrpcServer(simulator, host=host, port=grpc_port)
+
     if simulator_cfg.get("auto_start_scenario", True):
         scenario_id = str(simulator_cfg.get("scenario_id", DEFAULT_SCENARIO_ID))
         scenario_seed = resolve_demo_seed(cfg, "simulator", "scenario_seed")
         simulator.start_scenario(scenario_id, seed=scenario_seed)
+        # Route tick-task creation through the gRPC server's event loop so
+        # asyncio.create_task() is called from within a running loop.
+        grpc_server.run_coroutine(simulator._ensure_scenario_tick_task())
         print(f"[simulator_demo] Started scenario={scenario_id} seed={scenario_seed}")
 
-    grpc_server = Phase1GrpcServer(simulator, host=host, port=grpc_port)
     grpc_server.start()
     SimulatorWebServer(simulator, host=host, port=web_port).start()
 

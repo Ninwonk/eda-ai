@@ -1376,6 +1376,16 @@ class Phase1Simulator:
             pass
         return self._scenario_engine.get_scenario_status()
 
+    async def _ensure_scenario_tick_task(self) -> None:
+        """Schedule the scenario tick task on the running event loop.
+
+        Call this via ``grpc_server.run_coroutine(simulator._ensure_scenario_tick_task())``
+        *after* the gRPC server is constructed so the tick task runs in the correct loop.
+        If no scenario is active, or a tick task already exists, this is a no-op.
+        """
+        if self._scenario_tick_task is None and self._scenario_engine.get_active_scenario() is not None:
+            self._scenario_tick_task = asyncio.create_task(self._scenario_tick_loop())
+
     def stop_scenario(self, scenario_id: str | None = None) -> None:
         """Stop the active scenario."""
         self._scenario_engine.stop_scenario(scenario_id)
