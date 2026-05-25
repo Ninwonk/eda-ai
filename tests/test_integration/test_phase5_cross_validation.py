@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from eda_sdk import get_conformance_status, get_sdk_contract_info
+from eda_sdk import get_alpha_api_surface, get_conformance_status, get_sdk_contract_info
 from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME
 from eda_sdk.governance import GovernancePolicy, GovernedEdaService
 from eda_sdk.models.records import DataQuery
@@ -33,6 +33,7 @@ async def test_phase5_evidence_surfaces_are_cross_module_consistent() -> None:
 
     sdk_info = get_sdk_contract_info()
     sdk_status = get_conformance_status()
+    alpha_surface = get_alpha_api_surface()
 
     sdk = _sdk_mock()
     governed = GovernedEdaService(
@@ -59,10 +60,14 @@ async def test_phase5_evidence_surfaces_are_cross_module_consistent() -> None:
 
     assert sdk_status["status"] == "reference_ready"
     assert sdk_info["fixture_categories"] == ["domain", "error", "governance", "profile", "replay"]
+    assert sdk_info["alpha_api_surface_version"] == "alpha-api-v1"
+    assert "query_collected_data" in alpha_surface["classification"]["sdk"]["stable"]
+    assert "define_plan" in alpha_surface["classification"]["sdk"]["experimental"]
 
     assert mcp_readiness["status"] == "ready"
     assert mcp_readiness["checks"]["governance"] == "ok"
     assert mcp_schema["tools"]["eda_query_collected_data"]["operation_class"] == "read_query"
+    assert mcp_schema["tools"]["eda_query_collected_data"]["alpha_status"] == "stable"
     assert "eda_define_collection_plan" not in mcp_schema["tools"]
 
     await simulator.shutdown()

@@ -11,6 +11,81 @@ GENERATED_PROTO_VERSION = "local-generated"
 SDK_CONTRACT_FIXTURE_VERSION = "2026-05-20.phase5"
 COMPATIBILITY_PROFILE_VERSION = "phase5-profile-v1"
 STORAGE_SCHEMA_VERSION = "phase3-durable-v1"
+ALPHA_API_SURFACE_VERSION = "alpha-api-v1"
+
+
+ALPHA_API_SURFACE: dict[str, dict[str, list[str]]] = {
+    "sdk": {
+        "stable": [
+            "connect",
+            "disconnect",
+            "start_phase1_default_collection",
+            "query_collected_data",
+            "query_events",
+            "query_exceptions",
+            "query_notifications",
+            "get_consumer_status",
+            "get_runtime_status",
+        ],
+        "experimental": [
+            "discover_interfaces",
+            "get_equipment_metadata",
+            "read_parameters",
+            "reconcile",
+            "get_stream_status",
+            "get_clock_drift",
+            "define_plan",
+            "activate_plan",
+            "deactivate_plan",
+            "delete_plan",
+            "rotate_acl_password",
+        ],
+        "internal": [
+            "generated_proto_modules",
+            "simulator_internal_registries",
+            "direct_security_admin_mutation",
+            "low_level_persistence_ports",
+        ],
+    },
+    "mcp": {
+        "stable": [
+            "eda_list_connections",
+            "eda_get_consumer_status",
+            "eda_query_collected_data",
+            "eda_query_events",
+            "eda_query_exceptions",
+            "eda_query_notifications",
+        ],
+        "experimental": [
+            "eda_connect",
+            "eda_disconnect",
+            "eda_health_check",
+            "eda_get_equipment_info",
+            "eda_discover_interfaces",
+            "eda_get_equipment_structure",
+            "eda_get_node_descriptions",
+            "eda_get_parameters",
+            "eda_get_state_machines",
+            "eda_get_events",
+            "eda_get_exceptions",
+            "eda_get_type_definitions",
+            "eda_get_units",
+            "eda_get_metadata_revision",
+            "eda_list_defined_plans",
+            "eda_list_active_plans",
+            "eda_get_plan_definition",
+            "eda_get_current_performance_status",
+            "eda_subscribe_notifications",
+            "eda_get_notifications",
+            "eda_unsubscribe_notifications",
+            "eda_define_collection_plan",
+            "eda_activate_plan",
+            "eda_deactivate_plan",
+            "eda_delete_plan",
+        ],
+        "internal": [],
+    },
+}
 
 
 def get_sdk_contract_info() -> dict[str, Any]:
@@ -22,7 +97,21 @@ def get_sdk_contract_info() -> dict[str, Any]:
         "sdk_contract_fixture_version": SDK_CONTRACT_FIXTURE_VERSION,
         "compatibility_profile_version": COMPATIBILITY_PROFILE_VERSION,
         "storage_schema_version": STORAGE_SCHEMA_VERSION,
+        "alpha_api_surface_version": ALPHA_API_SURFACE_VERSION,
         "fixture_categories": ["domain", "error", "governance", "profile", "replay"],
+        "alpha_api_surface": get_alpha_api_surface(),
+    }
+
+
+def get_alpha_api_surface() -> dict[str, Any]:
+    return {
+        "version": ALPHA_API_SURFACE_VERSION,
+        "classification": ALPHA_API_SURFACE,
+        "policy": {
+            "stable": "Supported for local alpha users and alpha smoke validation.",
+            "experimental": "Available for demos or hardening, but may change before beta.",
+            "internal": "Not part of the alpha user-facing API.",
+        },
     }
 
 
@@ -39,6 +128,7 @@ def get_conformance_status() -> dict[str, Any]:
             "audit_redaction": True,
             "degraded_read_only": True,
             "contract_fixtures": True,
+            "alpha_api_surface": True,
         },
     }
 

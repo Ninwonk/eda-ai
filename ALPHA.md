@@ -49,6 +49,11 @@ The alpha user-facing surface should stay narrow:
 | Experimental | Scenario control, runtime recovery, SQLite restart/replay validation, secure profile demos, governed write operations, HTTP MCP deployment hardening. |
 | Internal | Direct generated proto access, simulator internal registries, SecurityAdmin mutation helpers, low-level persistence implementation details. |
 
+This surface is also exposed programmatically:
+
+- SDK: `eda_sdk.get_alpha_api_surface()`
+- MCP: `EdaMcpAdapter.tool_schema_snapshot()["tools"][tool_name]["alpha_status"]`
+
 ## Known Limitations and P0 Hardening
 
 These items must be fixed and covered by tests before the alpha cut is complete:

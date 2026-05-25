@@ -1,5 +1,6 @@
 from eda_sdk.contract import (
     export_contract_fixture_set,
+    get_alpha_api_surface,
     get_conformance_status,
     get_sdk_contract_info,
 )
@@ -89,6 +90,7 @@ __all__ = [
     "WindowRateLimiter",
     # Contract helpers
     "export_contract_fixture_set",
+    "get_alpha_api_surface",
     "get_conformance_status",
     "get_sdk_contract_info",
 ]

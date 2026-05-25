@@ -129,7 +129,10 @@ def test_tool_schema_snapshot_is_stable_for_core_tools() -> None:
     snapshot = adapter.tool_schema_snapshot()
     tools = snapshot["tools"]
     assert list(tools) == sorted(tools)
+    assert tools["eda_query_collected_data"]["alpha_status"] == "stable"
+    assert tools["eda_get_consumer_status"]["alpha_status"] == "stable"
     assert tools["eda_health_check"]["arguments"]["properties"]["equipment_name"]["required"] is False
+    assert tools["eda_health_check"]["alpha_status"] == "experimental"
     assert "eda_define_collection_plan" not in tools
 
 

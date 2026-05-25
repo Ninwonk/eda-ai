@@ -14,6 +14,7 @@ from eda_sdk.errors import (
     EdaPolicyDeniedError,
     EdaRateLimitedError,
 )
+from eda_sdk import get_alpha_api_surface
 
 # Governance exception types that must propagate to call_tool_with_audit
 # rather than being swallowed by the broad Exception handler in tool methods.
@@ -280,6 +281,7 @@ class EdaMcpAdapter:
             "tools": {
                 name: {
                     "operation_class": _operation_class_for_tool(name),
+                    "alpha_status": _alpha_status_for_tool(name),
                     "arguments": _schema_for_callable(fn),
                     "response": {"type": "object"},
                 }
@@ -1541,6 +1543,14 @@ def _operation_class_for_tool(tool_name: str) -> str:
     if tool_name == "eda_health_check":
         return "diagnostic"
     return "unknown"
+
+
+def _alpha_status_for_tool(tool_name: str) -> str:
+    surface = get_alpha_api_surface()["classification"]["mcp"]
+    for status in ("stable", "experimental", "internal"):
+        if tool_name in surface[status]:
+            return status
+    return "internal"
 
 
 def _json_safe(obj: Any) -> Any:
