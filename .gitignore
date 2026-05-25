@@ -47,6 +47,12 @@ htmlcov/
 # Jupyter
 .ipynb_checkpoints/
 
+# TLS demo certificates and private keys — generate with tools/generate_demo_certs.py
+certs/*.key
+certs/*.pem
+certs/*.crt
+certs/generated/
+
 # Environment variables
 .env
 .env.local

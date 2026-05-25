@@ -11,15 +11,15 @@ simulator:
   insecure_grpc: false
   tls_enabled: true
   mtls_enabled: false
-  server_certificate_path: certs/server.crt
-  server_private_key_path: certs/server.key
-  client_ca_path: certs/ca.crt
+  server_certificate_path: certs/generated/server.crt
+  server_private_key_path: certs/generated/server.key
+  client_ca_path: certs/generated/ca.crt
   allow_nonlocal_local_dev: false
   scenario_library: simulator/scenarios
   scenario_id: scenario-001
   scenario_seed: 42
   auto_start_scenario: true
-  notes: "Experimental TLS profile. Populate certificate files before starting this demo."
+  notes: "Experimental TLS profile. Run 'uv run python tools/generate_demo_certs.py' first to create ephemeral demo certs in certs/generated/."
 
 sdk_demo:
   host: 127.0.0.1
