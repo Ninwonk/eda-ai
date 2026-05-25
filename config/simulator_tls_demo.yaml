@@ -39,6 +39,7 @@ mcp_demo:
   compatibility_profile: local_dev
 
 smoke:
+  scenario_id: scenario-smoke-rapid
   min_data_records: 10
   min_events: 1
   min_exceptions: 1

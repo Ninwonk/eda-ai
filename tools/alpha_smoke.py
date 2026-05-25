@@ -107,8 +107,16 @@ async def run_smoke(
         scenario_engine=engine,
         security_profile=security_profile,
     )
+    smoke_cfg = cfg.get("smoke", {})
+    if not isinstance(smoke_cfg, dict):
+        smoke_cfg = {}
     if simulator_cfg.get("auto_start_scenario", True):
-        scenario_id = str(simulator_cfg.get("scenario_id", DEFAULT_SCENARIO_ID))
+        smoke_scenario_id = smoke_cfg.get("scenario_id")
+        scenario_id = str(
+            smoke_scenario_id
+            if smoke_scenario_id is not None
+            else simulator_cfg.get("scenario_id", DEFAULT_SCENARIO_ID)
+        )
         scenario_seed = resolve_demo_seed(cfg, "simulator", "scenario_seed")
         simulator.start_scenario(scenario_id, seed=scenario_seed)
         print(f"[alpha_smoke] Started scenario={scenario_id} seed={scenario_seed}")

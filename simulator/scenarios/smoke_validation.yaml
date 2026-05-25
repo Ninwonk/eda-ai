@@ -1,0 +1,65 @@
+scenario_id: "scenario-smoke-rapid"
+name: "SmokeRapid"
+duration_seconds: 120
+seed: 42
+initial_state:
+  equipment_state: "STANDBY"
+  manufacturing_context:
+    lot_id: "LOT-SMOKE-001"
+    carrier_id: "CARRIER-SMOKE"
+    recipe_id: "RECIPE-SMOKE"
+    job_id: "JOB-SMOKE-001"
+    step_id: "STEP-SMOKE"
+parameters:
+  BondForce:
+    pattern: "sinusoidal"
+    nominal: 120.0
+    amplitude: 1.8
+    period_ticks: 20
+  HeadTemperature:
+    pattern: "sinusoidal"
+    nominal: 42.0
+    amplitude: 0.5
+    period_ticks: 30
+  AlignmentAccuracy:
+    pattern: "random_walk"
+    nominal: 0.8
+    step_size: 0.02
+    seed: 42
+  ParticleCountSurface:
+    pattern: "static"
+    value: 3.0
+exceptions:
+  SmokeWarning:
+    severity: "warning"
+    threshold_parameter: "ParticleCountSurface"
+    set_threshold: 10.0
+    clear_threshold: 5.0
+timeline:
+  - at_second: 0
+    action: "state_transition"
+    state_machine: "ControlState"
+    transition: 1
+    from_state: "STANDBY"
+    to_state: "PROCESSING"
+  - at_second: 1
+    action: "set_exception"
+    exception_name: "SmokeWarning"
+    severity: "warning"
+  - at_second: 1
+    action: "emit_event"
+    event_name: "SmokeValidationEvent"
+  - at_second: 40
+    action: "emit_event"
+    event_name: "PeriodicValidation"
+  - at_second: 60
+    action: "clear_exception"
+    exception_name: "SmokeWarning"
+  - at_second: 110
+    action: "state_transition"
+    state_machine: "ControlState"
+    transition: 2
+    from_state: "PROCESSING"
+    to_state: "STANDBY"
+tags: ["smoke", "validation"]
+profile: "local_dev"
