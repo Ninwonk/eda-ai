@@ -923,22 +923,38 @@ class Phase1Simulator:
                           {"session_id_redacted": _redact(session_id)})
 
     async def shutdown(self) -> None:
-        pending_disconnects = list(self._pending_disconnects.values())
-        for task in pending_disconnects:
-            task.cancel()
-        self._pending_disconnects.clear()
+        current_loop = asyncio.get_running_loop()
+        pending_disconnect_items = list(self._pending_disconnects.items())
+        pending_disconnects: list[asyncio.Task] = []
+        for session_id, task in pending_disconnect_items:
+            if task.get_loop() is current_loop:
+                task.cancel()
+                pending_disconnects.append(task)
+                self._pending_disconnects.pop(session_id, None)
+            else:
+                task.get_loop().call_soon_threadsafe(task.cancel)
         for closer in list(self._consumer_closers.values()):
             closer()
         self._consumer_closers.clear()
         self._consumers.clear()
         self._buffering_consumers.clear()
-        tasks = list(self._generator_tasks.values())
-        self._generator_tasks.clear()
-        for task in tasks:
-            task.cancel()
-        if self._scenario_tick_task is not None:
-            self._scenario_tick_task.cancel()
+        generator_items = list(self._generator_tasks.items())
+        tasks: list[asyncio.Task] = []
+        for plan_id, task in generator_items:
+            if task.get_loop() is current_loop:
+                task.cancel()
+                tasks.append(task)
+                self._generator_tasks.pop(plan_id, None)
+            else:
+                task.get_loop().call_soon_threadsafe(task.cancel)
+        scenario_tick_task = self._scenario_tick_task
+        if scenario_tick_task is not None and scenario_tick_task.get_loop() is current_loop:
+            scenario_tick_task.cancel()
             self._scenario_tick_task = None
+        elif scenario_tick_task is not None:
+            scenario_tick_task.get_loop().call_soon_threadsafe(scenario_tick_task.cancel)
+        if scenario_tick_task is not None and scenario_tick_task.get_loop() is current_loop:
+            tasks.append(scenario_tick_task)
         if pending_disconnects:
             try:
                 await asyncio.gather(*pending_disconnects, return_exceptions=True)
@@ -1224,18 +1240,33 @@ class Phase1Simulator:
 
                 elif plan.trigger_type == "composite" and trigger_event is not None:
                     # Race: fire on interval OR on trigger event (whichever comes first)
-                    sleep_task: asyncio.Task[None] = asyncio.create_task(
-                        asyncio.sleep(plan.sampling_interval_seconds)
-                    )
-                    trigger_task: asyncio.Task[None] = asyncio.create_task(trigger_event.wait())
-                    done, pending = await asyncio.wait(
-                        [sleep_task, trigger_task], return_when=asyncio.FIRST_COMPLETED
-                    )
-                    for t in pending:
-                        t.cancel()
-                        await asyncio.gather(t, return_exceptions=True)
-                    if trigger_task in done:
-                        trigger_event.clear()
+                    sleep_task: asyncio.Task[None] | None = None
+                    trigger_task: asyncio.Task[None] | None = None
+                    try:
+                        sleep_task = asyncio.create_task(
+                            asyncio.sleep(plan.sampling_interval_seconds)
+                        )
+                        trigger_task = asyncio.create_task(trigger_event.wait())
+                        done, pending = await asyncio.wait(
+                            [sleep_task, trigger_task], return_when=asyncio.FIRST_COMPLETED
+                        )
+                        for task in pending:
+                            task.cancel()
+                        if pending:
+                            await asyncio.gather(*pending, return_exceptions=True)
+                        if trigger_task in done:
+                            trigger_event.clear()
+                    except asyncio.CancelledError:
+                        pending_tasks = [
+                            task
+                            for task in (sleep_task, trigger_task)
+                            if task is not None and not task.done()
+                        ]
+                        for task in pending_tasks:
+                            task.cancel()
+                        if pending_tasks:
+                            await asyncio.gather(*pending_tasks, return_exceptions=True)
+                        raise
                     await _do_tick()
 
                 else:

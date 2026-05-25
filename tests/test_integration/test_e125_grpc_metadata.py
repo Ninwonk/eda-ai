@@ -29,5 +29,6 @@ async def test_sdk_reads_phase1_metadata_through_e125_grpc() -> None:
         assert set(metadata["simple_events"]) >= {"CycleCompleted"}
         assert set(metadata["exceptions"]) >= {"HeadTemperatureHigh"}
     finally:
+        sdk.close()
         await simulator.shutdown()
         grpc_server.stop()

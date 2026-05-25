@@ -32,5 +32,6 @@ async def test_e134_grpc_dcp_and_consumer_push_loop() -> None:
         assert plan.plan_id in await sdk.list_defined_plans()
         assert plan.plan_id in await sdk.list_active_plans()
     finally:
+        sdk.close()
         grpc_server.run_coroutine(simulator.shutdown())
         grpc_server.stop()

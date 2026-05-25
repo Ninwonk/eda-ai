@@ -72,6 +72,7 @@ async def phase4_stack():
         "notification_manager": nm,
     }
 
+    sdk.close()
     grpc_server.run_coroutine(simulator.shutdown())
     grpc_server.stop()
 
@@ -574,6 +575,7 @@ async def test_multi_equipment_states_are_independent() -> None:
         "Equipment B should not inherit degraded state from equipment A"
     )
 
+    sdk.close()
     grpc_a.run_coroutine(simulator_a.shutdown())
     grpc_b.run_coroutine(simulator_b.shutdown())
     grpc_a.stop()

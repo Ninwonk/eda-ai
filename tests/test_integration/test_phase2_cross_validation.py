@@ -43,6 +43,7 @@ async def phase2_stack():
         "adapter": adapter,
     }
 
+    sdk.close()
     grpc_server.run_coroutine(simulator.shutdown())
     grpc_server.stop()
 

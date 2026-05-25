@@ -32,6 +32,7 @@ async def test_sdk_bootstrap_receives_records_and_mcp_queries_history() -> None:
     grpc_server = Phase1GrpcServer(simulator)
     grpc_server.start()
     sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    restarted_sdk: EdaService | None = None
     try:
         plan = await sdk.start_phase1_default_collection(sampling_interval_seconds=0.05)
         status = await sdk.wait_for_records(min_records=4, timeout_seconds=2)
@@ -70,6 +71,7 @@ async def test_sdk_bootstrap_receives_records_and_mcp_queries_history() -> None:
         assert mcp_events["records"]
         assert mcp_exceptions["records"]
     finally:
+        sdk.close()
         grpc_server.run_coroutine(simulator.shutdown())
         grpc_server.stop()
 
@@ -115,6 +117,7 @@ async def test_phase1_dcp_lifecycle_and_metadata_surface() -> None:
         await sdk.delete_plan(plan_id)
         assert plan_id not in await sdk.list_defined_plans()
     finally:
+        sdk.close()
         grpc_server.run_coroutine(simulator.shutdown())
         grpc_server.stop()
 
@@ -142,6 +145,9 @@ async def test_query_filters_and_restart_memory_limit() -> None:
         restarted_sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
         assert restarted_sdk.get_consumer_status().data_records == 0
     finally:
+        sdk.close()
+        if restarted_sdk is not None:
+            restarted_sdk.close()
         grpc_server.run_coroutine(simulator.shutdown())
         grpc_server.stop()
 
@@ -168,6 +174,7 @@ async def test_acl_denies_missing_dcp_privilege() -> None:
         with pytest.raises(grpc.RpcError):
             await sdk.define_plan("DeniedPlan", ("BondForce",), 0.05)
     finally:
+        sdk.close()
         grpc_server.run_coroutine(simulator.shutdown())
         grpc_server.stop()
 
@@ -212,5 +219,6 @@ async def test_mcp_stdio_protocol_lists_and_calls_tools() -> None:
         assert call["result"]["isError"] is False
         assert "BondForce" in call["result"]["content"][0]["text"]
     finally:
+        sdk.close()
         grpc_server.run_coroutine(simulator.shutdown())
         grpc_server.stop()

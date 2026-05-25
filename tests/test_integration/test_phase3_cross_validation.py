@@ -49,6 +49,7 @@ async def phase3_stack():
         "adapter": adapter,
     }
 
+    sdk.close()
     grpc_server.run_coroutine(simulator.shutdown())
     grpc_server.stop()
 
@@ -82,6 +83,7 @@ async def phase3_sqlite_stack():
         "adapter": adapter,
     }
 
+    sdk.close()
     grpc_server.run_coroutine(simulator.shutdown())
     grpc_server.stop()
     await store.close()

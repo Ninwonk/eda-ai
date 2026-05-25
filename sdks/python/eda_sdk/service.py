@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from datetime import UTC, datetime
 
 from eda_sdk.client.e125_grpc_client import E125GrpcClient
@@ -198,6 +199,9 @@ class EdaService:
         self._plan_projections: dict[str, dict[str, PlanStateProjection]] = {}
         self._stream_statuses: dict[str, StreamStatus] = {}
         self._clock_drift_data: dict[str, list[float]] = {}
+        self._closing = False
+        self._reconnect_stop = threading.Event()
+        self._reconnect_threads: dict[str, threading.Thread] = {}
 
     # ------------------------------------------------------------------
     # Internal helpers — per-equipment client resolution
@@ -449,6 +453,11 @@ class EdaService:
             )
 
     def close(self) -> None:
+        self._closing = True
+        self._reconnect_stop.set()
+        equipment_names = set(self._sessions) | set(self._connections)
+        for equipment_name in equipment_names:
+            self._registry.update_state(equipment_name, ConnectionState.CLOSING)
         for equipment_name, session_id in list(self._sessions.items()):
             e132_client = self._e132_clients.get(equipment_name)
             if e132_client is not None:
@@ -482,6 +491,12 @@ class EdaService:
             except Exception:
                 pass
         self._e125_clients.clear()
+        for thread in list(self._reconnect_threads.values()):
+            if thread.is_alive():
+                thread.join(timeout=2.0)
+        self._reconnect_threads.clear()
+        for equipment_name in equipment_names:
+            self._registry.update_state(equipment_name, ConnectionState.CLOSED)
 
     def get_consumer_endpoint(self, equipment_name: str) -> str | None:
         server = self._consumer_servers.get(equipment_name)
@@ -708,12 +723,16 @@ class EdaService:
         background reconnection task with exponential backoff.
         """
         # Find the equipment name for this session
+        if self._closing or self._reconnect_stop.is_set():
+            return
         equipment_name: str | None = None
         for eq_name, sid in self._sessions.items():
             if sid == session_id:
                 equipment_name = eq_name
                 break
         if equipment_name is None:
+            return
+        if self._registry.get_state(equipment_name) in (ConnectionState.CLOSED, ConnectionState.CLOSING):
             return
 
         logger.warning(
@@ -744,14 +763,16 @@ class EdaService:
             dropped_count=0,
         )
 
-        # Spawn background reconnection
-        import threading
+        existing = self._reconnect_threads.get(equipment_name)
+        if existing is not None and existing.is_alive():
+            return
         t = threading.Thread(
             target=self._reconnect_with_backoff,
             args=(equipment_name,),
             name=f"eda-reconnect-{equipment_name}",
             daemon=True,
         )
+        self._reconnect_threads[equipment_name] = t
         t.start()
 
     def _reconnect_with_backoff(self, equipment_name: str) -> None:
@@ -759,119 +780,135 @@ class EdaService:
 
         After reconnection, reconciles DCP projections before allowing writes.
         """
-        import time as _time
-
         max_attempts = 10
         base_delay = 1.0
         max_delay = 60.0
 
-        for attempt in range(max_attempts):
-            delay = min(base_delay * (2 ** attempt), max_delay)
-            _time.sleep(delay)
+        try:
+            for attempt in range(max_attempts):
+                delay = min(base_delay * (2 ** attempt), max_delay)
+                if self._reconnect_stop.wait(delay):
+                    return
 
-            state = self._registry.get_state(equipment_name)
-            if state in (ConnectionState.CLOSED, ConnectionState.CLOSING):
-                logger.info("Reconnection aborted for '%s': state is %s", equipment_name, state)
-                return
+                state = self._registry.get_state(equipment_name)
+                if self._closing or state in (ConnectionState.CLOSED, ConnectionState.CLOSING):
+                    logger.info("Reconnection aborted for '%s': state is %s", equipment_name, state)
+                    return
 
-            logger.info(
-                "Reconnection attempt %d/%d for equipment '%s'",
-                attempt + 1, max_attempts, equipment_name,
-            )
-
-            try:
-                # Re-establish the E132 session
-                eq_conn = self._equipment_connections.get(equipment_name)
-                conn_data = self._connections.get(equipment_name, {})
-                principal_id = str(conn_data.get("principal_id", DEFAULT_PRINCIPAL_ID))
-                resolved_password = self._resolve_password(equipment_name)
-
-                e132_client = self._get_e132_client(equipment_name)
-                consumer_ep = self.get_consumer_endpoint(equipment_name)
-
-                session = e132_client.establish_session(
-                    eq_conn.resolved_equipment_id if eq_conn else equipment_name,
-                    principal_id,
-                    resolved_password,
-                    consumer_ep,
-                    operational_destination=(
-                        eq_conn.operational_destination if eq_conn else "CONSUMER"
-                    ),
-                    notification_destination=(
-                        eq_conn.notification_destination if eq_conn else "CONSUMER"
-                    ),
-                )
-                self._sessions[equipment_name] = session.session_id
-
-                # Update E134 client with new session
-                old_e134 = self._e134_clients.pop(equipment_name, None)
-                if old_e134:
-                    try:
-                        old_e134.close()
-                    except Exception:
-                        pass
-                if eq_conn is not None:
-                    e134_ep = eq_conn.e134_endpoint or eq_conn.grpc_endpoint
-                    self._e134_clients[equipment_name] = E134GrpcClient(
-                        e134_ep,
-                        session.session_id,
-                        tls_enabled=eq_conn.tls_enabled or eq_conn.tls_mtls,
-                        tls_mtls=eq_conn.tls_mtls,
-                        tls_ca_cert=eq_conn.tls_ca_cert,
-                        tls_client_cert=eq_conn.tls_client_cert,
-                        tls_client_key=eq_conn.tls_client_key,
-                        tls_server_name=eq_conn.tls_server_name,
-                    )
-                else:
-                    e134_ep = self._default_e134_endpoint or self._default_e132_endpoint
-                    if e134_ep:
-                        self._e134_clients[equipment_name] = E134GrpcClient(e134_ep, session.session_id)
-
-                # Restart keepalive
-                ping_interval = eq_conn.ping_interval_seconds if eq_conn else 30.0
-                e132_client.start_session_keepalive(
-                    session.session_id,
-                    ping_interval_seconds=ping_interval,
-                    on_failure=self._on_session_keepalive_failure,
+                logger.info(
+                    "Reconnection attempt %d/%d for equipment '%s'",
+                    attempt + 1, max_attempts, equipment_name,
                 )
 
-                # Reconcile DCP projections
-                self._registry.update_state(equipment_name, ConnectionState.RECONCILING)
                 try:
-                    e134_client = self._e134_clients.get(equipment_name)
-                    if e134_client is not None:
-                        defined_ids = e134_client.list_defined_plans()
-                        active_ids = e134_client.list_active_plans()
-                        now_iso = datetime.now(UTC).isoformat()
-                        projections = self._plan_projections.setdefault(equipment_name, {})
-                        projections.clear()
-                        for pid in defined_ids:
-                            projected_state = "ACTIVE" if pid in active_ids else "DEFINED"
-                            projections[pid] = PlanStateProjection(
-                                plan_id=pid,
-                                projected_state=projected_state,
-                                definition_revision=None,
-                                source="reconciled",
-                                source_event_id=None,
-                                sequence_number=None,
-                                equipment_time=None,
-                                observed_at=now_iso,
-                                confidence=1.0,
-                            )
-                except Exception as reconcile_exc:
-                    logger.warning("DCP reconciliation failed for '%s': %s", equipment_name, reconcile_exc)
-                    # Reconciliation failed — enter degraded mode so write operations
-                    # (define/activate/deactivate/delete) are blocked until reconcile succeeds.
-                    self._registry.update_state(
-                        equipment_name,
-                        ConnectionState.DEGRADED_READ_ONLY,
-                        error=f"DCP reconciliation failed: {reconcile_exc}",
+                    eq_conn = self._equipment_connections.get(equipment_name)
+                    conn_data = self._connections.get(equipment_name, {})
+                    principal_id = str(conn_data.get("principal_id", DEFAULT_PRINCIPAL_ID))
+                    resolved_password = self._resolve_password(equipment_name)
+
+                    e132_client = self._get_e132_client(equipment_name)
+                    consumer_ep = self.get_consumer_endpoint(equipment_name)
+
+                    session = e132_client.establish_session(
+                        eq_conn.resolved_equipment_id if eq_conn else equipment_name,
+                        principal_id,
+                        resolved_password,
+                        consumer_ep,
+                        operational_destination=(
+                            eq_conn.operational_destination if eq_conn else "CONSUMER"
+                        ),
+                        notification_destination=(
+                            eq_conn.notification_destination if eq_conn else "CONSUMER"
+                        ),
                     )
+                    self._sessions[equipment_name] = session.session_id
+
+                    old_e134 = self._e134_clients.pop(equipment_name, None)
+                    if old_e134:
+                        try:
+                            old_e134.close()
+                        except Exception:
+                            pass
+                    if eq_conn is not None:
+                        e134_ep = eq_conn.e134_endpoint or eq_conn.grpc_endpoint
+                        self._e134_clients[equipment_name] = E134GrpcClient(
+                            e134_ep,
+                            session.session_id,
+                            tls_enabled=eq_conn.tls_enabled or eq_conn.tls_mtls,
+                            tls_mtls=eq_conn.tls_mtls,
+                            tls_ca_cert=eq_conn.tls_ca_cert,
+                            tls_client_cert=eq_conn.tls_client_cert,
+                            tls_client_key=eq_conn.tls_client_key,
+                            tls_server_name=eq_conn.tls_server_name,
+                        )
+                    else:
+                        e134_ep = self._default_e134_endpoint or self._default_e132_endpoint
+                        if e134_ep:
+                            self._e134_clients[equipment_name] = E134GrpcClient(
+                                e134_ep,
+                                session.session_id,
+                            )
+
+                    ping_interval = eq_conn.ping_interval_seconds if eq_conn else 30.0
+                    e132_client.start_session_keepalive(
+                        session.session_id,
+                        ping_interval_seconds=ping_interval,
+                        on_failure=self._on_session_keepalive_failure,
+                    )
+
+                    self._registry.update_state(equipment_name, ConnectionState.RECONCILING)
+                    try:
+                        e134_client = self._e134_clients.get(equipment_name)
+                        if e134_client is not None:
+                            defined_ids = e134_client.list_defined_plans()
+                            active_ids = e134_client.list_active_plans()
+                            now_iso = datetime.now(UTC).isoformat()
+                            projections = self._plan_projections.setdefault(equipment_name, {})
+                            projections.clear()
+                            for pid in defined_ids:
+                                projected_state = "ACTIVE" if pid in active_ids else "DEFINED"
+                                projections[pid] = PlanStateProjection(
+                                    plan_id=pid,
+                                    projected_state=projected_state,
+                                    definition_revision=None,
+                                    source="reconciled",
+                                    source_event_id=None,
+                                    sequence_number=None,
+                                    equipment_time=None,
+                                    observed_at=now_iso,
+                                    confidence=1.0,
+                                )
+                    except Exception as reconcile_exc:
+                        logger.warning("DCP reconciliation failed for '%s': %s", equipment_name, reconcile_exc)
+                        self._registry.update_state(
+                            equipment_name,
+                            ConnectionState.DEGRADED_READ_ONLY,
+                            error=f"DCP reconciliation failed: {reconcile_exc}",
+                        )
+                        self._connections[equipment_name]["session_id"] = session.session_id
+                        self._connections[equipment_name]["connected"] = True
+                        self._stream_statuses[equipment_name] = StreamStatus(
+                            equipment_name=equipment_name,
+                            stream_state="degraded",
+                            last_message_at=None,
+                            last_sequence_number=None,
+                            gap_detected=False,
+                            replay_count=0,
+                            dropped_count=0,
+                        )
+                        logger.info(
+                            "Reconnected to equipment '%s' in DEGRADED_READ_ONLY mode "
+                            "(reconciliation failed), session=%s",
+                            equipment_name, session.session_id,
+                        )
+                        return
+
+                    self._registry.update_state(equipment_name, ConnectionState.ESTABLISHED)
                     self._connections[equipment_name]["session_id"] = session.session_id
                     self._connections[equipment_name]["connected"] = True
                     self._stream_statuses[equipment_name] = StreamStatus(
                         equipment_name=equipment_name,
-                        stream_state="degraded",
+                        stream_state="healthy",
                         last_message_at=None,
                         last_sequence_number=None,
                         gap_detected=False,
@@ -879,44 +916,27 @@ class EdaService:
                         dropped_count=0,
                     )
                     logger.info(
-                        "Reconnected to equipment '%s' in DEGRADED_READ_ONLY mode "
-                        "(reconciliation failed), session=%s",
+                        "Successfully reconnected to equipment '%s', session=%s",
                         equipment_name, session.session_id,
                     )
                     return
 
-                # Mark as re-established
-                self._registry.update_state(equipment_name, ConnectionState.ESTABLISHED)
-                self._connections[equipment_name]["session_id"] = session.session_id
-                self._connections[equipment_name]["connected"] = True
-                self._stream_statuses[equipment_name] = StreamStatus(
-                    equipment_name=equipment_name,
-                    stream_state="healthy",
-                    last_message_at=None,
-                    last_sequence_number=None,
-                    gap_detected=False,
-                    replay_count=0,
-                    dropped_count=0,
-                )
-                logger.info(
-                    "Successfully reconnected to equipment '%s', session=%s",
-                    equipment_name, session.session_id,
-                )
-                return
+                except Exception as reconnect_exc:
+                    logger.warning(
+                        "Reconnection attempt %d failed for '%s': %s",
+                        attempt + 1, equipment_name, reconnect_exc,
+                    )
 
-            except Exception as reconnect_exc:
-                logger.warning(
-                    "Reconnection attempt %d failed for '%s': %s",
-                    attempt + 1, equipment_name, reconnect_exc,
-                )
-
-        # All attempts exhausted
-        logger.error("All reconnection attempts exhausted for equipment '%s'", equipment_name)
-        self._registry.update_state(
-            equipment_name,
-            ConnectionState.DISCONNECTED,
-            error="All reconnection attempts exhausted",
-        )
+            logger.error("All reconnection attempts exhausted for equipment '%s'", equipment_name)
+            self._registry.update_state(
+                equipment_name,
+                ConnectionState.DISCONNECTED,
+                error="All reconnection attempts exhausted",
+            )
+        finally:
+            current = threading.current_thread()
+            if self._reconnect_threads.get(equipment_name) is current:
+                self._reconnect_threads.pop(equipment_name, None)
 
     async def _ensure_connected(self, equipment_name: str) -> None:
         """Auto-connect on first call if the equipment has auto_connect=True.

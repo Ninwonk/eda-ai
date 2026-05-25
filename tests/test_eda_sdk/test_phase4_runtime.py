@@ -13,6 +13,7 @@ Tests cover:
 """
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -115,6 +116,9 @@ def _make_service_with_mock_clients() -> EdaService:
     svc._plan_projections = {}
     svc._stream_statuses = {}
     svc._clock_drift_data = {}
+    svc._closing = False
+    svc._reconnect_stop = threading.Event()
+    svc._reconnect_threads = {}
     return svc
 
 
@@ -285,6 +289,20 @@ class TestEdaServiceStateMachine:
         stream_after = svc._stream_statuses.get(eq)
         assert stream_after is not None
         assert stream_after.stream_state == "stopped"
+
+    def test_close_suppresses_keepalive_reconnect_race(self) -> None:
+        svc = _make_service_with_mock_clients()
+        eq = DEFAULT_EQUIPMENT_NAME
+        svc._registry.register(eq)
+        svc._registry.update_state(eq, ConnectionState.ESTABLISHED)
+        svc._sessions[eq] = "session-xyz"
+        svc._connections[eq] = {"equipment_name": eq, "session_id": "session-xyz", "connected": True}
+
+        svc.close()
+        svc._on_session_keepalive_failure("session-xyz", RuntimeError("stream closed"))
+
+        assert svc._registry.get_state(eq) == ConnectionState.CLOSED
+        assert svc._reconnect_threads == {}
 
     @pytest.mark.asyncio
     async def test_connect_failure_transitions_to_disconnected(self) -> None:

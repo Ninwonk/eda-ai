@@ -317,6 +317,7 @@ class E134ConsumerGrpcServer:
 
     def stop(self) -> None:
         self._server.stop(1).wait()
+        self.run_coroutine(_cancel_pending_loop_tasks())
         self._loop.call_soon_threadsafe(self._loop.stop)
         self._loop_thread.join(timeout=2)
 
@@ -326,6 +327,19 @@ class E134ConsumerGrpcServer:
     def _run_loop(self) -> None:
         asyncio.set_event_loop(self._loop)
         self._loop.run_forever()
+
+
+async def _cancel_pending_loop_tasks() -> None:
+    current = asyncio.current_task()
+    pending = [
+        task
+        for task in asyncio.all_tasks()
+        if task is not current and not task.done()
+    ]
+    for task in pending:
+        task.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 # ---------------------------------------------------------------------------

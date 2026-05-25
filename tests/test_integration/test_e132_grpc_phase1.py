@@ -39,6 +39,7 @@ async def test_sdk_uses_e132_grpc_for_auth_acl_and_session_registry() -> None:
         assert plan.equipment_name == DEFAULT_EQUIPMENT_NAME
         assert status.data_records >= 4
     finally:
+        sdk.close()
         grpc_server.run_coroutine(simulator.shutdown())
         grpc_server.stop()
 
@@ -75,6 +76,7 @@ async def test_sdk_close_closes_e132_session() -> None:
         assert simulator.list_active_sessions() == []
         assert session_id not in simulator._sessions
     finally:
+        sdk.close()
         await simulator.shutdown()
         grpc_server.stop()
 
@@ -95,6 +97,8 @@ async def test_e132_grpc_password_rotation_uses_session_management_rpc() -> None
     grpc_server = Phase1GrpcServer(simulator)
     grpc_server.start()
     sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    old_password_sdk: EdaService | None = None
+    new_password_sdk: EdaService | None = None
     rotated_password = "rotated-secret"
     try:
         await sdk.connect(principal_id=principal_id, password=original_password)
@@ -115,6 +119,10 @@ async def test_e132_grpc_password_rotation_uses_session_management_rpc() -> None
         new_password_sdk.close()
     finally:
         sdk.close()
+        if old_password_sdk is not None:
+            old_password_sdk.close()
+        if new_password_sdk is not None:
+            new_password_sdk.close()
         await simulator.shutdown()
         grpc_server.stop()
 
