@@ -120,6 +120,8 @@ Three interactive demo servers are available:
 uv run python simulator_demo.py --config config/local_dev.yaml   # Diagnostics UI        -> http://localhost:51080
 uv run python sdk_demo.py --config config/local_dev.yaml         # SDK explorer UI       -> http://localhost:52080
 uv run python mcp_demo.py --config config/local_dev.yaml         # MCP HTTP playground  -> http://localhost:53080
+uv run python sdk_demo.py --config config/local_dev.yaml --smoke # smoke-only CLI path
+uv run python mcp_demo.py --config config/local_dev.yaml --smoke # smoke-only CLI path
 uv run python simulator_demo.py --config config/simulator_extended.yaml # Alternate port profile
 ```
 

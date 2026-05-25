@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import argparse
+import json
 import random
 import sys
 import threading
@@ -47,6 +48,7 @@ from tools.demo_config import (
     resolve_demo_seed,
     resolve_simulator_profile,
 )
+from tools.alpha_smoke import run_smoke
 
 # ---------------------------------------------------------------------------
 # Global state (set up before uvicorn starts)
@@ -280,6 +282,26 @@ async def phase5_status() -> dict[str, Any]:
 @app.get("/", response_class=HTMLResponse)
 async def index() -> str:
     return _FRONTEND_HTML
+
+
+def _run_smoke(config_path: str) -> None:
+    cfg = load_demo_config(config_path)
+    smoke_cfg = cfg.get("smoke", {})
+    if not isinstance(smoke_cfg, dict):
+        smoke_cfg = {}
+    report = asyncio.run(
+        run_smoke(
+            config_path=config_path,
+            min_data_records=int(smoke_cfg.get("min_data_records", 10)),
+            min_event_records=int(smoke_cfg.get("min_events", 1)),
+            min_exception_records=int(smoke_cfg.get("min_exceptions", 1)),
+            timeout_seconds=float(smoke_cfg.get("timeout_seconds", 8.0)),
+            sampling_interval_seconds=float(smoke_cfg.get("sampling_interval_seconds", 0.05)),
+        )
+    )
+    print(json.dumps(report, indent=2, sort_keys=True))
+    if report["status"] != "pass":
+        raise SystemExit(1)
 
 
 # ---------------------------------------------------------------------------
@@ -957,6 +979,11 @@ def main() -> None:
         default=str(DEFAULT_DEMO_CONFIG_PATH),
         help="Demo config file path.",
     )
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Run smoke check and exit.",
+    )
     args = parser.parse_args()
     cfg = load_demo_config(args.config)
     mcp_cfg = cfg.get("mcp_demo", {})
@@ -970,6 +997,9 @@ def main() -> None:
         "[mcp_demo] configuration: "
         f"host={host}, port={port}, profile={mcp_cfg.get('compatibility_profile', 'local_dev')}"
     )
+    if args.smoke:
+        _run_smoke(args.config)
+        return
 
     _bootstrap(args.config)
     uvicorn.run(app, host=host, port=port, log_level="warning")

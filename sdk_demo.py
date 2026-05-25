@@ -1,4 +1,6 @@
 import argparse
+import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -8,6 +10,7 @@ for _p in (_ROOT / "sdks" / "python",):
         sys.path.insert(0, str(_p))
 
 from tools.demo_config import DEFAULT_DEMO_CONFIG_PATH, load_demo_config
+from tools.alpha_smoke import run_smoke
 from web.server import SdkWebServer
 
 
@@ -20,12 +23,38 @@ def _sdk_demo_config_value(cfg: dict, *parts):
     return current
 
 
+def _run_smoke(config_path: str) -> None:
+    cfg = load_demo_config(config_path)
+    smoke_cfg = cfg.get("smoke", {})
+    if not isinstance(smoke_cfg, dict):
+        smoke_cfg = {}
+
+    report = asyncio.run(
+        run_smoke(
+            config_path=config_path,
+            min_data_records=int(smoke_cfg.get("min_data_records", 10)),
+            min_event_records=int(smoke_cfg.get("min_events", 1)),
+            min_exception_records=int(smoke_cfg.get("min_exceptions", 1)),
+            timeout_seconds=float(smoke_cfg.get("timeout_seconds", 8.0)),
+            sampling_interval_seconds=float(smoke_cfg.get("sampling_interval_seconds", 0.05)),
+        )
+    )
+    print(json.dumps(report, indent=2, sort_keys=True))
+    if report["status"] != "pass":
+        raise SystemExit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the SDK explorer demo.")
     parser.add_argument(
         "--config",
         default=str(DEFAULT_DEMO_CONFIG_PATH),
         help="Demo config file path.",
+    )
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Run smoke check and exit.",
     )
     args = parser.parse_args()
 
@@ -36,6 +65,9 @@ def main() -> None:
     grpc_host = str(sdk_cfg.get("grpc_host", "127.0.0.1"))
     grpc_port = int(sdk_cfg.get("grpc_port", 50051))
     compatibility_profile = str(sdk_cfg.get("compatibility_profile", "local_dev"))
+    if args.smoke:
+        _run_smoke(args.config)
+        return
 
     print(
         "[sdk_demo] configuration: "

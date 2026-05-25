@@ -82,6 +82,8 @@ Expected command:
 
 ```powershell
 uv run python tools/alpha_smoke.py
+uv run python sdk_demo.py --config config/local_dev.yaml --smoke
+uv run python mcp_demo.py --config config/local_dev.yaml --smoke
 ```
 
 Expected report shape:
