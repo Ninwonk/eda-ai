@@ -20,7 +20,7 @@ The repository is no longer an empty scaffold: it can run a useful end-to-end ED
 | MCP adapter | Exposes read-oriented stdio/HTTP query paths over SDK history and governance boundaries for local AI-client validation. |
 | Web demos | Provides simulator diagnostics, SDK data explorer, and MCP HTTP playground demos. |
 | Shared SDK contract | Provides JSON fixtures and contract direction for future SDK implementations, but C# and C++ SDKs are not alpha deliverables. |
-| Tests | Covers the main simulator -> SDK -> MCP demo loop and representative security/governance paths; alpha-hardening tests are still needed before calling the cut complete. |
+| Tests | Covers the main simulator -> SDK -> MCP demo loop, representative security/governance paths, and the closed P0 hardening items (session close metadata, password rotation routing, parameter value parsing, secure discovery flag, alpha smoke report). A short list of remaining release-hygiene blockers is tracked in [ALPHA.md](ALPHA.md). |
 
 See [ALPHA.md](ALPHA.md) for the alpha scope, non-scope, acceptance checks, known limitations, and next hardening priorities.
 
@@ -137,18 +137,39 @@ Each demo bootstraps an in-process simulator and exposes a web frontend for live
 
 ## Alpha Hardening Priorities
 
-Before tagging `0.1.0-alpha`, the documentation and tests should converge on the following gate:
+The original protocol-correctness P0 items are closed on the `ningwang/alpha-hardening-refactor`
+branch (see [ALPHA.md](ALPHA.md) "Closed P0 Hardening Items" for evidence). The remaining work
+before the `v0.1.0-alpha.1` tag is release hygiene and a small set of correctness gaps surfaced
+by post-hardening review.
+
+### Closed (no longer release blockers)
+
+`CloseSession` metadata, `ChangeACLPassword` RPC routing, `GetParameterValues` E179 parsing,
+secure interface discovery flag, alpha smoke harness, and the alpha-gate CI workflow.
+
+### Remaining `v0.1.0-alpha.1` blockers
 
 | Priority | Work | Success standard |
 |---|---|---|
-| P0 | Fix and test CloseSession metadata handling | `CloseSession` succeeds by protocol and closes the simulator session, not just the active-session view. |
-| P0 | Fix and test `ChangeACLPassword` routing | Password rotation calls `E132SessionManagement.ChangeACLPassword`; old password fails and new password succeeds. |
-| P0 | Fix and test `GetParameterValues` parsing | SDK maps E179 `ParameterValueType` fields to stable name/value/unit results. |
-| P0 | Fix and test secure interface discovery | `use_secure_connection` reflects the configured runtime/security profile. |
-| P0 | Add alpha smoke harness | `uv run python tools/alpha_smoke.py` runs simulator -> SDK -> MCP query and emits a JSON report. |
-| P1 | Freeze alpha API surface | SDK/MCP APIs are marked stable, experimental, or internal for alpha users. |
-| P1 | Add SQLite restart/replay acceptance | Restart and Consumer disconnect behavior are testable and documented. |
-| P2 | TLS + governance gate closure | Run `tools/alpha_smoke.py` for both local and TLS profiles and require governance decision evidence (`allowed` + `approval_required`) in report outputs. |
+| P0 | Stop `tools/validate_alpha_gate.py` from self-flagging `ALPHA.md` | Validator allows non-scope wording such as "mTLS production deployment" via a richer negation-marker list. |
+| P0 | Stop committing the TLS demo private key | `certs/server.key` removed, `certs/*.key|*.pem` and `certs/generated/` ignored, `tools/generate_demo_certs.py` produces ephemeral demo certs in CI and local smoke. |
+| P0 | Make `tools/alpha_smoke.py` `pass/fail` honest | `status` is set after the governance probe; missing `allowed` / `approval_required` triggers `status="fail"` and a non-zero exit. |
+| P0 | Fix Consumer multi-parameter DCP record amplification | A `BondForce` `CachedDataReport` produces one `BondForce` record, not one record per plan parameter; covered by a multi-parameter DCP test. |
+| P0 | Fix `simulator_demo.py` `auto_start_scenario` event-loop bug | `simulator_demo.py --config config/local_dev.yaml` boots without `RuntimeError: no running event loop`; covered by a demo bootstrap smoke. |
+| P0 | Persist `CloseSession` "closed" status | `close_session()` writes `SessionSnapshot(status="closed")`; tests assert against the persistence snapshot, not just `_sessions`. |
+| P0 | Tighten governance evidence gate | CI and `test_alpha_smoke_report_passes` require `allowed >= 1` and `approval_required >= 1` with a real approval trigger. |
+
+### Milestone roadmap (post-alpha)
+
+Detail in [ALPHA.md → Post-Alpha Roadmap](ALPHA.md#post-alpha-roadmap):
+
+| Milestone | Target | Theme |
+|---|---|---|
+| A | `v0.1.0-alpha.1` | Close the remaining blockers above, then tag. |
+| B | `v0.1.1-alpha` | Patch silent-failure surface: `GetParameterValues(None)`, DCP `deactivate`/`delete` error mapping, downgrade `get_conformance_status()` to `alpha_internal_evidence`, add `start_default_collection` alias, promote `PyYAML` to an explicit dependency. |
+| C | `v0.2.0-alpha` | External tester usability: `tools/bootstrap_alpha_demo.py`, `examples/`, `docs/troubleshooting.md`, demo UI "Alpha readiness" panel. |
+| D | `v0.3.0-beta-candidate` | Real-equipment compatibility profile, SDK packaging, governance operational boundary, data durability contract. |
+| E | Agent layer | Read-only RCA, alarm summarisation, parameter trend explanation, approval-gated DCP adjustment — not before Milestone D. |
 
 ## Documentation Map
 
