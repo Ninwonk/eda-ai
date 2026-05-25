@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 import grpc
 
@@ -11,6 +13,17 @@ from mcp_server.stdio_server import MinimalMcpStdioServer
 from simulator import Phase1Simulator
 from simulator.security.auth import PrincipalRecord
 from simulator.services.grpc_runtime import Phase1GrpcServer
+
+
+async def _wait_for_query(query, *, timeout_seconds: float = 2.0):
+    deadline = asyncio.get_running_loop().time() + timeout_seconds
+    result = []
+    while asyncio.get_running_loop().time() < deadline:
+        result = await query()
+        if result:
+            return result
+        await asyncio.sleep(0.05)
+    return result
 
 
 @pytest.mark.asyncio
@@ -31,8 +44,12 @@ async def test_sdk_bootstrap_receives_records_and_mcp_queries_history() -> None:
         data = await sdk.query_collected_data(
             DataQuery(equipment_name=DEFAULT_EQUIPMENT_NAME, parameter_names=("BondForce",))
         )
-        events = await sdk.query_events(EventQuery(equipment_name=DEFAULT_EQUIPMENT_NAME))
-        exceptions = await sdk.query_exceptions(ExceptionQuery(equipment_name=DEFAULT_EQUIPMENT_NAME))
+        events = await _wait_for_query(
+            lambda: sdk.query_events(EventQuery(equipment_name=DEFAULT_EQUIPMENT_NAME))
+        )
+        exceptions = await _wait_for_query(
+            lambda: sdk.query_exceptions(ExceptionQuery(equipment_name=DEFAULT_EQUIPMENT_NAME))
+        )
 
         assert data
         assert events

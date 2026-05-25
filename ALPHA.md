@@ -61,9 +61,9 @@ These items must be fixed and covered by tests before the alpha cut is complete:
 | P0 | Interface discovery secure flag | `use_secure_connection` reflects the configured runtime/security profile instead of always returning false. |
 | P0 | Alpha smoke harness | A single command validates simulator -> SDK -> MCP and emits a JSON report. |
 
-## Recommended Alpha Smoke Harness
+## Alpha Smoke Harness
 
-Add `tools/alpha_smoke.py` with this flow:
+`tools/alpha_smoke.py` runs this flow:
 
 1. Start an in-process simulator with a deterministic local scenario seed.
 2. Create an SDK connection.

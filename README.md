@@ -133,7 +133,7 @@ Before tagging `0.1.0-alpha`, the documentation and tests should converge on the
 | P0 | Fix and test `ChangeACLPassword` routing | Password rotation calls `E132SessionManagement.ChangeACLPassword`; old password fails and new password succeeds. |
 | P0 | Fix and test `GetParameterValues` parsing | SDK maps E179 `ParameterValueType` fields to stable name/value/unit results. |
 | P0 | Fix and test secure interface discovery | `use_secure_connection` reflects the configured runtime/security profile. |
-| P0 | Add alpha smoke harness | One command runs simulator -> SDK -> MCP query and emits a JSON report. |
+| P0 | Add alpha smoke harness | `uv run python tools/alpha_smoke.py` runs simulator -> SDK -> MCP query and emits a JSON report. |
 | P1 | Freeze alpha API surface | SDK/MCP APIs are marked stable, experimental, or internal for alpha users. |
 | P1 | Add SQLite restart/replay acceptance | Restart and Consumer disconnect behavior are testable and documented. |
 
