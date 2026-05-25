@@ -35,7 +35,31 @@ jobs:
         run: uv run pytest
 
       - name: Run alpha smoke
-        run: uv run python tools/alpha_smoke.py --config config/local_dev.yaml
+        run: uv run python tools/alpha_smoke.py --config config/local_dev.yaml --report-json /tmp/alpha-smoke-local.json
+
+      - name: Run alpha smoke (TLS profile)
+        run: uv run python tools/alpha_smoke.py --config config/simulator_tls_demo.yaml --report-json /tmp/alpha-smoke-tls.json
+
+      - name: Validate alpha smoke evidence
+        run: |
+          uv run python - <<'PY'
+          import json
+          from pathlib import Path
+
+          files = [Path("/tmp/alpha-smoke-local.json"), Path("/tmp/alpha-smoke-tls.json")]
+          for path in files:
+              payload = json.loads(path.read_text(encoding="utf-8"))
+              if payload.get("status") != "pass":
+                  raise SystemExit(f"{path} smoke status is not pass")
+              if not payload.get("governance", {}).get("enabled"):
+                  raise SystemExit(f"{path} missing governance evidence")
+              decisions = payload["governance"].get("decisions", {})
+              required = {"allowed", "approval_required"}
+              missing = required - set(decisions)
+              if missing:
+                  raise SystemExit(f"{path} missing governance decisions: {', '.join(sorted(missing))}")
+          print("alpha smoke evidence validated")
+          PY
 
       - name: Validate alpha gate metadata
         run: uv run python tools/validate_alpha_gate.py

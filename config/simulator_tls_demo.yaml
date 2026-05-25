@@ -29,14 +29,14 @@ sdk_demo:
   consumer_port: 50102
   principal_id: phase1-sdk
   password: phase1-secret
-  compatibility_profile: local_dev
+  compatibility_profile: strict_standard
 
 mcp_demo:
   host: 127.0.0.1
   web_port: 53181
   principal_id: phase1-sdk
   password: phase1-secret
-  compatibility_profile: local_dev
+  compatibility_profile: strict_standard
 
 smoke:
   scenario_id: scenario-smoke-rapid

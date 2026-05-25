@@ -8,19 +8,12 @@ import time
 import tomllib
 from pathlib import Path
 from typing import Any
-from simulator.scenario.engine import ScenarioEngine
-
 
 ROOT = Path(__file__).resolve().parents[1]
 for path in (ROOT, ROOT / "sdks" / "python", ROOT / "mcp-server"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME  # noqa: E402
-from eda_sdk.service import EdaService  # noqa: E402
-from mcp_server.adapter import EdaMcpAdapter  # noqa: E402
-from simulator import Phase1Simulator  # noqa: E402
-from simulator.services.grpc_runtime import Phase1GrpcServer  # noqa: E402
 from tools.demo_config import (
     DEFAULT_DEMO_CONFIG_PATH,
     DEFAULT_SCENARIO_ID,
@@ -28,11 +21,30 @@ from tools.demo_config import (
     resolve_demo_seed,
     resolve_simulator_profile,
 )
+from tools.smoke_dependency_check import MissingSmokeDependenciesError, require_smoke_dependencies
+
+from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME  # noqa: E402
+from eda_sdk.models.connection import EquipmentConnection  # noqa: E402
+from eda_sdk.security.credentials import PlaintextCredentialProvider  # noqa: E402
+from eda_sdk.service import EdaService  # noqa: E402
+from simulator import Phase1Simulator  # noqa: E402
+from simulator.scenario.engine import ScenarioEngine  # noqa: E402
+from simulator.services.grpc_runtime import Phase1GrpcServer  # noqa: E402
+from mcp_server.adapter import EdaMcpAdapter  # noqa: E402
 
 
 def _project_version() -> str:
     with (ROOT / "pyproject.toml").open("rb") as f:
         return str(tomllib.load(f)["project"]["version"])
+
+
+def _resolve_demo_path(path: str | Path | None) -> str | None:
+    if path is None:
+        return None
+    candidate = Path(path)
+    if candidate.is_absolute():
+        return str(candidate)
+    return str((ROOT / candidate).resolve())
 
 
 def _empty_report(profile: str) -> dict[str, Any]:
@@ -54,9 +66,66 @@ def _empty_report(profile: str) -> dict[str, Any]:
             "exceptions": "fail",
         },
         "latency_ms": {},
+        "security": {
+            "simulator_profile": profile,
+            "tls_enabled": False,
+            "mtls_enabled": False,
+            "certificate_paths": {},
+        },
+        "governance": {
+            "enabled": False,
+            "tool_calls_total": 0,
+            "decisions": {
+                "allowed": 0,
+                "denied": 0,
+                "approval_required": 0,
+                "rate_limited": 0,
+                "error": 0,
+            },
+            "allowed_query_ok": False,
+            "approval_required_triggered": False,
+            "recent_events": [],
+        },
         "errors": [],
         "warnings": [],
     }
+
+
+def _build_sdk(cfg: dict[str, Any], security_profile) -> EdaService:
+    simulator_cfg = cfg.get("simulator", {})
+    if not isinstance(simulator_cfg, dict):
+        simulator_cfg = {}
+    sdk_cfg = cfg.get("sdk_demo", {})
+    if not isinstance(sdk_cfg, dict):
+        sdk_cfg = {}
+
+    if security_profile.insecure_grpc:
+        host = str(sdk_cfg.get("grpc_host", str(simulator_cfg.get("host", "127.0.0.1"))))
+        port = int(sdk_cfg.get("grpc_port", int(simulator_cfg.get("grpc_port", 50051))))
+        return EdaService(e132_endpoint=f"{host}:{port}", e134_endpoint=f"{host}:{port}")
+
+    connection = EquipmentConnection(
+        name=DEFAULT_EQUIPMENT_NAME,
+        host=str(sdk_cfg.get("grpc_host", str(simulator_cfg.get("host", "127.0.0.1")))),
+        port=int(sdk_cfg.get("grpc_port", int(simulator_cfg.get("grpc_port", 50051)))),
+        client_id=str(sdk_cfg.get("principal_id", "phase1-sdk")),
+        equipment_id=DEFAULT_EQUIPMENT_NAME,
+        compatibility_profile=str(security_profile.profile),
+        tls_enabled=bool(security_profile.tls_enabled),
+        tls_mtls=bool(security_profile.mtls_enabled),
+        tls_ca_cert=_resolve_demo_path(security_profile.client_ca_path),
+        tls_client_cert=_resolve_demo_path(getattr(security_profile, "client_certificate_path", None)),
+        tls_client_key=_resolve_demo_path(getattr(security_profile, "client_private_key_path", None)),
+        consumer_tls_server_cert=_resolve_demo_path(security_profile.server_certificate_path),
+        consumer_tls_server_key=_resolve_demo_path(security_profile.server_private_key_path),
+        tls_server_name=str(sdk_cfg.get("grpc_host", str(simulator_cfg.get("host", "127.0.0.1")))),
+        credential_ref=str(sdk_cfg.get("password", "phase1-secret")),
+        credential_provider=PlaintextCredentialProvider(),
+    )
+    return EdaService(
+        connections=[connection],
+        credential_provider=PlaintextCredentialProvider(),
+    )
 
 
 async def _query_until(
@@ -75,6 +144,81 @@ async def _query_until(
             return last_result, (time.perf_counter() - start) * 1000
         await asyncio.sleep(0.05)
     return last_result, (time.perf_counter() - start) * 1000
+
+
+def _normalise_audit_events(events: list[dict[str, Any]], limit: int = 10) -> list[dict[str, Any]]:
+    return [dict(event) for event in events[:limit]]
+
+
+async def _run_governance_probe(sdk: EdaService) -> dict[str, Any]:
+    from mcp_server.adapter import EdaMcpAdapter, McpAdapterError
+    from mcp_server.config import McpServerConfig, QueryDefaults
+
+    config = McpServerConfig(
+        enabled_tool_groups=[
+            "read_queries",
+            "connection",
+            "metadata",
+            "dcp_read",
+            "dcp_write",
+            "notifications",
+        ],
+        operator_profile_active=True,
+        require_approval_for_dcp_write=True,
+        query_defaults=QueryDefaults(
+            max_time_range_hours=24,
+            default_limit=500,
+            max_limit=5000,
+            default_time_basis="equipment_time",
+            max_parameters_per_call=20,
+        ),
+    )
+    adapter = EdaMcpAdapter(sdk, config=config)
+    report: dict[str, Any] = {
+        "enabled": True,
+        "tool_calls_total": 0,
+        "decisions": {
+            "allowed": 0,
+            "denied": 0,
+            "approval_required": 0,
+            "rate_limited": 0,
+            "error": 0,
+        },
+        "allowed_query_ok": False,
+        "approval_required_triggered": False,
+        "recent_events": [],
+    }
+
+    try:
+        query_result = await adapter.call_tool_with_audit(
+            "eda_query_collected_data",
+            equipment_name=DEFAULT_EQUIPMENT_NAME,
+            limit=1,
+            parameter_names=["BondForce"],
+        )
+        report["allowed_query_ok"] = bool(query_result.get("records") is not None)
+    except Exception as exc:  # pragma: no cover - best-effort evidence collection
+        report.setdefault("errors", []).append(f"read_probe_error:{type(exc).__name__}:{exc}")
+
+    try:
+        write_result = await adapter.call_tool_with_audit(
+            "eda_define_collection_plan",
+            plan_name="SmokeApprovalPlan",
+            parameters=["BondForce"],
+            sampling_interval_seconds=1.0,
+            equipment_name=DEFAULT_EQUIPMENT_NAME,
+        )
+        report["approval_required_triggered"] = write_result.get("approval_required") is True
+    except McpAdapterError as exc:
+        report.setdefault("errors", []).append(f"write_probe_error:{type(exc).__name__}:{exc}")
+
+    metrics = adapter.get_metrics()
+    report["tool_calls_total"] = metrics.get("tool_calls_total", 0)
+    decisions = metrics.get("governance_decisions")
+    if isinstance(decisions, dict):
+        report["decisions"] = decisions
+    report["recent_events"] = _normalise_audit_events(adapter.get_audit_snapshot(10))
+    return report
 
 
 async def run_smoke(
@@ -123,6 +267,17 @@ async def run_smoke(
 
     profile = simulator.security_profile.profile
     report = _empty_report(profile)
+    report["security"].update(
+        {
+            "tls_enabled": bool(security_profile.tls_enabled),
+            "mtls_enabled": bool(security_profile.mtls_enabled),
+            "certificate_paths": {
+                "server_certificate": _resolve_demo_path(security_profile.server_certificate_path),
+                "server_private_key": _resolve_demo_path(security_profile.server_private_key_path),
+                "client_ca": _resolve_demo_path(security_profile.client_ca_path),
+            },
+        }
+    )
     started_at = time.perf_counter()
     grpc_server = Phase1GrpcServer(
         simulator,
@@ -130,7 +285,7 @@ async def run_smoke(
         port=int(simulator_cfg.get("grpc_port", 50051)),
         # security profile is bound via scenario config on server startup
     )
-    sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    sdk = _build_sdk(cfg, security_profile)
 
     try:
         grpc_server.start()
@@ -219,6 +374,7 @@ async def run_smoke(
             )
         else:
             report["status"] = "pass"
+            report["governance"] = await _run_governance_probe(sdk)
 
     except Exception as exc:
         report["errors"].append(f"{type(exc).__name__}: {exc}")
@@ -233,6 +389,12 @@ async def run_smoke(
 
 
 def main() -> int:
+    try:
+        require_smoke_dependencies(context="alpha_smoke.py")
+    except MissingSmokeDependenciesError as exc:
+        print(exc)
+        return 1
+
     pre_parser = argparse.ArgumentParser(add_help=False)
     pre_parser.add_argument(
         "--config",
@@ -256,7 +418,11 @@ def main() -> int:
         type=int,
         default=int(smoke_cfg.get("min_data_records", 10)),
     )
-    parser.add_argument("--min-events", type=int, default=int(smoke_cfg.get("min_events", 1)))
+    parser.add_argument(
+        "--min-events",
+        type=int,
+        default=int(smoke_cfg.get("min_events", 1)),
+    )
     parser.add_argument(
         "--min-exceptions",
         type=int,
@@ -272,6 +438,11 @@ def main() -> int:
         type=float,
         default=float(smoke_cfg.get("sampling_interval_seconds", 0.05)),
     )
+    parser.add_argument(
+        "--report-json",
+        default=None,
+        help="Optional path for JSON report output.",
+    )
     args = parser.parse_args(unknown)
 
     report = asyncio.run(
@@ -284,7 +455,10 @@ def main() -> int:
             sampling_interval_seconds=args.sampling_interval_seconds,
         )
     )
-    print(json.dumps(report, indent=2, sort_keys=True))
+    payload = json.dumps(report, indent=2, sort_keys=True)
+    print(payload)
+    if args.report_json:
+        Path(args.report_json).write_text(payload, encoding="utf-8")
     return 0 if report["status"] == "pass" else 1
 
 

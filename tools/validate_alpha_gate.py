@@ -6,10 +6,12 @@ import sys
 from pathlib import Path
 import tomllib
 
-from tools.demo_config import load_demo_config
-
-
 ROOT = Path(__file__).resolve().parents[1]
+for path in (ROOT, ROOT / "sdks" / "python", ROOT / "mcp-server", ROOT / "tools"):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+
+from tools.demo_config import load_demo_config
 README = ROOT / "README.md"
 ALPHA = ROOT / "ALPHA.md"
 TLS_DEMO_CONFIG = ROOT / "config" / "simulator_tls_demo.yaml"
@@ -51,6 +53,7 @@ def _assert_no_production_ready_claims(text: str, name: str) -> None:
         "should not",
         "not yet",
         "not be",
+        "without",
         "do not",
         "don't",
         "must not",

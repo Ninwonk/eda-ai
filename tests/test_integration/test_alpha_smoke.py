@@ -23,3 +23,8 @@ async def test_alpha_smoke_report_passes() -> None:
         "events": "pass",
         "exceptions": "pass",
     }
+    assert report["governance"]["enabled"] is True
+    governance_decisions = report["governance"]["decisions"]
+    assert "allowed" in governance_decisions
+    assert governance_decisions["allowed"] >= 1
+    assert report["security"]["simulator_profile"] == report["profile"]

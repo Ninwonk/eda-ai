@@ -328,11 +328,16 @@ class EdaService:
                 "tls_ca_cert": eq_conn.tls_ca_cert,
                 "tls_server_cert": eq_conn.consumer_tls_server_cert,
                 "tls_server_key": eq_conn.consumer_tls_server_key,
-                "expected_peer_identity": (
-                    eq_conn.tls_expected_peer_identity
-                    or eq_conn.resolved_equipment_id
-                ),
             }
+            if eq_conn.tls_expected_peer_identity is not None:
+                consumer_tls_kwargs["expected_peer_identity"] = (
+                    eq_conn.tls_expected_peer_identity
+                )
+            elif eq_conn.tls_mtls:
+                # In mTLS mode, require peer identity unless caller overrides it.
+                consumer_tls_kwargs["expected_peer_identity"] = (
+                    eq_conn.resolved_equipment_id
+                )
         consumer_server = E134ConsumerGrpcServer(
             self._consumer,
             equipment_name=equipment_name,
