@@ -7,7 +7,7 @@ import pytest_asyncio
 from fastapi.testclient import TestClient
 from unittest.mock import AsyncMock, MagicMock
 
-from eda_sdk.config.defaults import DEFAULT_PASSWORD, DEFAULT_PRINCIPAL_ID
+from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME, DEFAULT_PASSWORD, DEFAULT_PRINCIPAL_ID
 from eda_sdk.governance.governed_service import GovernancePolicy, GovernedEdaService
 from eda_sdk.models.records import DataQuery, EventQuery
 from eda_sdk.service import EdaService
@@ -242,6 +242,49 @@ async def test_sqlite_deduplication_cross_module(phase3_sqlite_stack) -> None:
     results = await store.query_data(DataQuery(equipment_name="HB-C2W-9000-A"))
     cross_results = [r for r in results if r.record_id == "cross-dedup-test-001"]
     assert len(cross_results) == 1, "Duplicate record_id should be suppressed"
+
+
+@pytest.mark.asyncio
+async def test_sqlite_history_survives_sdk_restart(tmp_path) -> None:
+    """Alpha acceptance: SQLite-backed SDK history remains queryable after SDK restart."""
+    db_path = tmp_path / "alpha-history.db"
+    simulator = Phase1Simulator()
+    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server.start()
+    store1 = SqliteSdkPersistence(db_path=str(db_path))
+    await store1.initialize()
+    sdk1 = EdaService(
+        e132_endpoint=grpc_server.endpoint,
+        e134_endpoint=grpc_server.endpoint,
+        store=store1,
+    )
+    original = []
+    try:
+        await sdk1.start_phase1_default_collection(sampling_interval_seconds=0.05)
+        await sdk1.wait_for_records(min_records=4, timeout_seconds=2)
+        original = await sdk1.query_collected_data(
+            DataQuery(equipment_name=DEFAULT_EQUIPMENT_NAME, limit=10)
+        )
+        assert original
+    finally:
+        sdk1.close()
+        await store1.close()
+
+    store2 = SqliteSdkPersistence(db_path=str(db_path))
+    await store2.initialize()
+    sdk2 = EdaService(store=store2)
+    try:
+        restored = await sdk2.query_collected_data(
+            DataQuery(equipment_name=DEFAULT_EQUIPMENT_NAME)
+        )
+        assert {record.record_id for record in original} <= {
+            record.record_id for record in restored
+        }
+    finally:
+        sdk2.close()
+        await store2.close()
+        grpc_server.run_coroutine(simulator.shutdown())
+        grpc_server.stop()
 
 
 # ---------------------------------------------------------------------------

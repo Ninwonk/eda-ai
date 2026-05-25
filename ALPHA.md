@@ -144,6 +144,7 @@ Additional gate checks:
 - README, `ALPHA.md`, and `pyproject.toml` agree on version and maturity status.
 - Write/admin MCP tools are disabled by default or approval-gated in demo profiles.
 - P0 hardening tests pass for session close, password rotation, parameter values, and secure discovery.
+- SQLite-backed SDK history remains queryable after SDK restart.
 
 ## Roadmap After Alpha
 

@@ -105,7 +105,13 @@ class E134ConsumerServicer(e134_grpc.E134DataCollectionConsumerServicer):
                     self._equipment_name,
                     plan_parameters=plan_parameters,
                 ):
-                    self._run_coro(self._consumer.receive(record))
+                    receive_coro = self._consumer.receive(record)
+                    try:
+                        self._run_coro(receive_coro)
+                    except Exception as exc:
+                        receive_coro.close()
+                        logger.debug("Consumer receive stopped for %s: %s", self._equipment_name, exc)
+                        return iter(())
         return iter(())
 
     def ConsumerDataCollectionNotificationUsageStream(self, request_iterator, context):
@@ -119,7 +125,13 @@ class E134ConsumerServicer(e134_grpc.E134DataCollectionConsumerServicer):
         for request in request_iterator:
             record = _notification_record_from_stream_request(request, self._equipment_name)
             if record is not None:
-                self._run_coro(self._consumer.receive(record))
+                receive_coro = self._consumer.receive(record)
+                try:
+                    self._run_coro(receive_coro)
+                except Exception as exc:
+                    receive_coro.close()
+                    logger.debug("Consumer notification receive stopped for %s: %s", self._equipment_name, exc)
+                    return iter(())
         return iter(())
 
 
