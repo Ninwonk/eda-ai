@@ -30,10 +30,57 @@ def _collect_states(top_state: Any) -> list[str]:
     return states
 
 
+def _extract_children(pb_structure: Any, parent_id: str | None) -> list[EquipmentNode]:
+    """Recursively extract child nodes from execution_element."""
+    children: list[EquipmentNode] = []
+    # Check execution_element for nested modules/subsystems
+    exec_elem = getattr(pb_structure, "execution_element", None)
+    if exec_elem is not None:
+        # Equipment level: modules live in execution_element.equipment.modules
+        equip = getattr(exec_elem, "equipment", None)
+        if equip is not None:
+            for mod in getattr(equip, "modules", []):
+                children.append(_transform_node(mod, parent_id))
+            for sub in getattr(equip, "subsystems", []):
+                children.append(_transform_node(sub, parent_id))
+        # Module level: subsystems live in execution_element.module.subsystems
+        module = getattr(exec_elem, "module", None)
+        if module is not None:
+            for sub in getattr(module, "subsystems", []):
+                children.append(_transform_node(sub, parent_id))
+    # Some nodes store subsystems directly (without execution_element wrapper)
+    if hasattr(pb_structure, "subsystem"):
+        sub_obj = getattr(pb_structure, "subsystem", None)
+        if sub_obj is not None:
+            for child in getattr(sub_obj, "subsystems", []):
+                children.append(_transform_node(child, parent_id))
+    return children
+
+
+def _transform_node(pb_structure: Any, parent_id: str | None) -> EquipmentNode:
+    """Transform a single protobuf EquipmentElementType to EquipmentNode recursively."""
+    name = getattr(pb_structure, "name", "") or ""
+    description = getattr(pb_structure, "description", "") or ""
+    uid = getattr(pb_structure, "uid", None) or None
+    element_type = getattr(pb_structure, "element_type", "") or "equipment"
+    node_id = uid or name or "root"
+    children = _extract_children(pb_structure, node_id)
+    return EquipmentNode(
+        node_id=node_id,
+        name=name,
+        description=description,
+        node_type=element_type if element_type else "equipment",
+        parent_id=parent_id,
+        uid=uid if uid else None,
+        children=children,
+    )
+
+
 def transform_equipment_structure(pb_structure: Any) -> EquipmentNode:
     """Convert an e120_pb2.EquipmentElementType to EquipmentNode.
 
     EquipmentElementType fields: name, description, uid, element_type, model, model_revision
+    Recursively extracts children from execution_element (modules, subsystems).
     """
     if pb_structure is None:
         return EquipmentNode(
@@ -44,19 +91,7 @@ def transform_equipment_structure(pb_structure: Any) -> EquipmentNode:
             parent_id=None,
             uid=None,
         )
-    name = getattr(pb_structure, "name", "") or ""
-    description = getattr(pb_structure, "description", "") or ""
-    uid = getattr(pb_structure, "uid", None) or None
-    element_type = getattr(pb_structure, "element_type", "") or "equipment"
-    node_id = uid or name or "root"
-    return EquipmentNode(
-        node_id=node_id,
-        name=name,
-        description=description,
-        node_type=element_type if element_type else "equipment",
-        parent_id=None,
-        uid=uid if uid else None,
-    )
+    return _transform_node(pb_structure, None)
 
 
 def transform_parameters(pb_params: Any) -> list[ParameterDef]:

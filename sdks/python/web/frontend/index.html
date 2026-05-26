@@ -2646,8 +2646,10 @@
       if (!iso) return '-';
       try {
         const d = new Date(iso);
-        return d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }) +
+        const date = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        const time = d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }) +
           '.' + String(d.getMilliseconds()).padStart(3, '0');
+        return date + ' ' + time;
       } catch { return iso; }
     }
 

@@ -98,17 +98,22 @@ def _get_nm() -> NotificationManager:
 
 async def _notification_simulator(nm: NotificationManager) -> None:
     """Periodically publish simulated notifications every 5 seconds."""
+    from datetime import timedelta
+
     while True:
         await asyncio.sleep(5)
-        now = datetime.now(UTC).isoformat()
+        end = datetime.now(UTC)
+        start = end - timedelta(seconds=5)
+        start_iso = start.isoformat()
+        end_iso = end.isoformat()
         # Always publish a data notification
         await nm.publish(NotificationPayload(
             equipment_name="HB-C2W-9000-A",
             record_class="data",
             resource_uri="eda://HB-C2W-9000-A/data/current",
             time_basis="equipment_time",
-            start_time=now,
-            end_time=now,
+            start_time=start_iso,
+            end_time=end_iso,
             count_hint=4,
             quality_hints=["simulated"],
         ))
@@ -119,8 +124,8 @@ async def _notification_simulator(nm: NotificationManager) -> None:
                 record_class="event",
                 resource_uri="eda://HB-C2W-9000-A/events/current",
                 time_basis="equipment_time",
-                start_time=now,
-                end_time=now,
+                start_time=start_iso,
+                end_time=end_iso,
                 count_hint=1,
                 quality_hints=["simulated"],
             ))
@@ -131,8 +136,8 @@ async def _notification_simulator(nm: NotificationManager) -> None:
                 record_class="exception",
                 resource_uri="eda://HB-C2W-9000-A/exceptions/current",
                 time_basis="equipment_time",
-                start_time=now,
-                end_time=now,
+                start_time=start_iso,
+                end_time=end_iso,
                 count_hint=1,
                 quality_hints=["simulated"],
             ))
