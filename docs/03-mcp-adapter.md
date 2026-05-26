@@ -18,7 +18,7 @@
 
 Implement a thin **MCP adapter layer** on top of the EDA SDK (Part 2). It maps MCP tool calls and resource reads into governed SDK method invocations. The adapter contains no EDA business logic; it owns only MCP protocol mechanics and identity/argument mapping for the shared governance layer.
 
-Phase 1 is read-only and query-focused. It exposes historical data, event, exception, notification, and Consumer-status tools over the SDK in-memory history store. DCP write tools are part of the target adapter design, but they are disabled by default in the smallest MVP unless an operator demo profile explicitly enables them. The detailed Phase 1 plan is maintained in [../mcp-server/docs/phase1-smallest-mvp.md](../mcp-server/docs/phase1-smallest-mvp.md), and the staged delivery plan is maintained in [../mcp-server/docs/delivery-roadmap.md](../mcp-server/docs/delivery-roadmap.md).
+Phase 1 is read-only and query-focused. It exposes historical data, event, exception, notification, and Consumer-status tools over the SDK in-memory history store. DCP write tools are part of the target adapter design, but they are disabled by default in the smallest MVP unless an operator demo profile explicitly enables them. Historical per-phase design notes are archived under [./history/modules/mcp-server/](./history/modules/mcp-server/).
 
 ## 5.2 Technology Stack
 

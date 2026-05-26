@@ -40,6 +40,9 @@ jobs:
       - name: Generate TLS demo certificates
         run: uv run python tools/generate_demo_certs.py
 
+      - name: Run TLS example smoke
+        run: uv run pytest tests/test_integration/test_tls_smoke_demo.py -v
+
       - name: Run alpha smoke (TLS profile)
         run: uv run python tools/alpha_smoke.py --config config/simulator_tls_demo.yaml --report-json /tmp/alpha-smoke-tls.json
 

@@ -18,7 +18,7 @@
 
 Build the first **Python reference implementation** of the language-neutral EDA SDK contract defined in [10-sdk-contract.md](10-sdk-contract.md). The Python package packages EDA Client, Consumer, governance facade, and data history behavior into a standalone library, without coupling it to any upper-layer protocol.
 
-Phase 1 deliberately limits SDK storage to an in-memory history store. SDK-side durable persistence remains part of the target architecture, but the first MVP only defines the persistence port and ships an in-memory implementation. The detailed Phase 1 plan is maintained in [../sdks/python/docs/phase1-smallest-mvp.md](../sdks/python/docs/phase1-smallest-mvp.md), and the staged delivery plan is maintained in [../sdks/python/docs/delivery-roadmap.md](../sdks/python/docs/delivery-roadmap.md).
+Phase 1 deliberately limits SDK storage to an in-memory history store. SDK-side durable persistence remains part of the target architecture, but the first MVP only defines the persistence port and ships an in-memory implementation. Historical per-phase design notes are archived under [./history/modules/sdk-python/](./history/modules/sdk-python/).
 
 This boundary keeps the integration model simple:
 

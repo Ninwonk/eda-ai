@@ -58,7 +58,7 @@ This surface is also exposed programmatically:
 ## Closed P0 Hardening Items
 
 The following protocol-correctness items have landed and are covered by tests on the
-`ningwang/alpha-hardening-refactor` branch. They are no longer blockers for the alpha cut.
+release branch (`dev-ning`). They are no longer blockers for the alpha cut.
 
 | Item | Evidence |
 |---|---|
@@ -68,9 +68,9 @@ The following protocol-correctness items have landed and are covered by tests on
 | Secure interface discovery | `test_interface_discovery_reports_secure_connection_flag_from_runtime_profile` — `use_secure_connection` derives from the active runtime profile. |
 | Alpha smoke harness | `test_alpha_smoke_report_passes` + `.github/workflows/alpha-gate.yml` — `tools/alpha_smoke.py` runs the simulator → SDK → MCP loop and the gate enforces it for both `local_dev` and `simulator_tls_demo`. |
 
-## Closed in `ningwang/alpha-0.1.0` (formerly remaining P0 blockers)
+## Closed post-hardening P0s
 
-These post-hardening P0s landed on `ningwang/alpha-0.1.0` and are no longer blockers.
+These post-hardening P0s landed during the `alpha-0.1.0` work and are no longer blockers.
 
 | Item | Closure evidence |
 |---|---|
@@ -82,7 +82,7 @@ These post-hardening P0s landed on `ningwang/alpha-0.1.0` and are no longer bloc
 | `CloseSession` does not persist `closed` status | `close_session()` writes `SessionSnapshot(status="closed")` before removing the session; tests assert against the persistence snapshot. |
 | Governance evidence gate strength | CI "Validate alpha smoke evidence" + `tools/alpha_smoke.py` require `allowed >= 1`, `approval_required >= 1`, and `approval_required_triggered is True`. |
 
-## Closed in `ningwang/alpha-0.1.0-polish`
+## Closed in showcase polish round
 
 Pre-showcase polish that lifts the demo cleanly out of the "Phase 5" framing.
 
@@ -99,18 +99,17 @@ These are not protocol-correctness blockers; they gate the actual release tag.
 
 | Priority | Item | Required outcome |
 |---|---|---|
-| P2 | Real `alpha-gate` green run on `ningwang/alpha-0.1.0-polish` | Captured CI run is the release evidence for `v0.1.0-alpha.1`. |
-| P2 | E134 unauthorized integration coverage | Add a live-simulator negative ACL test (in addition to the unit-style servicer test) before beta. |
-| P2 | Real-equipment interop | Out of scope for the alpha series; tracked under Milestone D. |
+| P2 | Real `alpha-gate` green run on `dev-ning` | Captured CI run is the release evidence for `v0.1.0-alpha.1`. |
+| P2 | Tag `v0.1.0-alpha.1` | Tag the release commit on `dev-ning` after the green CI run. |
+| P2 | E134 unauthorized integration coverage | Add a live-simulator negative ACL test (in addition to the unit-style servicer test) — deferred to `v0.1.1-alpha`. |
 
 ## Known Limitations After Alpha
 
 These do not block the alpha cut but should not be misread as production behavior.
 
-- `eda_sdk.contract.get_conformance_status()` returns `"reference_ready"` with mostly `True` evidence flags. This will be downgraded to `"alpha_internal_evidence"` (scope: simulator-backed local validation) with traceable per-item evidence in Milestone B; treat the current return value as internal evidence only.
-- `Phase1` naming still leaks into public surfaces (e.g. `E132InterfaceDiscoveryServicer` defaults of `"phase1-default"`, `standard_version="Phase1"`, SDK `start_phase1_default_collection`). Compatibility aliases will be added in Milestone B and the public docs will stop recommending the `phase1` form.
-- `PyYAML` is consumed directly by `tools/demo_config.py` and `tools/smoke_dependency_check.py` but is currently only an indirect dependency via `uvicorn[standard]`. It will be promoted to an explicit dependency in Milestone B.
+- `Phase1` naming still appears in some internal default identifiers (e.g. `E132InterfaceDiscoveryServicer` `"phase1-default"`, `standard_version="Phase1"`, the internal `start_phase1_default_collection` entry point). Public docs and demos use the `start_default_collection` / `stop_default_collection` aliases; the legacy names remain for backward compatibility and will be removed in a later milestone.
 - mTLS, formal SEMI conformance, real-equipment interop, and enterprise credential vault integrations remain non-goals for the 0.1.x alpha series.
+- Examples and the bootstrap script are covered by CI smoke (`test_tls_smoke_demo.py`, `test_simulator_demo_bootstrap.py`, alpha-gate workflow), but external-user reproduction has not yet been collected in writing.
 
 ## Alpha Smoke Harness
 
@@ -210,65 +209,49 @@ Additional gate checks:
 
 ## Post-Alpha Roadmap
 
-Following the Milestone A → E sequence from the alpha-0.1.0 review plan. Each milestone
-gates the next; do not pull later work forward until the previous milestone ships.
+The full post-alpha roadmap (release freeze flow, `v0.1.1-alpha` patch scope, beta
+candidate, and agent layer) is maintained in [docs/roadmap.md](docs/roadmap.md). The
+short version is below.
 
-### Milestone A — `v0.1.0-alpha.1` (Alpha tag pre-flight)
+### Milestone A — `v0.1.0-alpha.1` (release freeze, in progress)
 
-Goal: make the alpha gate trustworthy, documentation honest, and one-command smoke
-reliable.
+All protocol-correctness P0s and showcase polish items are closed (see the two tables
+above). The only remaining steps are:
 
-1. Fix `tools/validate_alpha_gate.py` negation markers and reword `ALPHA.md` non-scope phrasing so the validator does not self-flag.
-2. Remove the committed TLS private key, ignore `certs/*.key|*.pem` and `certs/generated/`, and ship `tools/generate_demo_certs.py` for CI/local cert generation.
-3. Fix `tools/alpha_smoke.py` so `status` is set after the governance probe and any `report["errors"]` entry forces a non-zero exit; add a unit test that mocks a failing governance probe.
-4. Fix Consumer multi-parameter DCP record amplification and add a multi-parameter DCP integration test.
-5. Fix `simulator_demo.py` `auto_start_scenario` event-loop wiring and add a demo bootstrap smoke test.
-6. Persist `SessionSnapshot(status="closed")` on `close_session()` and assert against persistence in tests.
-7. Tighten the CI governance-evidence step and `test_alpha_smoke_report_passes` to require `approval_required_triggered is True`.
-8. Reorganize README/ALPHA into closed-P0 evidence vs. remaining blockers vs. known limitations (this revision).
-9. Tag `v0.1.0-alpha.1` once CI is green.
+1. Run `alpha-gate.yml` to green on `dev-ning` and capture the run as release evidence.
+2. Tag `v0.1.0-alpha.1` on the release commit.
+3. Run two or three internal users through the documented quickstart and collect failures.
 
-### Milestone B — `v0.1.1-alpha` (Alpha hardening patch)
+### Milestone B — `v0.1.1-alpha` (closed)
 
-Goal: reduce silent-failure surface and edge-case bugs without expanding alpha scope.
+Silent-failure surface patches: `GetParameterValues(None)` auto-fetch,
+`E134GrpcClient.deactivate_plan()` / `delete_plan()` error-mapping, downgraded
+`get_conformance_status()` evidence, `start_default_collection` / `stop_default_collection`
+aliases, and explicit `PyYAML>=6.0` dependency. All landed on the release branch.
 
-| Item | Outcome |
-|---|---|
-| `GetParameterValues(param_names=None)` | SDK auto-fetches parameter names from metadata and populates the request; no empty `ParameterRequestType` is sent. |
-| `E134GrpcClient.deactivate_plan()` / `delete_plan()` | Both call `_raise_if_response_error()`. Negative tests cover unknown plan, inactive plan, and active-delete behaviour. |
-| `get_conformance_status()` | Returns `"alpha_internal_evidence"`, scope `"simulator-backed local validation"`, with per-item structured evidence pointers instead of bare `True`. |
-| `Phase1` naming | Add `start_default_collection` / `stop_default_collection` aliases. Docs and demos drop the `phase1` form. |
-| `PyYAML>=6.0` | Promoted to an explicit `[project] dependencies` entry in `pyproject.toml`. |
+### Milestone C — `v0.2.0-alpha` (closed)
 
-### Milestone C — `v0.2.0-alpha` (Alpha usability)
+External-tester usability: `tools/bootstrap_alpha_demo.py`, `examples/`,
+`docs/troubleshooting.md`, demo UI "Alpha readiness" panel. All landed on the release
+branch.
 
-Goal: external testers can drive the demo without spelunking the repo.
+### Next-up `v0.1.1-alpha` stability patch
 
-- `tools/bootstrap_alpha_demo.py` — one-shot: generate proto, generate demo certs, run local smoke, write JSON report.
-- `examples/` — `basic_sdk_query.py`, `mcp_query_demo.py`, `tls_smoke_demo.py`.
-- `docs/troubleshooting.md` — port conflict, cert generation failure, gRPC TLS handshake failure, no records received.
-- Add an "Alpha readiness panel" to the demo UI showing active profile, records count, session status, DCP active state, and a link to the latest smoke report.
+Targeted bug-fix release after `v0.1.0-alpha.1` ships. See
+[docs/roadmap.md → v0.1.1-alpha](docs/roadmap.md#v011-alpha--stability-patch) for the
+working list (live-simulator E134 unauthorized test, examples-in-CI smoke, Phase1
+naming cleanup, release artifact consistency, smoke report schema freeze).
 
-### Milestone D — `v0.3.0-beta-candidate` (Beta readiness)
+### Milestone D — `v0.3.0-beta-candidate`
 
-Goal: move from simulator alpha toward a real-equipment / operational-boundary candidate.
-
-| Line | Content | Success signal |
-|---|---|---|
-| Real equipment compatibility | vendor / strict profiles, capability detection, partial RPC tolerance | A read-only metadata/session path connects against a non-simulator target. |
-| SDK packaging | Standalone package, semver, typed public API, deprecation policy | `pip install` or `uv add` works for external consumers. |
-| Governance operational boundary | Approval provider interface, audit sink interface, hardened HTTP auth | Write/admin tools cannot be silently bypassed. |
-| Data durability | SQLite formalisation, write queue, replay/dedup contract, InfluxDB adapter direction | Independent restart/replay/dedup acceptance suite. |
+Real-equipment compatibility profile, SDK packaging, governance operational boundary,
+data durability contract. See [docs/roadmap.md → Milestone D](docs/roadmap.md#milestone-d--v030-beta-candidate).
 
 ### Milestone E — Agent layer (not before Milestone D)
 
-Do not pull this forward into the alpha series. Agent scope opens only after the
-governance and audit boundary is strong enough to safely supervise an agent's writes.
-
-1. Read-only RCA assistant.
-2. Alarm summarisation.
-3. Parameter trend explanation.
-4. Approval-gated DCP adjustment workflow.
+Read-only RCA, alarm summarisation, parameter trend explanation, and only then
+approval-gated DCP adjustment. Not pulled forward into the alpha series. See
+[docs/roadmap.md → Milestone E](docs/roadmap.md#milestone-e--agent-layer).
 
 ## Documentation Policy
 

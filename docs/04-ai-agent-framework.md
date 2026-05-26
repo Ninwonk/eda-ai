@@ -18,7 +18,7 @@
 
 Explore AI agents that interact with EDA-compatible equipment through LangChain or other agent frameworks. Unlike the MCP path in Part 3, where the AI client drives each tool invocation, this path allows an agent to plan multi-step EDA interactions, keep context about equipment state, and run longer analysis workflows.
 
-Phase 1 keeps the Agent module as a read-only demo/exploration path. It answers historical questions through MCP query tools or direct SDK query calls. A custom Agent Client/Runtime is deferred until the product needs proactive monitoring or long-running event subscriptions. The detailed Phase 1 plan is maintained in [../agent/docs/phase1-smallest-mvp.md](../agent/docs/phase1-smallest-mvp.md), and the staged delivery plan is maintained in [../agent/docs/delivery-roadmap.md](../agent/docs/delivery-roadmap.md).
+Phase 1 keeps the Agent module as a read-only demo/exploration path. It answers historical questions through MCP query tools or direct SDK query calls. A custom Agent Client/Runtime is deferred until the product needs proactive monitoring or long-running event subscriptions. Historical per-phase design notes are archived under [./history/modules/agent/](./history/modules/agent/).
 
 Production agents are read-first by default. Write/admin operations are approval-gated through the shared governance contract.
 

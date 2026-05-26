@@ -71,7 +71,8 @@ eda-ai-project/
 ├── protos/                 # SEMI EDA proto definitions + generated Python stubs
 ├── pdfs/                   # SEMI standard reference PDFs
 ├── docs/                   # Current architecture, contracts, and roadmap docs
-│   └── history/            # Historical phase validation plans retained for traceability
+│   ├── roadmap.md          # Post-alpha roadmap (release-freeze flow, v0.1.1-alpha, Milestone D/E)
+│   └── history/            # Historical phase validation plans + archived module phase notes
 ├── simulator/              # Python EDA server simulator
 │   ├── services/           # E125/E132/E134 gRPC servicers + gRPC runtime
 │   ├── security/           # Auth/ACL logic
@@ -89,7 +90,7 @@ eda-ai-project/
 └── tests/                  # Unit, integration, and cross-component tests
 ```
 
-Module-local `docs/` folders still contain phase-specific design notes. Treat those files as implementation history and target design context unless a current alpha document links them as active scope.
+Per-module phase design notes have been archived under [docs/history/modules/](docs/history/modules/). Treat those files as implementation history and target design context unless a current alpha document links them as active scope.
 
 ## Development Quick Start
 
@@ -135,56 +136,27 @@ All three demos load configuration from `config/*.yaml`:
 
 Each demo bootstraps an in-process simulator and exposes a web frontend for live exploration.
 
-## Alpha Hardening Priorities
+## Release Status
 
-The original protocol-correctness P0 items are closed on the `ningwang/alpha-hardening-refactor`
-branch (see [ALPHA.md](ALPHA.md) "Closed P0 Hardening Items" for evidence). The remaining work
-before the `v0.1.0-alpha.1` tag is release hygiene and a small set of correctness gaps surfaced
-by post-hardening review.
-
-### Closed (no longer release blockers)
-
-`CloseSession` metadata, `ChangeACLPassword` RPC routing, `GetParameterValues` E179 parsing,
-secure interface discovery flag, alpha smoke harness, and the alpha-gate CI workflow.
-
-### Closed in `ningwang/alpha-0.1.0` (formerly P0 blockers)
-
-| Priority | Work | Closure evidence |
-|---|---|---|
-| P0 | `tools/validate_alpha_gate.py` no longer self-flags `ALPHA.md` | Negation-marker list expanded; gate exercised in CI workflow. |
-| P0 | TLS demo private key no longer committed | `certs/server.key` removed, `.gitignore` covers `certs/*.key|*.pem|*.crt` and `certs/generated/`; `tools/generate_demo_certs.py` ships ephemeral demo certs. |
-| P0 | `tools/alpha_smoke.py` `pass/fail` is honest | `status` is set after the governance probe; missing `allowed`/`approval_required` triggers `status="fail"`. Regression tests cover the failure path. |
-| P0 | Consumer multi-parameter DCP record amplification | One `CachedDataReport` → one `DataRecord`; covered by `test_multi_parameter_dcp_no_record_amplification`. |
-| P0 | `simulator_demo.py` `auto_start_scenario` event-loop bug | `Phase1Simulator.start_scenario()` defers tick task creation when no loop is running; bootstrap smoke covers the sync path. |
-| P0 | `CloseSession` "closed" status persisted | `close_session()` writes `SessionSnapshot(status="closed")`; persistence assertion added. |
-| P0 | Governance evidence gate tightened | CI + `test_alpha_smoke_report_passes` require `allowed >= 1`, `approval_required >= 1`, and `approval_required_triggered is True`. |
-
-### Closed in `ningwang/alpha-0.1.0-polish`
-
-| Priority | Work | Closure evidence |
-|---|---|---|
-| P1 | `examples/tls_smoke_demo.py` runs end-to-end | Fixed `Phase1GrpcServer` construction, principal/credential defaults, and Consumer TLS wiring; smoke test `test_tls_smoke_demo_runs_end_to_end` added. |
-| P1 | `tools/bootstrap_alpha_demo.py` default `--config` | Now points at the shipped `config/local_dev.yaml`; troubleshooting doc updated. |
-| P1 | E134 `DeactivatePlan` / `DeletePlan` unauthorized response type | Uses `e132_pb2.UnauthorizedOperationType` (matching `DefinePlan` / `ActivatePlan`); regression test added. |
-| P1 | Demo UI labelling | `mcp_demo.py` reframed away from the legacy "Phase 5" framing to "Alpha MCP Demo — governed query workflow". |
-
-### Remaining `v0.1.0-alpha.1` items
+`dev-ning` is the `v0.1.0-alpha.1` release branch. The protocol-correctness P0 items,
+showcase-polish items, Milestone B silent-failure patches, and Milestone C usability
+items are all closed on this branch (see [ALPHA.md](ALPHA.md) for closure evidence per
+item). What remains for the tag itself:
 
 | Priority | Work | Success standard |
 |---|---|---|
-| P2 | Real CI evidence of `alpha-gate` green | A successful `alpha-gate.yml` run on `ningwang/alpha-0.1.0-polish` is the gate for the actual `v0.1.0-alpha.1` tag. |
-| P2 | E134 unauthorized path coverage in integration loop | Negative ACL test against a live simulator (in addition to the unit-style servicer test) before beta. |
-| P2 | Real-equipment interop | Out of scope for alpha; tracked under Milestone D. |
+| P2 | Real CI evidence of `alpha-gate` green on `dev-ning` | A successful `alpha-gate.yml` run is the gate for the actual `v0.1.0-alpha.1` tag. |
+| P2 | Tag `v0.1.0-alpha.1` | Tag the release commit on `dev-ning` after the green CI run. |
+| P2 | Internal user dry-run | Two or three internal users walk through the quickstart from cold and report failures. |
 
 ### Milestone roadmap (post-alpha)
 
-Detail in [ALPHA.md → Post-Alpha Roadmap](ALPHA.md#post-alpha-roadmap):
+Full detail in [docs/roadmap.md](docs/roadmap.md):
 
 | Milestone | Target | Theme |
 |---|---|---|
-| A | `v0.1.0-alpha.1` | Close the remaining blockers above, then tag. |
-| B | `v0.1.1-alpha` | Patch silent-failure surface: `GetParameterValues(None)`, DCP `deactivate`/`delete` error mapping, downgrade `get_conformance_status()` to `alpha_internal_evidence`, add `start_default_collection` alias, promote `PyYAML` to an explicit dependency. |
-| C | `v0.2.0-alpha` | External tester usability: `tools/bootstrap_alpha_demo.py`, `examples/`, `docs/troubleshooting.md`, demo UI "Alpha readiness" panel. |
+| A | `v0.1.0-alpha.1` | Release freeze. CI green + tag + internal dry-run. |
+| (patch) | `v0.1.1-alpha` | Stability patch driven by internal-user feedback. Live-simulator E134 unauthorized test, examples-in-CI smoke, Phase1 naming cleanup, release artifact consistency, smoke report schema freeze. |
 | D | `v0.3.0-beta-candidate` | Real-equipment compatibility profile, SDK packaging, governance operational boundary, data durability contract. |
 | E | Agent layer | Read-only RCA, alarm summarisation, parameter trend explanation, approval-gated DCP adjustment — not before Milestone D. |
 
@@ -193,6 +165,7 @@ Detail in [ALPHA.md → Post-Alpha Roadmap](ALPHA.md#post-alpha-roadmap):
 | Document | Purpose |
 |---|---|
 | [ALPHA.md](ALPHA.md) | Current alpha scope, non-scope, quickstart, acceptance checks, known limitations, and hardening roadmap |
+| [docs/roadmap.md](docs/roadmap.md) | Post-alpha roadmap: release-freeze flow, `v0.1.1-alpha` patch scope, beta candidate, agent layer |
 | [docs/00-overview.md](docs/00-overview.md) | Current positioning, standards overview, project structure, and roadmap |
 | [docs/01-eda-server-simulator.md](docs/01-eda-server-simulator.md) | Simulator target design |
 | [docs/02-eda-sdk.md](docs/02-eda-sdk.md) | Python SDK reference design |

@@ -333,14 +333,17 @@ eda-ai-project/
 
 ## 8. Milestones & Roadmap
 
-The detailed module-level plans are maintained in:
+The current post-alpha roadmap lives in [./roadmap.md](./roadmap.md). Historical
+per-module Phase 1–5 design notes have been archived under
+[./history/modules/](./history/modules/):
 
-- [../simulator/docs/phase1-smallest-mvp.md](../simulator/docs/phase1-smallest-mvp.md) and [../simulator/docs/delivery-roadmap.md](../simulator/docs/delivery-roadmap.md)
-- [../sdks/python/docs/phase1-smallest-mvp.md](../sdks/python/docs/phase1-smallest-mvp.md) and [../sdks/python/docs/delivery-roadmap.md](../sdks/python/docs/delivery-roadmap.md)
-- [../mcp-server/docs/phase1-smallest-mvp.md](../mcp-server/docs/phase1-smallest-mvp.md) and [../mcp-server/docs/delivery-roadmap.md](../mcp-server/docs/delivery-roadmap.md)
-- [../agent/docs/phase1-smallest-mvp.md](../agent/docs/phase1-smallest-mvp.md) and [../agent/docs/delivery-roadmap.md](../agent/docs/delivery-roadmap.md)
+- [./history/modules/simulator/](./history/modules/simulator/)
+- [./history/modules/sdk-python/](./history/modules/sdk-python/)
+- [./history/modules/mcp-server/](./history/modules/mcp-server/)
+- [./history/modules/agent/](./history/modules/agent/)
 
-For Simulator, Python SDK, and MCP Adapter, each module roadmap links detailed phase design documents. Treat those phase documents as implementation history and target design context unless they are explicitly referenced by [../ALPHA.md](../ALPHA.md) as current alpha scope.
+Treat those phase documents as implementation history and target design context. Current
+alpha scope and acceptance criteria are defined in [../ALPHA.md](../ALPHA.md).
 
 ### Alpha-Focused Delivery Plan
 
