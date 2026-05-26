@@ -57,6 +57,7 @@ from pydantic import BaseModel
 
 from eda_sdk.service import EdaService
 from mcp_server.adapter import EdaMcpAdapter, McpAdapterError
+from mcp_server.config import OPERATOR_CONFIG
 from mcp_server.notification_manager import NotificationManager, NotificationPayload
 from mcp_server.stdio_server import TOOL_DESCRIPTIONS, TOOL_SCHEMAS
 from simulator import Phase1Simulator
@@ -390,7 +391,7 @@ def _bootstrap(config_path: str | None) -> None:
         # Phase 4: create NotificationManager and wire it to the adapter
         notification_manager = NotificationManager(min_coalesce_interval=0.5)
         _nm = notification_manager
-        _adapter = EdaMcpAdapter(sdk, notification_manager=notification_manager)
+        _adapter = EdaMcpAdapter(sdk, config=OPERATOR_CONFIG, notification_manager=notification_manager)
 
         # Start background notification simulator
         asyncio.create_task(_notification_simulator(notification_manager))
