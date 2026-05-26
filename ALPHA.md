@@ -68,20 +68,40 @@ The following protocol-correctness items have landed and are covered by tests on
 | Secure interface discovery | `test_interface_discovery_reports_secure_connection_flag_from_runtime_profile` — `use_secure_connection` derives from the active runtime profile. |
 | Alpha smoke harness | `test_alpha_smoke_report_passes` + `.github/workflows/alpha-gate.yml` — `tools/alpha_smoke.py` runs the simulator → SDK → MCP loop and the gate enforces it for both `local_dev` and `simulator_tls_demo`. |
 
-## Remaining Alpha Release Blockers
+## Closed in `ningwang/alpha-0.1.0` (formerly remaining P0 blockers)
 
-These items must close before the `v0.1.0-alpha.1` tag. They are release-hygiene and
-correctness gaps surfaced by post-hardening review, not core protocol issues.
+These post-hardening P0s landed on `ningwang/alpha-0.1.0` and are no longer blockers.
+
+| Item | Closure evidence |
+|---|---|
+| `tools/validate_alpha_gate.py` self-flagging | `negation_markers` extended; non-scope wording reworded; validator step in `alpha-gate.yml` exercises the rule. |
+| Committed TLS demo private key | `certs/server.key` removed; `.gitignore` covers `certs/*.key|*.pem|*.crt` and `certs/generated/`; `tools/generate_demo_certs.py` produces ephemeral demo certs; `config/simulator_tls_demo.yaml` points at `certs/generated/server.key`. |
+| `alpha_smoke.py` status sequencing | `status` computed after the governance probe; missing `allowed`/`approval_required` triggers `status="fail"` with a non-zero exit; regression test covers a failed governance probe. |
+| Consumer multi-parameter DCP record amplification | `EdaConsumer` emits exactly one `DataRecord` per `CachedDataReport`, deriving the parameter from the report's second array; covered by `test_multi_parameter_dcp_no_record_amplification`. |
+| `simulator_demo.py` `auto_start_scenario` event-loop bug | `Phase1Simulator.start_scenario()` defers tick-task creation when no loop is running; `simulator_demo.py` schedules the tick task on the gRPC runtime loop; covered by `test_simulator_demo_bootstrap.py`. |
+| `CloseSession` does not persist `closed` status | `close_session()` writes `SessionSnapshot(status="closed")` before removing the session; tests assert against the persistence snapshot. |
+| Governance evidence gate strength | CI "Validate alpha smoke evidence" + `tools/alpha_smoke.py` require `allowed >= 1`, `approval_required >= 1`, and `approval_required_triggered is True`. |
+
+## Closed in `ningwang/alpha-0.1.0-polish`
+
+Pre-showcase polish that lifts the demo cleanly out of the "Phase 5" framing.
+
+| Item | Closure evidence |
+|---|---|
+| `examples/tls_smoke_demo.py` did not run | Fixed `Phase1GrpcServer` construction, demo principal/credential, and Consumer TLS keys; `tests/test_integration/test_tls_smoke_demo.py` runs the example end-to-end against generated certs. |
+| `tools/bootstrap_alpha_demo.py` default `--config` | Now defaults to `config/local_dev.yaml`; `docs/troubleshooting.md` updated to match. |
+| E134 `DeactivatePlan` / `DeletePlan` unauthorized response type | Both responses now build `e132_pb2.UnauthorizedOperationType` (matching `DefinePlan` / `ActivatePlan`); `tests/test_integration/test_e134_unauthorized_response.py` enforces this. |
+| Demo UI labelled with the legacy "Phase 5" framing | `mcp_demo.py` reframed as "Alpha MCP Demo — governed query workflow". |
+
+## Remaining `v0.1.0-alpha.1` items
+
+These are not protocol-correctness blockers; they gate the actual release tag.
 
 | Priority | Item | Required outcome |
 |---|---|---|
-| P0 | `tools/validate_alpha_gate.py` self-flagging | Validator must allow `ALPHA.md` phrases such as "not a production deployment baseline" and "mTLS production deployment" inside the non-scope table without firing the banned-phrase rule. Approach: extend `negation_markers` to include `not a`, `not an`, `not for`, `is not`, `do not`, `must not`, `cannot`, and reword non-scope rows to avoid the bare `production` token. |
-| P0 | Committed TLS demo private key | Remove `certs/server.key` from the repository, add `certs/*.key`, `certs/*.pem`, `certs/generated/` to `.gitignore`, and add `tools/generate_demo_certs.py` so CI and local smoke generate ephemeral demo certs on demand. `config/simulator_tls_demo.yaml` should point at `certs/generated/server.key`. |
-| P0 | `alpha_smoke.py` status sequencing | The script currently sets `report["status"] = "pass"` before the governance probe runs, so a failed probe never flips the exit code. Compute `status` after the governance probe and require `governance.enabled`, `allowed_query_ok`, and `approval_required_triggered` to all be `True`. |
-| P0 | Consumer multi-parameter DCP record amplification | `EdaConsumer._generated_records_from_new_data()` iterates `plan_parameters` and emits one record per parameter for every incoming `CachedDataReport`, causing a single `BondForce` report to be duplicated as `BondForce`, `HeadTemperature`, `AlignmentOffset`, … with mismatched values. Use the simulator convention (parameter name in the second array of the cached report) or a DCP `request-id → parameter` mapping; only fall back to plan parameters when neither is available. Add a multi-parameter DCP test that asserts each parameter's records carry the expected nominal value. |
-| P0 | `simulator_demo.py` `auto_start_scenario` event-loop bug | `Phase1Simulator.start_scenario()` calls `asyncio.create_task(...)` from the synchronous CLI entry where no event loop is running, raising `RuntimeError: no running event loop`. Either route scenario start through the gRPC runtime's loop (`grpc_server.run_coroutine(...)`) or accept a `loop` argument and use `loop.create_task(...)`. Add a `simulator_demo` bootstrap smoke test. |
-| P0 | `CloseSession` does not persist `closed` status | `close_session()` currently does the privilege check, plan cleanup, `self._sessions.pop(...)`, and audit, but never calls `persistence.save_session_snapshot(status="closed")`. The grace-period close path already does this — make the manual path do the same. Update tests to assert against the persistence snapshot, not just the in-memory `_sessions` map. |
-| P0 | Governance evidence gate strength | The CI "Validate alpha smoke evidence" step verifies that `allowed` and `approval_required` keys exist but does not require non-zero counts or a real approval trigger. Tighten the gate (and `tools/alpha_smoke.py` itself) so that the report fails when `allowed < 1` or `approval_required < 1`, and extend `tests/test_integration/test_alpha_smoke.py` to assert `approval_required_triggered is True`. |
+| P2 | Real `alpha-gate` green run on `ningwang/alpha-0.1.0-polish` | Captured CI run is the release evidence for `v0.1.0-alpha.1`. |
+| P2 | E134 unauthorized integration coverage | Add a live-simulator negative ACL test (in addition to the unit-style servicer test) before beta. |
+| P2 | Real-equipment interop | Out of scope for the alpha series; tracked under Milestone D. |
 
 ## Known Limitations After Alpha
 
@@ -184,7 +204,7 @@ Additional gate checks:
 - Write/admin MCP tools are disabled by default or approval-gated in demo profiles.
 - Closed P0 hardening tests pass: session close, password rotation, parameter values, secure discovery, alpha smoke report.
 - SQLite-backed SDK history remains queryable after SDK restart.
-- Smoke report `status` is `pass` only when `governance.allowed >= 1` and `governance.approval_required >= 1` (see Remaining Blockers P0 governance evidence row).
+- Smoke report `status` is `pass` only when `governance.allowed >= 1`, `governance.approval_required >= 1`, and `approval_required_triggered is True` (enforced by `tools/alpha_smoke.py` and the validate-alpha-gate CI step).
 - `tools/validate_alpha_gate.py` passes without flagging the negation phrases in this document.
 - `certs/server.key` (and any other private key) is not tracked in git.
 

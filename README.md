@@ -147,17 +147,34 @@ by post-hardening review.
 `CloseSession` metadata, `ChangeACLPassword` RPC routing, `GetParameterValues` E179 parsing,
 secure interface discovery flag, alpha smoke harness, and the alpha-gate CI workflow.
 
-### Remaining `v0.1.0-alpha.1` blockers
+### Closed in `ningwang/alpha-0.1.0` (formerly P0 blockers)
+
+| Priority | Work | Closure evidence |
+|---|---|---|
+| P0 | `tools/validate_alpha_gate.py` no longer self-flags `ALPHA.md` | Negation-marker list expanded; gate exercised in CI workflow. |
+| P0 | TLS demo private key no longer committed | `certs/server.key` removed, `.gitignore` covers `certs/*.key|*.pem|*.crt` and `certs/generated/`; `tools/generate_demo_certs.py` ships ephemeral demo certs. |
+| P0 | `tools/alpha_smoke.py` `pass/fail` is honest | `status` is set after the governance probe; missing `allowed`/`approval_required` triggers `status="fail"`. Regression tests cover the failure path. |
+| P0 | Consumer multi-parameter DCP record amplification | One `CachedDataReport` → one `DataRecord`; covered by `test_multi_parameter_dcp_no_record_amplification`. |
+| P0 | `simulator_demo.py` `auto_start_scenario` event-loop bug | `Phase1Simulator.start_scenario()` defers tick task creation when no loop is running; bootstrap smoke covers the sync path. |
+| P0 | `CloseSession` "closed" status persisted | `close_session()` writes `SessionSnapshot(status="closed")`; persistence assertion added. |
+| P0 | Governance evidence gate tightened | CI + `test_alpha_smoke_report_passes` require `allowed >= 1`, `approval_required >= 1`, and `approval_required_triggered is True`. |
+
+### Closed in `ningwang/alpha-0.1.0-polish`
+
+| Priority | Work | Closure evidence |
+|---|---|---|
+| P1 | `examples/tls_smoke_demo.py` runs end-to-end | Fixed `Phase1GrpcServer` construction, principal/credential defaults, and Consumer TLS wiring; smoke test `test_tls_smoke_demo_runs_end_to_end` added. |
+| P1 | `tools/bootstrap_alpha_demo.py` default `--config` | Now points at the shipped `config/local_dev.yaml`; troubleshooting doc updated. |
+| P1 | E134 `DeactivatePlan` / `DeletePlan` unauthorized response type | Uses `e132_pb2.UnauthorizedOperationType` (matching `DefinePlan` / `ActivatePlan`); regression test added. |
+| P1 | Demo UI labelling | `mcp_demo.py` reframed away from the legacy "Phase 5" framing to "Alpha MCP Demo — governed query workflow". |
+
+### Remaining `v0.1.0-alpha.1` items
 
 | Priority | Work | Success standard |
 |---|---|---|
-| P0 | Stop `tools/validate_alpha_gate.py` from self-flagging `ALPHA.md` | Validator allows non-scope wording such as "mTLS production deployment" via a richer negation-marker list. |
-| P0 | Stop committing the TLS demo private key | `certs/server.key` removed, `certs/*.key|*.pem` and `certs/generated/` ignored, `tools/generate_demo_certs.py` produces ephemeral demo certs in CI and local smoke. |
-| P0 | Make `tools/alpha_smoke.py` `pass/fail` honest | `status` is set after the governance probe; missing `allowed` / `approval_required` triggers `status="fail"` and a non-zero exit. |
-| P0 | Fix Consumer multi-parameter DCP record amplification | A `BondForce` `CachedDataReport` produces one `BondForce` record, not one record per plan parameter; covered by a multi-parameter DCP test. |
-| P0 | Fix `simulator_demo.py` `auto_start_scenario` event-loop bug | `simulator_demo.py --config config/local_dev.yaml` boots without `RuntimeError: no running event loop`; covered by a demo bootstrap smoke. |
-| P0 | Persist `CloseSession` "closed" status | `close_session()` writes `SessionSnapshot(status="closed")`; tests assert against the persistence snapshot, not just `_sessions`. |
-| P0 | Tighten governance evidence gate | CI and `test_alpha_smoke_report_passes` require `allowed >= 1` and `approval_required >= 1` with a real approval trigger. |
+| P2 | Real CI evidence of `alpha-gate` green | A successful `alpha-gate.yml` run on `ningwang/alpha-0.1.0-polish` is the gate for the actual `v0.1.0-alpha.1` tag. |
+| P2 | E134 unauthorized path coverage in integration loop | Negative ACL test against a live simulator (in addition to the unit-style servicer test) before beta. |
+| P2 | Real-equipment interop | Out of scope for alpha; tracked under Milestone D. |
 
 ### Milestone roadmap (post-alpha)
 

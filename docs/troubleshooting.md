@@ -36,7 +36,7 @@ taskkill /PID <PID> /F
 lsof -ti:50051 | xargs kill -9
 ```
 
-Alternatively, configure a different port in `config/demo_default.yaml`:
+Alternatively, configure a different port in `config/local_dev.yaml`:
 
 ```yaml
 simulator:

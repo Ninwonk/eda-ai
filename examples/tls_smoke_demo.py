@@ -61,7 +61,11 @@ def _check_certs() -> None:
 async def main() -> None:
     _check_certs()
 
-    from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME
+    from eda_sdk.config.defaults import (
+        DEFAULT_EQUIPMENT_NAME,
+        DEFAULT_PASSWORD,
+        DEFAULT_PRINCIPAL_ID,
+    )
     from eda_sdk.models.connection import EquipmentConnection
     from eda_sdk.models.records import DataQuery
     from eda_sdk.security.credentials import PlaintextCredentialProvider
@@ -71,38 +75,41 @@ async def main() -> None:
     from simulator.services.grpc_runtime import Phase1GrpcServer
 
     # ── Start simulator with server-side TLS ─────────────────────────────
-    # The local_dev profile allows non-loopback binds for demos, but we still
-    # bind to 127.0.0.1 here.  We enable server TLS explicitly.
-    simulator = Phase1Simulator()
+    # local_dev profile + explicit server TLS; bind to 127.0.0.1.
     profile = SecurityProfileConfig(
         profile="local_dev",
+        insecure_grpc=False,
         tls_enabled=True,
         mtls_enabled=False,
         server_certificate_path=str(SERVER_CRT),
         server_private_key_path=str(SERVER_KEY),
         client_ca_path=str(CA_CERT),
     )
-    grpc_server = Phase1GrpcServer(simulator, security_profile=profile)
+    simulator = Phase1Simulator(security_profile=profile)
+    grpc_server = Phase1GrpcServer(simulator)
     grpc_server.start()
     print(f"✓ Simulator started with TLS  (endpoint: {grpc_server.endpoint})")
 
     # ── Connect SDK with TLS ──────────────────────────────────────────────
+    credential_provider = PlaintextCredentialProvider()
     connection = EquipmentConnection(
         name=DEFAULT_EQUIPMENT_NAME,
         host="127.0.0.1",
         port=grpc_server.port,
-        client_id="demo-client",
+        client_id=DEFAULT_PRINCIPAL_ID,
         equipment_id=DEFAULT_EQUIPMENT_NAME,
         compatibility_profile="local_dev",
         tls_enabled=True,
         tls_mtls=False,
         tls_ca_cert=str(CA_CERT),
-        credential_ref="admin",
-        credential_provider=PlaintextCredentialProvider(),
+        credential_ref=DEFAULT_PASSWORD,
+        credential_provider=credential_provider,
+        consumer_tls_server_cert=str(SERVER_CRT),
+        consumer_tls_server_key=str(SERVER_KEY),
     )
     sdk = EdaService(
         connections=[connection],
-        credential_provider=PlaintextCredentialProvider(),
+        credential_provider=credential_provider,
     )
 
     try:

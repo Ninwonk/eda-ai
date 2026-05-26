@@ -135,8 +135,8 @@ def main() -> int:
                         help="Path for JSON report output (default: bootstrap_report.json)")
     parser.add_argument("--skip-certs", action="store_true",
                         help="Skip TLS certificate generation")
-    parser.add_argument("--config", default=str(ROOT / "config" / "demo_default.yaml"),
-                        help="Demo config file path")
+    parser.add_argument("--config", default=str(ROOT / "config" / "local_dev.yaml"),
+                        help="Demo config file path (default: config/local_dev.yaml)")
     parser.add_argument("--min-data-records", type=int, default=10)
     parser.add_argument("--timeout-seconds", type=float, default=20.0)
     args = parser.parse_args()

@@ -1,5 +1,5 @@
 """
-MCP Phase 5 Demo — production boundary, governance, and Notify-Then-Query workflow.
+Alpha MCP Demo — governed query workflow with notify-then-query support.
 
 Starts:
   - Phase1Simulator (in-process)
@@ -419,7 +419,7 @@ def _bootstrap(config_path: str | None) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Frontend HTML — Phase 5 Production Boundary + Notify-Then-Query
+# Frontend HTML — Alpha MCP Demo (governed query workflow + notify-then-query)
 # ---------------------------------------------------------------------------
 
 _FRONTEND_HTML = """\
@@ -428,7 +428,7 @@ _FRONTEND_HTML = """\
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>EDA MCP Playground — Phase 5</title>
+<title>EDA MCP Playground — Alpha</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:'Segoe UI',system-ui,sans-serif;background:#0d1117;color:#c9d1d9;min-height:100vh;display:flex;flex-direction:column}
@@ -930,13 +930,13 @@ function esc(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
-// Phase 5 Status Panel
+// Alpha readiness status panel
 async function showPhase5Status() {
   document.querySelectorAll('.tool-item').forEach(el => el.classList.remove('active','active-notif'));
   const si = document.getElementById('ti-__phase5_status__');
   if (si) si.classList.add('active');
   const pane = $('pane');
-  pane.innerHTML = '<div class="empty">Loading Phase 5 status&hellip;</div>';
+  pane.innerHTML = '<div class="empty">Loading alpha readiness status&hellip;</div>';
   try {
     const res = await fetch('/api/phase5/status');
     const d = await res.json();
@@ -957,7 +957,7 @@ async function showPhase5Status() {
       `<tr><td style="font-size:12px;color:#79c0ff">${esc(cls)}</td><td style="font-size:12px">${count} tool(s)</td></tr>`
     ).join('');
     pane.innerHTML = `
-      <h2 style="color:#79c0ff">Phase 5 Production Boundary</h2>
+      <h2 style="color:#79c0ff">Alpha MCP Readiness — Governed Query Workflow</h2>
       <p class="tool-desc">Adapter readiness, governance policy, tool schema version, and operation class distribution.</p>
       <div class="result-box" style="margin-top:0">
         <div class="result-label">Readiness</div>

@@ -164,7 +164,7 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
             return e134_pb2.DeactivatePlanResponseType(dcp_not_active_error=str(exc))
         except PermissionError as exc:
             return e134_pb2.DeactivatePlanResponseType(
-                unauthorized_operation_error=e134_pb2.UnauthorizedOperationType(description=str(exc))
+                unauthorized_operation_error=e132_pb2.UnauthorizedOperationType(description=str(exc))
             )
 
     def DeletePlan(self, request, context):
@@ -176,7 +176,7 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
             return e134_pb2.DeletePlanResponseType(no_such_plan_error=str(exc))
         except PermissionError as exc:
             return e134_pb2.DeletePlanResponseType(
-                unauthorized_operation_error=e134_pb2.UnauthorizedOperationType(description=str(exc))
+                unauthorized_operation_error=e132_pb2.UnauthorizedOperationType(description=str(exc))
             )
 
     def GetDefinedPlanIds(self, request, context):
