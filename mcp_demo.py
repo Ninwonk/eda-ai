@@ -443,7 +443,12 @@ _FRONTEND_HTML = """\
   /* Sidebar */
   .sidebar{width:220px;border-right:1px solid #30363d;background:#161b22;overflow-y:auto;flex-shrink:0;display:flex;flex-direction:column}
   .sidebar-title{padding:10px 14px;font-size:.68rem;text-transform:uppercase;letter-spacing:.08em;color:#8b949e;border-bottom:1px solid #30363d;flex-shrink:0}
-  .group-label{padding:8px 14px 4px;font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;color:#6e7681}
+  .group-label{padding:8px 14px 6px;font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;color:#6e7681;cursor:pointer;display:flex;align-items:center;justify-content:space-between;user-select:none;transition:color .12s,background .12s}
+  .group-label:hover{color:#8b949e;background:#1a2130}
+  .group-label .chevron{font-size:.6rem;transition:transform .2s ease;display:inline-block;opacity:.6}
+  .group-label.open .chevron{transform:rotate(90deg)}
+  .group-items{overflow:hidden;max-height:0;transition:max-height .25s ease}
+  .group-items.open{max-height:600px}
   .tool-item{padding:8px 14px;cursor:pointer;border-bottom:1px solid #21262d;transition:background .12s}
   .tool-item:hover{background:#1f2937}
   .tool-item.active{background:#1f6feb1a;border-left:3px solid #58a6ff}
@@ -480,15 +485,37 @@ _FRONTEND_HTML = """\
   .empty{color:#8b949e;font-size:.85rem;padding:32px;text-align:center}
   /* Notification center (right panel) */
   .notif-panel{width:340px;flex-shrink:0;display:flex;flex-direction:column;background:#0d1117;overflow:hidden}
-  .notif-header{background:#161b22;border-bottom:1px solid #30363d;padding:10px 14px;flex-shrink:0}
-  .notif-header-row{display:flex;align-items:center;gap:8px;margin-bottom:8px}
-  .notif-header h3{font-size:.88rem;font-weight:600;color:#a78bfa;flex:1}
-  .sub-status{font-size:.7rem;padding:2px 8px;border-radius:10px;font-weight:600}
+  .notif-header{background:linear-gradient(160deg,#161b2e 0%,#161b22 100%);border-bottom:1px solid #30363d;padding:14px 14px 12px;flex-shrink:0;position:relative;overflow:hidden}
+  .notif-header::after{content:'';position:absolute;top:-30px;right:-30px;width:100px;height:100px;background:radial-gradient(circle,rgba(110,64,201,.18) 0%,transparent 70%);pointer-events:none}
+  .notif-header-row{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .notif-header h3{font-size:.9rem;font-weight:700;color:#b197fc;flex:1;display:flex;align-items:center;gap:7px}
+  .notif-pulse{width:7px;height:7px;border-radius:50%;background:#4b5563;flex-shrink:0;transition:background .3s}
+  .notif-pulse.active{background:#a78bfa;animation:pulse-ring 2s infinite}
+  @keyframes pulse-ring{0%{box-shadow:0 0 0 0 rgba(167,139,250,.5)}70%{box-shadow:0 0 0 6px rgba(167,139,250,0)}100%{box-shadow:0 0 0 0 rgba(167,139,250,0)}}
+  .sub-status{font-size:.68rem;padding:3px 9px;border-radius:10px;font-weight:600;letter-spacing:.02em}
   .sub-status.subscribed{background:#1a472a;color:#4ade80;border:1px solid #166534}
-  .sub-status.unsubscribed{background:#1f2937;color:#6e7681;border:1px solid #374151}
-  .notif-controls{display:flex;gap:6px;flex-wrap:wrap}
-  .notif-controls input,.notif-controls select{flex:1;min-width:80px;background:#0d1117;border:1px solid #30363d;border-radius:4px;color:#c9d1d9;padding:5px 7px;font-size:.78rem}
-  .notif-controls select[multiple]{height:60px}
+  .sub-status.unsubscribed{background:#21262d;color:#6e7681;border:1px solid #30363d}
+  .notif-config{background:#0d1117;border:1px solid #21262d;border-radius:8px;padding:10px 12px;margin-bottom:10px}
+  .notif-field{margin-bottom:9px}
+  .notif-field:last-child{margin-bottom:0}
+  .notif-field-label{font-size:.64rem;text-transform:uppercase;letter-spacing:.08em;color:#6e7681;margin-bottom:5px;font-weight:600}
+  .notif-field input{width:100%;background:#161b22;border:1px solid #30363d;border-radius:5px;color:#e6edf3;padding:6px 9px;font-size:.8rem;font-family:inherit;transition:border-color .15s,box-shadow .15s}
+  .notif-field input:focus{outline:none;border-color:#7c3aed;box-shadow:0 0 0 2px rgba(124,58,237,.15)}
+  .class-chips{display:flex;gap:5px;flex-wrap:wrap}
+  .class-chip{padding:3px 10px;border-radius:20px;font-size:.68rem;font-weight:600;cursor:pointer;border:1px solid;transition:all .15s;user-select:none;opacity:.32;letter-spacing:.02em}
+  .class-chip.active{opacity:1}
+  .chip-data{color:#60a5fa;border-color:#2563eb55;background:#1d4ed818}
+  .chip-data.active{background:#1d4ed833;border-color:#3b82f6;box-shadow:0 0 8px rgba(59,130,246,.2)}
+  .chip-event{color:#4ade80;border-color:#16a34a55;background:#14532d18}
+  .chip-event.active{background:#14532d33;border-color:#22c55e;box-shadow:0 0 8px rgba(34,197,94,.2)}
+  .chip-exception{color:#f87171;border-color:#dc262655;background:#7f1d1d18}
+  .chip-exception.active{background:#7f1d1d33;border-color:#ef4444;box-shadow:0 0 8px rgba(239,68,68,.2)}
+  .chip-notification{color:#a78bfa;border-color:#7c3aed55;background:#4c1d9518}
+  .chip-notification.active{background:#4c1d9533;border-color:#8b5cf6;box-shadow:0 0 8px rgba(139,92,246,.2)}
+  .notif-action-row{display:flex;gap:5px}
+  .notif-action-row .btn{flex:1;font-size:.75rem;padding:6px 6px}
+  .btn-clear{background:#1f2937;border-color:#374151;color:#8b949e}
+  .btn-clear:hover{background:#374151;color:#c9d1d9}
   .notif-feed{flex:1;overflow-y:auto;padding:10px}
   .notif-empty{color:#6e7681;font-size:.8rem;text-align:center;padding:24px 8px}
   /* Notification cards */
@@ -549,22 +576,28 @@ _FRONTEND_HTML = """\
   <div class="notif-panel">
     <div class="notif-header">
       <div class="notif-header-row">
-        <h3>Notification Centre</h3>
+        <h3><span class="notif-pulse" id="notif-pulse"></span>Notification Centre</h3>
         <span class="sub-status unsubscribed" id="sub-status-badge">Unsubscribed</span>
       </div>
-      <div class="notif-controls">
-        <input id="notif-client-id" placeholder="client_id" value="demo-client" title="Client ID">
-        <select id="notif-classes" multiple title="Record classes to subscribe">
-          <option value="data" selected>data</option>
-          <option value="event" selected>event</option>
-          <option value="exception" selected>exception</option>
-          <option value="notification">notification</option>
-        </select>
+      <div class="notif-config">
+        <div class="notif-field">
+          <div class="notif-field-label">Client ID</div>
+          <input id="notif-client-id" placeholder="demo-client" value="demo-client">
+        </div>
+        <div class="notif-field">
+          <div class="notif-field-label">Record Classes</div>
+          <div class="class-chips">
+            <span class="class-chip chip-data active" data-class="data" onclick="toggleChip(this)">data</span>
+            <span class="class-chip chip-event active" data-class="event" onclick="toggleChip(this)">event</span>
+            <span class="class-chip chip-exception active" data-class="exception" onclick="toggleChip(this)">exception</span>
+            <span class="class-chip chip-notification" data-class="notification" onclick="toggleChip(this)">notify</span>
+          </div>
+        </div>
       </div>
-      <div style="display:flex;gap:6px;margin-top:6px">
+      <div class="notif-action-row">
         <button class="btn btn-purple btn-sm" onclick="subscribe()">Subscribe</button>
         <button class="btn btn-red btn-sm" onclick="unsubscribe()">Unsubscribe</button>
-        <button class="btn btn-sm" style="background:#1f2937;border-color:#374151" onclick="clearFeed()">Clear</button>
+        <button class="btn btn-sm btn-clear" onclick="clearFeed()">Clear</button>
       </div>
     </div>
 
@@ -587,6 +620,7 @@ let activeTool = null;
 let subscriptionId = null;
 let pollTimer = null;
 let totalReceived = 0;
+const openGroups = new Set(['Query']);
 
 // --- Tool groups for sidebar display ---
 const TOOL_GROUPS = {
@@ -620,38 +654,77 @@ function renderToolList() {
   for (const [group, names] of Object.entries(TOOL_GROUPS)) {
     const inGroup = tools.filter(t => names.includes(t.name));
     if (!inGroup.length) continue;
-    html += `<div class="group-label">${group}</div>`;
+    const sg = group.replace(/ /g, '_');
+    const isOpen = openGroups.has(sg);
+    html += `<div class="group-label ${isOpen ? 'open' : ''}" id="gl-${sg}" onclick="toggleGroup('${sg}')">
+      <span>${group}</span><span class="chevron">&#9658;</span>
+    </div>`;
+    html += `<div class="group-items ${isOpen ? 'open' : ''}" id="gi-${sg}">`;
     for (const t of inGroup) {
       placed.add(t.name);
-      const isNotif = group === 'Notifications';
       html += `<div class="tool-item" id="ti-${t.name}" onclick="selectTool('${t.name}')">
         <div class="name">${t.name.replace('eda_','')}</div>
         <div class="desc">${esc(t.description.slice(0,55))}…</div>
       </div>`;
     }
+    html += `</div>`;
   }
   // ungrouped
   const ungrouped = tools.filter(t => !placed.has(t.name));
   if (ungrouped.length) {
-    html += `<div class="group-label">Other</div>`;
+    const isOpen = openGroups.has('Other');
+    html += `<div class="group-label ${isOpen ? 'open' : ''}" id="gl-Other" onclick="toggleGroup('Other')">
+      <span>Other</span><span class="chevron">&#9658;</span>
+    </div>`;
+    html += `<div class="group-items ${isOpen ? 'open' : ''}" id="gi-Other">`;
     for (const t of ungrouped) {
       html += `<div class="tool-item" id="ti-${t.name}" onclick="selectTool('${t.name}')">
         <div class="name">${t.name}</div>
         <div class="desc">${esc(t.description.slice(0,55))}…</div>
       </div>`;
     }
+    html += `</div>`;
   }
   // Diagnostics section
-  html += `<div class="group-label">Diagnostics</div>`;
+  const isDiagOpen = openGroups.has('Diagnostics');
+  html += `<div class="group-label ${isDiagOpen ? 'open' : ''}" id="gl-Diagnostics" onclick="toggleGroup('Diagnostics')">
+    <span>Diagnostics</span><span class="chevron">&#9658;</span>
+  </div>`;
+  html += `<div class="group-items ${isDiagOpen ? 'open' : ''}" id="gi-Diagnostics">`;
   html += `<div class="tool-item" id="ti-__phase5_status__" onclick="showPhase5Status()">
     <div class="name" style="color:#79c0ff">readiness_status</div>
     <div class="desc">Readiness, governance, tool schema summary</div>
   </div>`;
+  html += `</div>`;
   list.innerHTML = html;
+}
+
+function toggleGroup(sg) {
+  const nowOpen = !openGroups.has(sg);
+  if (nowOpen) { openGroups.add(sg); } else { openGroups.delete(sg); }
+  const labelEl = document.getElementById('gl-' + sg);
+  const itemsEl = document.getElementById('gi-' + sg);
+  if (labelEl) labelEl.classList.toggle('open', nowOpen);
+  if (itemsEl) itemsEl.classList.toggle('open', nowOpen);
+  // Re-apply active highlight if the active tool is inside this group
+  if (activeTool) {
+    const el = document.getElementById('ti-' + activeTool.name);
+    if (el) {
+      const isNotif = ['eda_subscribe_notifications','eda_get_notifications','eda_unsubscribe_notifications'].includes(activeTool.name);
+      el.classList.add(isNotif ? 'active-notif' : 'active');
+    }
+  }
 }
 
 function selectTool(name) {
   activeTool = tools.find(t => t.name === name);
+  // Ensure the group containing this tool is open
+  for (const [group, names] of Object.entries(TOOL_GROUPS)) {
+    if (names.includes(name)) {
+      const sg = group.replace(/ /g, '_');
+      if (!openGroups.has(sg)) { openGroups.add(sg); renderToolList(); break; }
+    }
+  }
   document.querySelectorAll('.tool-item').forEach(el => {
     el.classList.remove('active','active-notif');
   });
@@ -740,8 +813,7 @@ async function callTool() {
 
 async function subscribe() {
   const clientId = $('notif-client-id').value.trim() || 'demo-client';
-  const sel = $('notif-classes');
-  const classes = Array.from(sel.selectedOptions).map(o => o.value);
+  const classes = Array.from(document.querySelectorAll('.class-chip.active')).map(el => el.dataset.class);
   try {
     const params = new URLSearchParams({client_id: clientId, record_classes: classes.join(',')});
     const res = await fetch('/api/notifications/subscribe?' + params);
@@ -806,14 +878,21 @@ async function refreshStats() {
   } catch {}
 }
 
+function toggleChip(el) {
+  el.classList.toggle('active');
+}
+
 function updateSubStatus(subscribed) {
   const badge = $('sub-status-badge');
+  const pulse = $('notif-pulse');
   if (subscribed) {
     badge.textContent = 'Subscribed';
     badge.className = 'sub-status subscribed';
+    if (pulse) pulse.classList.add('active');
   } else {
     badge.textContent = 'Unsubscribed';
     badge.className = 'sub-status unsubscribed';
+    if (pulse) pulse.classList.remove('active');
   }
 }
 

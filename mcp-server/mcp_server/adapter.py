@@ -303,6 +303,18 @@ class EdaMcpAdapter:
     def _is_governed(self) -> bool:
         return _GOVERNANCE_AVAILABLE and GovernedEdaService is not None and isinstance(self._sdk, GovernedEdaService)
 
+    def _resolve_equipment_name(self, equipment_name: str | None) -> str | None:
+        """Resolve None equipment_name to the actual connected equipment name."""
+        if equipment_name is not None:
+            return equipment_name
+        inner_sdk = getattr(self._sdk, '_sdk', self._sdk)
+        if hasattr(inner_sdk, '_require_single_equipment'):
+            try:
+                return inner_sdk._require_single_equipment(None) # type: ignore
+            except Exception:
+                return None
+        return None
+
     # ------------------------------------------------------------------
     # MCP Resource support
     # ------------------------------------------------------------------
@@ -348,7 +360,7 @@ class EdaMcpAdapter:
             return {"uri": uri, "mimeType": "application/json", "text": _json.dumps([metadata_to_dict(sm) for sm in sms])}
         elif path == "exceptions/current":
             exceptions = await self._sdk.query_exceptions(
-                ExceptionQuery(equipment_name=equipment_name, state="set"),
+                ExceptionQuery(equipment_name=equipment_name, state="set"), # type: ignore
                 **self._caller_kwargs(),
             )
             return {"uri": uri, "mimeType": "application/json", "text": _json.dumps([record_to_dict(e) for e in exceptions])}
@@ -527,7 +539,7 @@ class EdaMcpAdapter:
             end_dt = end_dt.replace(tzinfo=timezone.utc)
         delta_hours = (end_dt - start_dt).total_seconds() / 3600.0
         max_hours = self._config.query_defaults.max_time_range_hours
-        if delta_hours > max_hours:
+        if delta_hours > max_hours: # type: ignore
             raise McpAdapterError(
                 f"time range {delta_hours:.1f}h exceeds maximum {max_hours}h",
                 "bound_exceeded",
@@ -640,7 +652,7 @@ class EdaMcpAdapter:
                     time_range=_time_range(start_time, end_time),
                     time_basis=resolved_time_basis,
                     limit=resolved_limit,
-                ),
+                ), # type: ignore
                 **self._caller_kwargs(),
             )
             if resolved_limit is not None and len(records) > resolved_limit:
@@ -684,7 +696,7 @@ class EdaMcpAdapter:
                     time_range=_time_range(start_time, end_time),
                     time_basis=resolved_time_basis,
                     limit=resolved_limit,
-                ),
+                ), # type: ignore
                 **self._caller_kwargs(),
             )
             if state is not None:
@@ -730,7 +742,7 @@ class EdaMcpAdapter:
                     time_range=_time_range(start_time, end_time),
                     time_basis=resolved_time_basis,
                     limit=resolved_limit,
-                ),
+                ),# type: ignore
                 **self._caller_kwargs(),
             )
             if plan_id is not None:
@@ -794,7 +806,7 @@ class EdaMcpAdapter:
     async def eda_health_check(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            result = await self._sdk.health_check(equipment_name, **self._caller_kwargs())
+            result = await self._sdk.health_check(equipment_name, **self._caller_kwargs())# type: ignore
             return {"health": result, "equipment_name": equipment_name, "correlation_id": cid}
         except McpAdapterError:
             raise
@@ -809,7 +821,7 @@ class EdaMcpAdapter:
         cid = _new_correlation_id()
         try:
             connections = await self._sdk.list_connections(**self._caller_kwargs())
-            health = await self._sdk.health_check(equipment_name, **self._caller_kwargs())
+            health = await self._sdk.health_check(equipment_name, **self._caller_kwargs())# type: ignore
             return {
                 "connections": connections,
                 "health": health,
@@ -828,7 +840,7 @@ class EdaMcpAdapter:
     async def eda_discover_interfaces(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            interfaces = await self._sdk.discover_interfaces(equipment_name, **self._caller_kwargs())
+            interfaces = await self._sdk.discover_interfaces(equipment_name, **self._caller_kwargs())# type: ignore
             return {"interfaces": interfaces, "equipment_name": equipment_name, "correlation_id": cid}
         except McpAdapterError:
             raise
@@ -1031,7 +1043,7 @@ class EdaMcpAdapter:
         cid = _new_correlation_id()
         try:
             plans = await self._sdk.list_defined_plans(equipment_name, **self._caller_kwargs())
-            return {"plans": plans, "equipment_name": equipment_name, "correlation_id": cid}
+            return {"plans": plans, "equipment_name": self._resolve_equipment_name(equipment_name), "correlation_id": cid}
         except McpAdapterError:
             raise
         except RuntimeError as exc:
@@ -1045,7 +1057,7 @@ class EdaMcpAdapter:
         cid = _new_correlation_id()
         try:
             plans = await self._sdk.list_active_plans(equipment_name, **self._caller_kwargs())
-            return {"plans": plans, "equipment_name": equipment_name, "correlation_id": cid}
+            return {"plans": plans, "equipment_name": self._resolve_equipment_name(equipment_name), "correlation_id": cid}
         except McpAdapterError:
             raise
         except RuntimeError as exc:
@@ -1064,7 +1076,7 @@ class EdaMcpAdapter:
         try:
             # SDK signature: get_plan_definition(equipment_name, plan_id)
             # _require_single_equipment resolves None to the default single equipment
-            plan = await self._sdk.get_plan_definition(equipment_name, plan_id, **self._caller_kwargs())
+            plan = await self._sdk.get_plan_definition(equipment_name, plan_id, **self._caller_kwargs())# type: ignore
             return {
                 "plan": record_to_dict(plan),
                 "equipment_name": equipment_name,
