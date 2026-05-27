@@ -60,3 +60,6 @@ certs/generated/
 # Claude Code
 .claude/settings.local.json
 CLAUDE.md
+
+# Understand Anything
+.understand-anything/
