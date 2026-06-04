@@ -1499,7 +1499,7 @@
     style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center;">
     <div
       style="background:#1e2a3a; border:1px solid #3d5a80; border-radius:8px; padding:24px; max-width:400px; width:90%;">
-      <h3 style="color:#e0e6ed; margin-top:0;">Approval Required</h3>
+      <h3 style="color:#e0e6ed; margin-top:0;" id="approvalModalTitle">Approval Required</h3>
       <p style="color:#b0bec5;" id="approvalModalMsg">This DCP write operation requires governance approval. Proceed?
       </p>
       <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:16px;">
@@ -2082,19 +2082,47 @@
     // ============================================================
     // Approval Modal
     // ============================================================
-    function showApprovalModal(token, equipmentName, onApprove, onCancel, message) {
+    function showDecisionModal({ title, message, confirmText, cancelText, onConfirm, onCancel }) {
       const modal = document.getElementById('approvalModal');
+      const titleEl = document.getElementById('approvalModalTitle');
       const msg = document.getElementById('approvalModalMsg');
-      msg.textContent = message || 'This DCP write operation requires governance approval. Proceed?';
+      const approveBtn = document.getElementById('approvalApproveBtn');
+      const cancelBtn = document.getElementById('approvalCancelBtn');
+      titleEl.textContent = title || 'Approval Required';
+      msg.textContent = message || 'This operation requires confirmation. Proceed?';
+      approveBtn.textContent = confirmText || 'Approve';
+      cancelBtn.textContent = cancelText || 'Cancel';
       modal.style.display = 'flex';
-      document.getElementById('approvalApproveBtn').onclick = () => {
+      approveBtn.onclick = () => {
         modal.style.display = 'none';
-        onApprove(token, equipmentName);
+        if (onConfirm) onConfirm();
       };
-      document.getElementById('approvalCancelBtn').onclick = () => {
+      cancelBtn.onclick = () => {
         modal.style.display = 'none';
-        onCancel();
+        if (onCancel) onCancel();
       };
+    }
+
+    function showApprovalModal(token, equipmentName, onApprove, onCancel, message) {
+      showDecisionModal({
+        title: 'Approval Required',
+        message: message || 'This DCP write operation requires governance approval. Proceed?',
+        confirmText: 'Approve',
+        cancelText: 'Cancel',
+        onConfirm: () => onApprove(token, equipmentName),
+        onCancel,
+      });
+    }
+
+    function showConfirmModal(message, onConfirm, onCancel, confirmText = 'Continue') {
+      showDecisionModal({
+        title: 'Confirm DCP Operation',
+        message,
+        confirmText,
+        cancelText: 'Cancel',
+        onConfirm,
+        onCancel,
+      });
     }
 
     async function submitDcpApproval(equipmentName, approvalToken) {
@@ -2147,6 +2175,15 @@
     // DCPs
     // ============================================================
     const DEFAULT_DCP_PARAMS = ['BondForce', 'HeadTemperature', 'AlignmentAccuracy', 'ParticleCountSurface'];
+
+    function escAttr(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
 
     function selectAllParams(checked) {
       document.querySelectorAll('#paramCheckboxes input[type=checkbox]').forEach(cb => { cb.checked = checked; });
@@ -2271,22 +2308,43 @@
       }
       div.innerHTML = defined.map(planId => {
         const isActive = active.includes(planId);
+        const planText = esc5(planId);
+        const equipmentText = esc5(equipment_name);
+        const planAttr = escAttr(planId);
+        const equipmentAttr = escAttr(equipment_name);
         return `
       <div class="dcp-item">
         <div class="dcp-info">
-          <div class="dcp-name">${planId}</div>
-          <div class="dcp-id">Equipment: ${equipment_name}</div>
+          <div class="dcp-name">${planText}</div>
+          <div class="dcp-id">Equipment: ${equipmentText}</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px">
           ${isActive ? '<span class="badge badge-active">ACTIVE</span>' : '<span class="badge badge-inactive">INACTIVE</span>'}
           <div class="dcp-actions">
-            ${!isActive ? `<button class="btn btn-success btn-sm" onclick="doActivateDcp('${equipment_name}','${planId}')">Activate</button>` : `<button class="btn btn-warning btn-sm" onclick="doDeactivateDcp('${equipment_name}','${planId}')">Deactivate</button>`}
-            <button class="btn btn-danger btn-sm" onclick="doDeleteDcp('${equipment_name}','${planId}')">Delete</button>
+            ${!isActive
+            ? `<button type="button" class="btn btn-success btn-sm" data-dcp-action="activate" data-equipment-name="${equipmentAttr}" data-plan-id="${planAttr}">Activate</button>`
+            : `<button type="button" class="btn btn-warning btn-sm" data-dcp-action="deactivate" data-equipment-name="${equipmentAttr}" data-plan-id="${planAttr}">Deactivate</button>`}
+            <button type="button" class="btn btn-danger btn-sm" data-dcp-action="delete" data-equipment-name="${equipmentAttr}" data-plan-id="${planAttr}">Delete</button>
           </div>
         </div>
       </div>
     `;
       }).join('');
+    }
+
+    function bindDcpListActions() {
+      const div = document.getElementById('dcpList');
+      if (!div) return;
+      div.addEventListener('click', event => {
+        const button = event.target.closest('[data-dcp-action]');
+        if (!button) return;
+        const equipmentName = button.dataset.equipmentName || '';
+        const planId = button.dataset.planId || '';
+        if (!equipmentName || !planId) return;
+        if (button.dataset.dcpAction === 'activate') doActivateDcp(equipmentName, planId);
+        else if (button.dataset.dcpAction === 'deactivate') doDeactivateDcp(equipmentName, planId);
+        else if (button.dataset.dcpAction === 'delete') doDeleteDcp(equipmentName, planId);
+      });
     }
 
     async function doDefineDcp() {
@@ -2372,7 +2430,15 @@
     }
 
     async function doDeleteDcp(equipment_name, plan_id) {
-      if (!confirm(`Delete plan "${plan_id}"?`)) return;
+      showConfirmModal(
+        `Delete plan "${plan_id}"?`,
+        () => executeDeleteDcp(equipment_name, plan_id),
+        () => showAlert('dcpAlert', 'info', `Delete for plan "${plan_id}" cancelled.`),
+        'Delete'
+      );
+    }
+
+    async function executeDeleteDcp(equipment_name, plan_id) {
       const resp = await apiFetch(`/api/connections/${encodeURIComponent(equipment_name)}/dcps/${encodeURIComponent(plan_id)}`, { method: 'DELETE' });
       if (resp.status === 'ok') {
         if (resp.data?.approval_required && resp.data?.approval_token) {
@@ -2746,6 +2812,7 @@
     // ============================================================
     document.addEventListener('DOMContentLoaded', () => {
       initWebSocket();
+      bindDcpListActions();
       startLivePoll();
 
       // Try to restore connections on load

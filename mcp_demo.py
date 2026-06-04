@@ -16,10 +16,9 @@ from __future__ import annotations
 import asyncio
 import argparse
 import json
-import random
 import sys
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from tools.smoke_dependency_check import MissingSmokeDependenciesError, require_smoke_dependencies
@@ -99,50 +98,92 @@ def _get_nm() -> NotificationManager:
 # Notification simulator background task
 # ---------------------------------------------------------------------------
 
-async def _notification_simulator(nm: NotificationManager) -> None:
-    """Periodically publish simulated notifications every 5 seconds."""
-    from datetime import timedelta
+def _parse_iso_time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
 
+
+def _record_timestamp(record: dict[str, Any]) -> datetime | None:
+    for key in ("equipment_time", "received_at", "timestamp"):
+        parsed = _parse_iso_time(record.get(key))
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _record_key(record: dict[str, Any]) -> str:
+    timestamp = record.get("equipment_time") or record.get("received_at") or record.get("timestamp") or ""
+    name = record.get("parameter_name") or record.get("event_name") or record.get("exception_name") or ""
+    sequence = record.get("sequence") or record.get("sequence_number") or ""
+    return f"{timestamp}|{name}|{sequence}"
+
+
+async def _notification_simulator(nm: NotificationManager, adapter: EdaMcpAdapter) -> None:
+    """Periodically publish simulated notifications every 5 seconds."""
+    equipment_name = "HB-C2W-9000-A"
+    last_seen: dict[str, str] = {}
     while True:
         await asyncio.sleep(5)
         end = datetime.now(UTC)
         start = end - timedelta(seconds=5)
         start_iso = start.isoformat()
         end_iso = end.isoformat()
-        # Always publish a data notification
-        await nm.publish(NotificationPayload(
-            equipment_name="HB-C2W-9000-A",
-            record_class="data",
-            resource_uri="eda://HB-C2W-9000-A/data/current",
-            time_basis="equipment_time",
-            start_time=start_iso,
-            end_time=end_iso,
-            count_hint=4,
-            quality_hints=["simulated"],
-        ))
-        # Occasionally publish an event notification (~40% chance)
-        if random.random() < 0.4:
+        try:
+            data_result = await adapter.eda_query_collected_data(
+                equipment_name=equipment_name,
+                start_time=start_iso,
+                end_time=end_iso,
+                time_basis="equipment_time",
+                limit=20,
+            )
+            data_count = len(data_result.get("records", []))
+        except Exception:
+            data_count = 0
+        if data_count:
             await nm.publish(NotificationPayload(
-                equipment_name="HB-C2W-9000-A",
-                record_class="event",
-                resource_uri="eda://HB-C2W-9000-A/events/current",
+                equipment_name=equipment_name,
+                record_class="data",
+                resource_uri=f"eda://{equipment_name}/data/current",
                 time_basis="equipment_time",
                 start_time=start_iso,
                 end_time=end_iso,
-                count_hint=1,
-                quality_hints=["simulated"],
+                count_hint=data_count,
+                quality_hints=["available"],
             ))
-        # Occasionally publish an exception notification (~25% chance)
-        if random.random() < 0.25:
+
+        for record_class, query, uri_suffix in (
+            ("event", adapter.eda_query_events, "events"),
+            ("exception", adapter.eda_query_exceptions, "exceptions"),
+        ):
+            try:
+                result = await query(equipment_name=equipment_name, time_basis="equipment_time", limit=20)
+            except Exception:
+                continue
+            records = result.get("records", [])
+            if not records:
+                continue
+            latest = records[-1]
+            key = _record_key(latest)
+            if not key or last_seen.get(record_class) == key:
+                continue
+            last_seen[record_class] = key
+            latest_ts = _record_timestamp(latest) or end
             await nm.publish(NotificationPayload(
-                equipment_name="HB-C2W-9000-A",
-                record_class="exception",
-                resource_uri="eda://HB-C2W-9000-A/exceptions/current",
+                equipment_name=equipment_name,
+                record_class=record_class,
+                resource_uri=f"eda://{equipment_name}/{uri_suffix}/current",
                 time_basis="equipment_time",
-                start_time=start_iso,
-                end_time=end_iso,
+                start_time=(latest_ts - timedelta(seconds=60)).isoformat(),
+                end_time=(end + timedelta(seconds=5)).isoformat(),
                 count_hint=1,
-                quality_hints=["simulated"],
+                quality_hints=["available"],
             ))
 
 
@@ -385,8 +426,8 @@ def _bootstrap(config_path: str | None) -> None:
         _nm = notification_manager
         _adapter = EdaMcpAdapter(sdk, config=OPERATOR_CONFIG, notification_manager=notification_manager)
 
-        # Start background notification simulator
-        asyncio.create_task(_notification_simulator(notification_manager))
+        # Start background notification publisher.
+        asyncio.create_task(_notification_simulator(notification_manager, _adapter))
 
         print(f"[mcp_demo] Simulator gRPC running on {grpc_server.endpoint}")
         print("[mcp_demo] SDK connected and collecting data")
@@ -956,6 +997,22 @@ function queryLabelFor(rc) {
   }
 }
 
+function notificationQueryWindow(n) {
+  let start = n.start_time || '';
+  let end = n.end_time || '';
+  if (n.record_class === 'event' || n.record_class === 'exception') {
+    const st = start ? new Date(start) : null;
+    const et = end ? new Date(end) : null;
+    if (st && !Number.isNaN(st.getTime())) {
+      start = new Date(st.getTime() - 60_000).toISOString();
+    }
+    if (et && !Number.isNaN(et.getTime())) {
+      end = new Date(et.getTime() + 10_000).toISOString();
+    }
+  }
+  return { start, end };
+}
+
 function queryFromNotif(n) {
   // Map record_class -> tool name
   const toolMap = {
@@ -969,16 +1026,22 @@ function queryFromNotif(n) {
 
   // Pre-fill equipment_name
   setTimeout(() => {
+    const range = notificationQueryWindow(n);
     const eqEl = document.getElementById('arg-equipment_name');
     if (eqEl) eqEl.value = n.equipment_name || '';
     // Pre-fill time range from notification
     const stEl = document.getElementById('arg-start_time');
-    if (stEl && n.start_time) stEl.value = n.start_time;
+    if (stEl && range.start) stEl.value = range.start;
     const etEl = document.getElementById('arg-end_time');
-    if (etEl && n.end_time) etEl.value = n.end_time;
+    if (etEl && range.end) etEl.value = range.end;
+    const tbEl = document.getElementById('arg-time_basis');
+    if (tbEl && n.time_basis) tbEl.value = n.time_basis;
+    const limitEl = document.getElementById('arg-limit');
+    if (limitEl) limitEl.value = String(Math.max(1, Number(n.count_hint || 0)));
     // Scroll pane to top
     const pane = $('pane');
     if (pane) pane.scrollTop = 0;
+    callTool();
   }, 50);
 }
 
