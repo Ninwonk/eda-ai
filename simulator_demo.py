@@ -17,6 +17,7 @@ from tools.demo_config import (
     resolve_demo_seed,
     resolve_simulator_profile,
 )
+from tools.port_check import PortBinding, ensure_ports_available
 
 _DEFAULT_SIMULATOR_SCENARIO_DIR = Path("simulator/scenarios")
 
@@ -87,6 +88,15 @@ def main() -> None:
     host = str(simulator_cfg.get("host", "127.0.0.1"))
     grpc_port = int(simulator_cfg.get("grpc_port", 50051))
     web_port = int(simulator_cfg.get("web_port", 51080))
+
+    ensure_ports_available(
+        (
+            PortBinding("simulator gRPC", host, grpc_port),
+            PortBinding("simulator web", host, web_port),
+        ),
+        context="simulator demo",
+        config_path=args.config,
+    )
 
     security_profile = resolve_simulator_profile(cfg)
     validation = security_profile.validate()

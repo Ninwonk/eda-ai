@@ -1716,10 +1716,10 @@
         return;
       }
       div.innerHTML = connections.map(c => `
-    <div class="dcp-item" style="margin-bottom:8px">
+      <div class="dcp-item" style="margin-bottom:8px">
       <div class="dcp-info">
         <div class="dcp-name">${c.equipment_name}</div>
-        <div class="dcp-id">Session: ${c.session_id || 'N/A'} &bull; ${c.principal_id || ''}</div>
+        <div class="dcp-id">Session: ${c.session_id || 'N/A'} &bull; ${connectionPrincipal(c)}</div>
       </div>
       ${c.connected ? '<span class="badge badge-active">ACTIVE</span>' : '<span class="badge badge-inactive">INACTIVE</span>'}
     </div>
@@ -2001,6 +2001,10 @@
       }
     }
 
+    function connectionPrincipal(c) {
+      return c.principal_id || c.principal || c.client_id || c.caller_id || 'N/A';
+    }
+
     function showSessionInfo(connections) {
       const card = document.getElementById('sessionInfoCard');
       const grid = document.getElementById('sessionInfoGrid');
@@ -2010,7 +2014,7 @@
       grid.innerHTML = `
     <div class="info-item"><div class="info-label">Equipment</div><div class="info-value">${c.equipment_name}</div></div>
     <div class="info-item"><div class="info-label">Session ID</div><div class="info-value">${c.session_id || 'N/A'}</div></div>
-    <div class="info-item"><div class="info-label">Principal</div><div class="info-value">${c.principal_id}</div></div>
+    <div class="info-item"><div class="info-label">Principal</div><div class="info-value">${connectionPrincipal(c)}</div></div>
     <div class="info-item"><div class="info-label">Transport</div><div class="info-value">${c.transport || 'gRPC'}</div></div>
     <div class="info-item"><div class="info-label">Status</div><div class="info-value">${c.connected ? '<span class="badge badge-active">CONNECTED</span>' : '<span class="badge badge-inactive">DISCONNECTED</span>'}</div></div>
   `;
@@ -2031,7 +2035,7 @@
             <tr>
               <td>${c.equipment_name}</td>
               <td class="time-cell">${c.session_id || '-'}</td>
-              <td>${c.principal_id || '-'}</td>
+              <td>${connectionPrincipal(c)}</td>
               <td>${c.connected ? '<span class="badge badge-active">ACTIVE</span>' : '<span class="badge badge-inactive">INACTIVE</span>'}</td>
             </tr>
           `).join('')}
@@ -2078,8 +2082,10 @@
     // ============================================================
     // Approval Modal
     // ============================================================
-    function showApprovalModal(token, equipmentName, onApprove, onCancel) {
+    function showApprovalModal(token, equipmentName, onApprove, onCancel, message) {
       const modal = document.getElementById('approvalModal');
+      const msg = document.getElementById('approvalModalMsg');
+      msg.textContent = message || 'This DCP write operation requires governance approval. Proceed?';
       modal.style.display = 'flex';
       document.getElementById('approvalApproveBtn').onclick = () => {
         modal.style.display = 'none';
@@ -2089,6 +2095,52 @@
         modal.style.display = 'none';
         onCancel();
       };
+    }
+
+    async function submitDcpApproval(equipmentName, approvalToken) {
+      return apiFetch(
+        `/api/connections/${encodeURIComponent(equipmentName)}/dcps/approve`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ approval_token: approvalToken, approved: true }),
+        }
+      );
+    }
+
+    async function handleDcpApproval(equipmentName, approvalToken, context = {}) {
+      try {
+        const approveResp = await submitDcpApproval(equipmentName, approvalToken);
+        if (approveResp.status !== 'ok') {
+          showAlert('dcpAlert', 'error', approveResp.error?.message || 'Approval execution failed');
+          return;
+        }
+
+        const data = approveResp.data || {};
+        const planLabel = data.plan_name || context.planName || data.plan_id || 'plan';
+        if (data.activation_approval_required && data.activation_approval_token) {
+          showAlert('dcpAlert', 'info', `Plan "${planLabel}" defined. Activation requires approval.`);
+          await refreshDcps();
+          showApprovalModal(
+            data.activation_approval_token,
+            equipmentName,
+            (tok, eqName) => handleDcpApproval(eqName, tok, { action: 'activate', planName: planLabel }),
+            () => showAlert('dcpAlert', 'info', `Activation for plan "${planLabel}" cancelled.`),
+            `Auto-activating plan "${planLabel}" requires governance approval. Proceed?`
+          );
+          return;
+        }
+
+        let resultText;
+        if (context.action === 'delete' || data.deleted) resultText = `plan "${planLabel}" deleted`;
+        else if (context.action === 'deactivate') resultText = `plan "${planLabel}" deactivated`;
+        else if (context.action === 'activate' || data.active) resultText = `plan "${planLabel}" active`;
+        else resultText = `plan "${planLabel}" defined`;
+        showAlert('dcpAlert', 'success', `DCP operation approved and executed: ${resultText}.`);
+        await refreshDcps();
+      } catch (e) {
+        showAlert('dcpAlert', 'error', 'Network error during approval: ' + e.message);
+      }
     }
 
     // ============================================================
@@ -2266,26 +2318,7 @@
             showApprovalModal(
               token,
               equipment_name,
-              async (tok, eqName) => {
-                try {
-                  const approveResp = await apiFetch(
-                    `/api/connections/${encodeURIComponent(eqName)}/dcps/approve`,
-                    {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ approval_token: tok, approved: true }),
-                    }
-                  );
-                  if (approveResp.status === 'ok') {
-                    showAlert('dcpAlert', 'success', `DCP operation approved and executed: plan "${approveResp.data.plan_name || plan_name}" ${approveResp.data.active ? 'active' : 'defined'}.`);
-                    await refreshDcps();
-                  } else {
-                    showAlert('dcpAlert', 'error', approveResp.error?.message || 'Approval execution failed');
-                  }
-                } catch (e) {
-                  showAlert('dcpAlert', 'error', 'Network error during approval: ' + e.message);
-                }
-              },
+              (tok, eqName) => handleDcpApproval(eqName, tok, { action: 'define', planName: plan_name }),
               () => showAlert('dcpAlert', 'info', 'DCP operation cancelled.')
             );
             return;
@@ -2302,21 +2335,60 @@
 
     async function doActivateDcp(equipment_name, plan_id) {
       const resp = await apiFetch(`/api/connections/${encodeURIComponent(equipment_name)}/dcps/${encodeURIComponent(plan_id)}/activate`, { method: 'POST' });
-      if (resp.status === 'ok') await refreshDcps();
-      else alert('Activate failed: ' + (resp.error?.message || 'unknown error'));
+      if (resp.status === 'ok') {
+        if (resp.data?.approval_required && resp.data?.approval_token) {
+          showApprovalModal(
+            resp.data.approval_token,
+            equipment_name,
+            (tok, eqName) => handleDcpApproval(eqName, tok, { action: 'activate', planName: plan_id }),
+            () => showAlert('dcpAlert', 'info', `Activation for plan "${plan_id}" cancelled.`),
+            `Activating plan "${plan_id}" requires governance approval. Proceed?`
+          );
+          return;
+        }
+        showAlert('dcpAlert', 'success', `Plan "${plan_id}" activated.`);
+        await refreshDcps();
+      }
+      else showAlert('dcpAlert', 'error', 'Activate failed: ' + (resp.error?.message || 'unknown error'));
     }
 
     async function doDeactivateDcp(equipment_name, plan_id) {
       const resp = await apiFetch(`/api/connections/${encodeURIComponent(equipment_name)}/dcps/${encodeURIComponent(plan_id)}/deactivate`, { method: 'POST' });
-      if (resp.status === 'ok') await refreshDcps();
-      else alert('Deactivate failed: ' + (resp.error?.message || 'unknown error'));
+      if (resp.status === 'ok') {
+        if (resp.data?.approval_required && resp.data?.approval_token) {
+          showApprovalModal(
+            resp.data.approval_token,
+            equipment_name,
+            (tok, eqName) => handleDcpApproval(eqName, tok, { action: 'deactivate', planName: plan_id }),
+            () => showAlert('dcpAlert', 'info', `Deactivation for plan "${plan_id}" cancelled.`),
+            `Deactivating plan "${plan_id}" requires governance approval. Proceed?`
+          );
+          return;
+        }
+        showAlert('dcpAlert', 'success', `Plan "${plan_id}" deactivated.`);
+        await refreshDcps();
+      }
+      else showAlert('dcpAlert', 'error', 'Deactivate failed: ' + (resp.error?.message || 'unknown error'));
     }
 
     async function doDeleteDcp(equipment_name, plan_id) {
       if (!confirm(`Delete plan "${plan_id}"?`)) return;
       const resp = await apiFetch(`/api/connections/${encodeURIComponent(equipment_name)}/dcps/${encodeURIComponent(plan_id)}`, { method: 'DELETE' });
-      if (resp.status === 'ok') await refreshDcps();
-      else alert('Delete failed: ' + (resp.error?.message || 'unknown error'));
+      if (resp.status === 'ok') {
+        if (resp.data?.approval_required && resp.data?.approval_token) {
+          showApprovalModal(
+            resp.data.approval_token,
+            equipment_name,
+            (tok, eqName) => handleDcpApproval(eqName, tok, { action: 'delete', planName: plan_id }),
+            () => showAlert('dcpAlert', 'info', `Delete for plan "${plan_id}" cancelled.`),
+            `Deleting plan "${plan_id}" requires governance approval. Proceed?`
+          );
+          return;
+        }
+        showAlert('dcpAlert', 'success', `Plan "${plan_id}" deleted.`);
+        await refreshDcps();
+      }
+      else showAlert('dcpAlert', 'error', 'Delete failed: ' + (resp.error?.message || 'unknown error'));
     }
 
     // ============================================================

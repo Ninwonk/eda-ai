@@ -11,6 +11,7 @@ for _p in (_ROOT / "sdks" / "python",):
 
 from tools.smoke_dependency_check import MissingSmokeDependenciesError, require_smoke_dependencies
 from tools.demo_config import DEFAULT_DEMO_CONFIG_PATH, load_demo_config
+from tools.port_check import PortBinding, ensure_ports_available
 from web.server import SdkWebServer
 
 
@@ -72,10 +73,21 @@ def main() -> None:
     port = int(sdk_cfg.get("web_port", 52080))
     grpc_host = str(sdk_cfg.get("grpc_host", "127.0.0.1"))
     grpc_port = int(sdk_cfg.get("grpc_port", 50051))
+    consumer_host = str(sdk_cfg.get("consumer_host", "127.0.0.1"))
+    consumer_port = int(sdk_cfg.get("consumer_port", 50100))
     compatibility_profile = str(sdk_cfg.get("compatibility_profile", "local_dev"))
     if args.smoke:
         _run_smoke(args.config)
         return
+
+    ensure_ports_available(
+        (
+            PortBinding("SDK web", host, port),
+            PortBinding("SDK consumer", consumer_host, consumer_port),
+        ),
+        context="SDK demo",
+        config_path=args.config,
+    )
 
     print(
         "[sdk_demo] configuration: "

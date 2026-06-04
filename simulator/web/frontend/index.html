@@ -1601,6 +1601,12 @@
       return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
+    function fmtValue(value) {
+      if (value === null || value === undefined) return '–';
+      if (typeof value === 'object') return JSON.stringify(value);
+      return String(value);
+    }
+
     // ====================================================================
     // Tab switching
     // ====================================================================
@@ -1698,7 +1704,11 @@
         return '<span style="color:var(--text-dim);font-size:12px">No state machines active</span>';
       }
       const chips = Object.entries(stateMachines).map(([name, state]) => {
-        const stateStr = String(state).toLowerCase();
+        const stateValue = state && typeof state === 'object'
+          ? (state.current_state || state.state || state.value || JSON.stringify(state))
+          : state;
+        const previousState = state && typeof state === 'object' ? state.previous_state : null;
+        const stateStr = String(stateValue).toLowerCase();
         let cls = '';
         if (stateStr.includes('process')) cls = 'processing';
         else if (stateStr.includes('stand')) cls = 'standby';
@@ -1706,7 +1716,8 @@
         else if (stateStr.includes('idle')) cls = 'idle';
         return `<div class="sm-chip">
       <span class="sm-chip-label">${esc(name)}</span>
-      <span class="sm-chip-state ${cls}">${esc(state)}</span>
+      <span class="sm-chip-state ${cls}">${esc(stateValue)}</span>
+      ${previousState ? `<span class="sm-chip-label">prev ${esc(previousState)}</span>` : ''}
     </div>`;
       }).join('');
       return `<div class="sm-chips">${chips}</div>`;
@@ -2398,7 +2409,7 @@
           sections.map(([section, values]) => {
             if (typeof values !== 'object' || values === null) return '';
             const kvRows = Object.entries(values).map(([k, v]) =>
-              `<div class="kv-row"><span class="kv-key" style="font-size:11px">${esc(k)}</span><span class="kv-val" style="font-size:11px;color:var(--accent2)">${esc(String(v))}</span></div>`
+              `<div class="kv-row"><span class="kv-key" style="font-size:11px">${esc(k)}</span><span class="kv-val" style="font-size:11px;color:var(--accent2)">${esc(fmtValue(v))}</span></div>`
             ).join('');
             return `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:10px">
               <div style="font-size:11px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px">${esc(section)}</div>
@@ -2425,7 +2436,7 @@
           const isOk = v === false || v === true;
           const isSafe = v === false;
           const cls = isSafe ? 'badge-green' : (v === true ? 'badge-red' : 'badge-gray');
-          return `<tr><td style="font-size:11px">${esc(k)}</td><td><span class="badge ${cls}">${esc(String(v))}</span></td></tr>`;
+          return `<tr><td style="font-size:11px">${esc(k)}</td><td><span class="badge ${cls}">${esc(fmtValue(v))}</span></td></tr>`;
         }).join('');
         el.innerHTML = `
           <div class="kv-list" style="margin-bottom:10px">
@@ -2456,7 +2467,7 @@
         const color = profileName === 'local_dev' ? 'var(--yellow)' : profileName === 'strict_standard' ? 'var(--green)' : 'var(--accent2)';
         const kvRows = Object.entries(data || {}).map(([k, v]) => {
           if (k === 'profile') return '';
-          return `<div class="kv-row"><span class="kv-key">${esc(k)}</span><span class="kv-val" style="font-size:11px">${esc(String(v))}</span></div>`;
+          return `<div class="kv-row"><span class="kv-key">${esc(k)}</span><span class="kv-val" style="font-size:11px">${esc(fmtValue(v))}</span></div>`;
         }).filter(Boolean).join('');
         el.innerHTML = `
           <div style="font-size:20px;font-weight:700;color:${color};margin-bottom:10px">${esc(profileName)}</div>

@@ -71,6 +71,7 @@ from tools.demo_config import (
     resolve_demo_seed,
     resolve_simulator_profile,
 )
+from tools.port_check import PortBinding, ensure_ports_available
 from tools.alpha_smoke import run_smoke
 
 # ---------------------------------------------------------------------------
@@ -1097,6 +1098,20 @@ def main() -> None:
     if args.smoke:
         _run_smoke(args.config)
         return
+
+    simulator_cfg = cfg.get("simulator", {})
+    if not isinstance(simulator_cfg, dict):
+        simulator_cfg = {}
+    simulator_host = str(simulator_cfg.get("host", "127.0.0.1"))
+    simulator_port = int(simulator_cfg.get("grpc_port", 50051))
+    ensure_ports_available(
+        (
+            PortBinding("simulator gRPC", simulator_host, simulator_port),
+            PortBinding("MCP web", host, port),
+        ),
+        context="MCP demo",
+        config_path=args.config,
+    )
 
     _bootstrap(args.config)
     uvicorn.run(app, host=host, port=port, log_level="warning")
