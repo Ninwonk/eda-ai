@@ -3,7 +3,7 @@
 ## Status
 
 **Alpha candidate.** This repository contains a local, simulator-backed SEMI EDA + SDK + MCP implementation that can validate the core EDA -> SDK -> AI-query loop.
-Alpha version: 0.1.0
+Alpha version: 0.1.1
 
 Alpha is intended for internal engineering validation, demo workflows, and contract hardening. It is not a production deployment baseline and should not be used to claim real equipment interoperability, SEMI certification, or enterprise security readiness.
 
@@ -17,6 +17,10 @@ EDA with AI Alpha is a repeatable local validation package for:
 - web demos for simulator diagnostics, SDK data exploration, and MCP playground validation;
 - explicit documentation of current scope, non-scope, and known limitations.
 
+The current release metadata is sourced from `release-manifest.json`
+(`release_tag=v0.1.1-alpha.1`, `smoke_schema_version=alpha-smoke-v1`,
+`sdk_contract_version=alpha-api-v1`).
+
 ## Scope
 
 | Area | Alpha deliverable |
@@ -26,7 +30,7 @@ EDA with AI Alpha is a repeatable local validation package for:
 | MCP | Read-oriented query tools are stable for alpha. Write/admin tools stay disabled by default or require explicit approval-gated demo configuration. |
 | Web demos | `simulator_demo.py`, `sdk_demo.py`, and `mcp_demo.py` can be started locally and use the same simulator-backed flow. |
 | Tests | Proto generation check, unit/integration/e2e smoke, DCP lifecycle, ACL denial, MCP query path, restart/history checks where supported. |
-| Docs | README and this alpha document state actual maturity without production-ready claims. Design documents remain available as target architecture and historical implementation context. |
+| Docs | `docs/alpha-user-guide.md` is the canonical user path. README and this alpha document state maturity without production-ready claims. Design documents remain available as target architecture and historical implementation context. |
 
 ## Non-Scope
 
@@ -46,7 +50,7 @@ The alpha user-facing surface should stay narrow:
 
 | Classification | Surface |
 |---|---|
-| Stable for alpha | SDK connect/disconnect, default collection startup, history query for data/events/exceptions/notifications, Consumer status, runtime status, MCP read-only query tools, demo startup commands. |
+| Stable for alpha | SDK connect/disconnect, `start_default_collection`, history query for data/events/exceptions/notifications, Consumer status, runtime status, MCP read-only query tools, demo startup commands. |
 | Experimental | Scenario control, runtime recovery, SQLite restart/replay validation, secure profile demos, governed write operations, HTTP MCP deployment hardening. |
 | Internal | Direct generated proto access, simulator internal registries, SecurityAdmin mutation helpers, low-level persistence implementation details. |
 
@@ -93,21 +97,21 @@ Pre-showcase polish that lifts the demo cleanly out of the "Phase 5" framing.
 | E134 `DeactivatePlan` / `DeletePlan` unauthorized response type | Both responses now build `e132_pb2.UnauthorizedOperationType` (matching `DefinePlan` / `ActivatePlan`); `tests/test_integration/test_e134_unauthorized_response.py` enforces this. |
 | Demo UI labelled with the legacy "Phase 5" framing | `mcp_demo.py` reframed as "Alpha MCP Demo — governed query workflow". |
 
-## Remaining `v0.1.0-alpha.1` items
+## Current `v0.1.1-alpha.1` stability items
 
 These are not protocol-correctness blockers; they gate the actual release tag.
 
 | Priority | Item | Required outcome |
 |---|---|---|
-| P2 | Real `alpha-gate` green run on `dev-ning` | Captured CI run is the release evidence for `v0.1.0-alpha.1`. |
-| P2 | Tag `v0.1.0-alpha.1` | Tag the release commit on `dev-ning` after the green CI run. |
-| P2 | E134 unauthorized integration coverage | Add a live-simulator negative ACL test (in addition to the unit-style servicer test) — deferred to `v0.1.1-alpha`. |
+| P1 | Release metadata consistency | `release-manifest.json`, README, ALPHA, `pyproject.toml`, SDK contract constants, smoke report schema, and tag builds agree. |
+| P1 | Demo write governance | MCP demo and SDK Web DCP writes go through `GovernedEdaService` and require scoped approval tokens. |
+| P1 | User-path smoke | Examples smoke and web demo HTTP smoke run in `alpha-gate`. |
 
 ## Known Limitations After Alpha
 
 These do not block the alpha cut but should not be misread as production behavior.
 
-- `Phase1` naming still appears in some internal default identifiers (e.g. `E132InterfaceDiscoveryServicer` `"phase1-default"`, `standard_version="Phase1"`, the internal `start_phase1_default_collection` entry point). Public docs and demos use the `start_default_collection` / `stop_default_collection` aliases; the legacy names remain for backward compatibility and will be removed in a later milestone.
+- `Phase1` naming still appears in internal compatibility identifiers (e.g. simulator class names and the backward-compatible `start_phase1_default_collection` entry point). Public docs and demos use `start_default_collection` / `stop_default_collection`; the legacy names remain for backward compatibility.
 - mTLS, formal SEMI conformance, real-equipment interop, and enterprise credential vault integrations remain non-goals for the 0.1.x alpha series.
 - Examples and the bootstrap script are covered by CI smoke (`test_tls_smoke_demo.py`, `test_simulator_demo_bootstrap.py`, alpha-gate workflow), but external-user reproduction has not yet been collected in writing.
 
@@ -136,7 +140,9 @@ Expected report shape:
 ```json
 {
   "status": "pass",
-  "version": "0.1.0",
+  "version": "0.1.1",
+  "schema_version": "alpha-smoke-v1",
+  "release_tag": "v0.1.1-alpha.1",
   "profile": "local_dev",
   "records": {
     "data": 10,
@@ -184,7 +190,7 @@ uv run python -m mcp_server.stdio_server
 
 ## Alpha Acceptance Gate
 
-`v0.1.0-alpha.1` will not be tagged until these checks pass locally and in
+`v0.1.1-alpha.1` will not be tagged until these checks pass locally and in
 `.github/workflows/alpha-gate.yml`:
 
 ```powershell
@@ -193,13 +199,14 @@ uv run python tools/generate_proto.py
 uv run pytest
 uv run python tools/alpha_smoke.py --config config/local_dev.yaml
 uv run python tools/alpha_smoke.py --config config/simulator_tls_demo.yaml
+uv run python tools/web_demo_smoke.py --config config/local_dev.yaml
 uv run python tools/validate_alpha_gate.py
 ```
 
 Additional gate checks:
 
 - Generated proto outputs match source proto files (CI `generated diff` step).
-- README, `ALPHA.md`, and `pyproject.toml` agree on version and maturity status.
+- `release-manifest.json`, README, `ALPHA.md`, `pyproject.toml`, SDK contract constants, smoke schema metadata, and tag builds agree.
 - Write/admin MCP tools are disabled by default or approval-gated in demo profiles.
 - Closed P0 hardening tests pass: session close, password rotation, parameter values, secure discovery, alpha smoke report.
 - SQLite-backed SDK history remains queryable after SDK restart.
@@ -235,12 +242,16 @@ External-tester usability: `tools/bootstrap_alpha_demo.py`, `examples/`,
 `docs/troubleshooting.md`, demo UI "Alpha readiness" panel. All landed on the release
 branch.
 
-### Next-up `v0.1.1-alpha` stability patch
+### Current `v0.1.1-alpha.1` / `v0.1.2-alpha` stabilization
 
-Targeted bug-fix release after `v0.1.0-alpha.1` ships. See
-[docs/roadmap.md → v0.1.1-alpha](docs/roadmap.md#v011-alpha--stability-patch) for the
-working list (live-simulator E134 unauthorized test, examples-in-CI smoke, Phase1
-naming cleanup, release artifact consistency, smoke report schema freeze).
+Release metadata consistency, canonical alpha user guide, examples/web smoke,
+approval-gated demo writes, demo-only credential warning, configurable SDK demo DB,
+and Phase1/Phase5 public wording cleanup.
+
+### `v0.2.0-alpha` architecture cleanup
+
+SDK manager boundaries, public/experimental/internal API documentation, raw mutation
+containment to SDK internals, and observable fallback signals.
 
 ### Milestone D — `v0.3.0-beta-candidate`
 

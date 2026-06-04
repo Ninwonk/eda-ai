@@ -58,6 +58,7 @@ from pydantic import BaseModel
 from eda_sdk.service import EdaService
 from mcp_server.adapter import EdaMcpAdapter, McpAdapterError
 from mcp_server.config import OPERATOR_CONFIG
+from mcp_server.identity import anonymous_identity
 from mcp_server.notification_manager import NotificationManager, NotificationPayload
 from mcp_server.stdio_server import TOOL_DESCRIPTIONS, TOOL_SCHEMAS
 from simulator import Phase1Simulator
@@ -172,13 +173,13 @@ async def list_tools() -> dict[str, Any]:
 @app.post("/api/tools/call")
 async def call_tool(req: ToolCallRequest) -> dict[str, Any]:
     adapter = _get_adapter()
-    registry = adapter.tool_registry()
-    if req.name not in registry:
-        raise HTTPException(status_code=404, detail=f"unknown tool: {req.name}")
+    identity = anonymous_identity(req.name)
     try:
-        result = await registry[req.name](**req.arguments)
+        result = await adapter.call_tool_with_audit(req.name, identity=identity, **req.arguments)
         return {"result": result, "isError": False}
     except McpAdapterError as exc:
+        if exc.kind == "unknown_tool":
+            raise HTTPException(status_code=404, detail=f"unknown tool: {req.name}") from exc
         return {"result": None, "isError": True, "error": str(exc)}
     except Exception as exc:
         return {"result": None, "isError": True, "error": f"{type(exc).__name__}: {exc}"}
@@ -277,21 +278,11 @@ async def phase5_status() -> dict[str, Any]:
     loop = _loop
     if loop is None:
         return {"error": "event loop not ready"}
-    result_holder: list[dict] = []
-    done = threading.Event()
-
-    def _do_readiness() -> None:
-        import asyncio as _asyncio
-        future = _asyncio.run_coroutine_threadsafe(adapter.readiness(), loop)
-        try:
-            result_holder.append(future.result(timeout=5))
-        except Exception as exc:
-            result_holder.append({"error": str(exc)})
-        done.set()
-
-    loop.call_soon_threadsafe(_do_readiness)
-    done.wait(timeout=8)
-    readiness = result_holder[0] if result_holder else {}
+    future = asyncio.run_coroutine_threadsafe(adapter.readiness(), loop)
+    try:
+        readiness = future.result(timeout=5)
+    except Exception as exc:
+        readiness = {"error": str(exc)}
     schema = adapter.tool_schema_snapshot()
     tools = schema.get("tools", {})
     op_class_counts: dict[str, int] = {}
@@ -386,7 +377,7 @@ def _bootstrap(config_path: str | None) -> None:
             e132_endpoint=grpc_server.endpoint,
             e134_endpoint=grpc_server.endpoint,
         )
-        await sdk.start_phase1_default_collection(sampling_interval_seconds=1.0)
+        await sdk.start_default_collection(sampling_interval_seconds=1.0)
 
         # Phase 4: create NotificationManager and wire it to the adapter
         notification_manager = NotificationManager(min_coalesce_interval=0.5)

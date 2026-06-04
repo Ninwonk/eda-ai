@@ -560,6 +560,24 @@ class GovernedEdaService:
             risk["parameter_count"] = len(args.get("parameters") or [])
         return risk
 
+    def issue_approval_token(
+        self,
+        operation: str,
+        equipment_name: str | None,
+        args: dict[str, Any],
+        *,
+        caller: CallerIdentity | None = None,
+        ttl_seconds: float = 300.0,
+        execution_count: int = 1,
+    ) -> ApprovalToken:
+        issuer = getattr(self._approval_provider, "issue", None)
+        if issuer is None:
+            raise EdaGovernanceConfigurationError(
+                "approval_provider with issue() is required to create approval tokens"
+            )
+        request = self._request(operation, equipment_name, args, caller)
+        return issuer(request, ttl_seconds=ttl_seconds, execution_count=execution_count)
+
     async def _call(
         self,
         operation: str,
@@ -1204,9 +1222,19 @@ class GovernedEdaService:
     # ------------------------------------------------------------------
 
     async def get_parameters(
-        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+        self,
+        equipment_name: str | None = None,
+        locator: str | None = None,
+        *,
+        caller: CallerIdentity | None = None,
     ) -> Any:
-        return await self._call("get_parameters", equipment_name, {}, lambda: self._sdk.get_parameters(equipment_name), caller=caller)
+        return await self._call(
+            "get_parameters",
+            equipment_name,
+            {"locator": locator},
+            lambda: self._sdk.get_parameters(equipment_name, locator=locator),
+            caller=caller,
+        )
 
     async def get_state_machines(
         self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
@@ -1214,14 +1242,34 @@ class GovernedEdaService:
         return await self._call("get_state_machines", equipment_name, {}, lambda: self._sdk.get_state_machines(equipment_name), caller=caller)
 
     async def get_events(
-        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+        self,
+        equipment_name: str | None = None,
+        locator: str | None = None,
+        *,
+        caller: CallerIdentity | None = None,
     ) -> Any:
-        return await self._call("get_events", equipment_name, {}, lambda: self._sdk.get_events(equipment_name), caller=caller)
+        return await self._call(
+            "get_events",
+            equipment_name,
+            {"locator": locator},
+            lambda: self._sdk.get_events(equipment_name, locator=locator),
+            caller=caller,
+        )
 
     async def get_exceptions(
-        self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
+        self,
+        equipment_name: str | None = None,
+        locator: str | None = None,
+        *,
+        caller: CallerIdentity | None = None,
     ) -> Any:
-        return await self._call("get_exceptions", equipment_name, {}, lambda: self._sdk.get_exceptions(equipment_name), caller=caller)
+        return await self._call(
+            "get_exceptions",
+            equipment_name,
+            {"locator": locator},
+            lambda: self._sdk.get_exceptions(equipment_name, locator=locator),
+            caller=caller,
+        )
 
     # ------------------------------------------------------------------
     # Equipment identity & security pass-throughs

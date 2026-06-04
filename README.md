@@ -9,7 +9,7 @@ Simulator -> Python SDK -> Governed SDK facade -> MCP adapter / demo clients
 ## Current State
 
 **Status:** Alpha candidate for internal, local, simulator-driven validation.
-Alpha version: 0.1.0
+Alpha version: 0.1.1
 
 The repository is no longer an empty scaffold: it can run a useful end-to-end EDA simulator, Python SDK, and MCP/Web query path. It should not yet be described as production-grade, production-ready, formally SEMI-conformant, or ready for real equipment deployment.
 
@@ -22,7 +22,9 @@ The repository is no longer an empty scaffold: it can run a useful end-to-end ED
 | Shared SDK contract | Provides JSON fixtures and contract direction for future SDK implementations, but C# and C++ SDKs are not alpha deliverables. |
 | Tests | Covers the main simulator -> SDK -> MCP demo loop, representative security/governance paths, and the closed P0 hardening items (session close metadata, password rotation routing, parameter value parsing, secure discovery flag, alpha smoke report). A short list of remaining release-hygiene blockers is tracked in [ALPHA.md](ALPHA.md). |
 
-See [ALPHA.md](ALPHA.md) for the alpha scope, non-scope, acceptance checks, known limitations, and next hardening priorities.
+See [docs/alpha-user-guide.md](docs/alpha-user-guide.md) for the current demo path
+and [ALPHA.md](ALPHA.md) for scope, non-scope, acceptance checks, known limitations,
+and next hardening priorities.
 
 ## Architecture
 
@@ -71,7 +73,8 @@ eda-ai-project/
 ├── protos/                 # SEMI EDA proto definitions + generated Python stubs
 ├── pdfs/                   # SEMI standard reference PDFs
 ├── docs/                   # Current architecture, contracts, and roadmap docs
-│   ├── roadmap.md          # Post-alpha roadmap (release-freeze flow, v0.1.1-alpha, Milestone D/E)
+│   ├── alpha-user-guide.md # Canonical local alpha demo path
+│   ├── roadmap.md          # Post-alpha roadmap and milestone scope
 │   └── history/            # Historical phase validation plans + archived module phase notes
 ├── simulator/              # Python EDA server simulator
 │   ├── services/           # E125/E132/E134 gRPC servicers + gRPC runtime
@@ -126,6 +129,8 @@ uv run python mcp_demo.py --config config/local_dev.yaml --smoke # smoke-only CL
 uv run python simulator_demo.py --config config/simulator_extended.yaml # Alternate port profile
 ```
 
+The canonical step-by-step path is [docs/alpha-user-guide.md](docs/alpha-user-guide.md).
+
 ### Demo configuration
 
 All three demos load configuration from `config/*.yaml`:
@@ -138,16 +143,17 @@ Each demo bootstraps an in-process simulator and exposes a web frontend for live
 
 ## Release Status
 
-`dev-ning` is the `v0.1.0-alpha.1` release branch. The protocol-correctness P0 items,
-showcase-polish items, Milestone B silent-failure patches, and Milestone C usability
-items are all closed on this branch (see [ALPHA.md](ALPHA.md) for closure evidence per
-item). What remains for the tag itself:
+The current alpha release metadata is sourced from `release-manifest.json`:
+`project_version=0.1.1`, `release_tag=v0.1.1-alpha.1`,
+`smoke_schema_version=alpha-smoke-v1`, and `sdk_contract_version=alpha-api-v1`.
+The alpha gate checks README, ALPHA, `pyproject.toml`, SDK contract constants,
+smoke schema metadata, and tag builds against that manifest.
 
 | Priority | Work | Success standard |
 |---|---|---|
-| P2 | Real CI evidence of `alpha-gate` green on `dev-ning` | A successful `alpha-gate.yml` run is the gate for the actual `v0.1.0-alpha.1` tag. |
-| P2 | Tag `v0.1.0-alpha.1` | Tag the release commit on `dev-ning` after the green CI run. |
-| P2 | Internal user dry-run | Two or three internal users walk through the quickstart from cold and report failures. |
+| P1 | Manifest-aligned alpha gate | CI rejects version, contract, smoke schema, or tag/ref drift. |
+| P1 | User-path smoke evidence | CI runs alpha smoke, examples smoke, and web demo HTTP smoke. |
+| P2 | Internal user dry-run | Two or three internal users walk through the user guide from cold and report failures. |
 
 ### Milestone roadmap (post-alpha)
 
@@ -155,15 +161,16 @@ Full detail in [docs/roadmap.md](docs/roadmap.md):
 
 | Milestone | Target | Theme |
 |---|---|---|
-| A | `v0.1.0-alpha.1` | Release freeze. CI green + tag + internal dry-run. |
-| (patch) | `v0.1.1-alpha` | Stability patch driven by internal-user feedback. Live-simulator E134 unauthorized test, examples-in-CI smoke, Phase1 naming cleanup, release artifact consistency, smoke report schema freeze. |
-| D | `v0.3.0-beta-candidate` | Real-equipment compatibility profile, SDK packaging, governance operational boundary, data durability contract. |
+| Stabilization | `v0.1.1-alpha.1` / `v0.1.2-alpha` | Release metadata consistency, examples/web smoke, approval-gated demo writes, alpha user guide. |
+| Architecture | `v0.2.0-alpha` | SDK manager boundaries, public/internal API classification, observable fallback signals. |
+| Beta candidate | `v0.3.0-beta-candidate` | Real-equipment compatibility profile, SDK packaging, governance operational boundary, data durability contract. |
 | E | Agent layer | Read-only RCA, alarm summarisation, parameter trend explanation, approval-gated DCP adjustment — not before Milestone D. |
 
 ## Documentation Map
 
 | Document | Purpose |
 |---|---|
+| [docs/alpha-user-guide.md](docs/alpha-user-guide.md) | Canonical local alpha install, demo, smoke, and governance path |
 | [ALPHA.md](ALPHA.md) | Current alpha scope, non-scope, quickstart, acceptance checks, known limitations, and hardening roadmap |
 | [docs/roadmap.md](docs/roadmap.md) | Post-alpha roadmap: release-freeze flow, `v0.1.1-alpha` patch scope, beta candidate, agent layer |
 | [docs/00-overview.md](docs/00-overview.md) | Current positioning, standards overview, project structure, and roadmap |

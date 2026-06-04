@@ -281,21 +281,55 @@ def _plan_projection_to_dict(pp: PlanStateProjection) -> dict[str, Any]:
 
 
 class DcpController:
-    def __init__(self, get_sdk: Any, governed_service: Any = None) -> None:
+    def __init__(self, get_sdk: Any, get_governed: Any | None = None) -> None:
         self._get_sdk = get_sdk
-        self._governed_service = governed_service
+        self._get_governed = get_governed
         self._pending_approvals: dict[str, dict[str, Any]] = {}
 
     def set_governed_service(self, governed_service: Any) -> None:
-        self._governed_service = governed_service
+        self._get_governed = lambda: governed_service
 
     def _require_sdk(self, request_id: str | None = None) -> tuple[Any | None, dict[str, Any] | None]:
         sdk = self._get_sdk()
         if sdk is None:
             return None, make_error("NOT_CONNECTED", "No active SDK instance", request_id)
-        # Use governed service if available, otherwise fall back to raw sdk
-        svc = self._governed_service if self._governed_service is not None else sdk
-        return svc, None
+        return sdk, None
+
+    def _require_governed(self, request_id: str | None = None) -> tuple[Any | None, dict[str, Any] | None]:
+        governed = self._get_governed() if self._get_governed is not None else None
+        if governed is None:
+            return None, make_error(
+                "GOVERNANCE_UNAVAILABLE",
+                "DCP write operations require GovernedEdaService",
+                request_id,
+            )
+        return governed, None
+
+    @staticmethod
+    def _define_plan_args(
+        plan_name: str,
+        parameters: list[str],
+        sampling_interval_seconds: float,
+        events: list[str],
+        exceptions: list[str],
+    ) -> dict[str, Any]:
+        return {
+            "plan_name": plan_name,
+            "parameters": list(parameters),
+            "sampling_interval_seconds": sampling_interval_seconds or 1.0,
+            "events": list(events),
+            "exceptions": list(exceptions),
+        }
+
+    def _issue_approval_token(
+        self,
+        svc: Any,
+        operation: str,
+        equipment_name: str,
+        args: dict[str, Any],
+    ) -> str:
+        token = svc.issue_approval_token(operation, equipment_name, args)
+        return token.approval_id
 
     async def list_dcps(self, equipment_name: str, request_id: str | None = None) -> dict[str, Any]:
         sdk, err = self._require_sdk(request_id)
@@ -303,8 +337,8 @@ class DcpController:
             return err
         assert sdk is not None
         try:
-            defined = await sdk.list_defined_plans()
-            active = await sdk.list_active_plans()
+            defined = await sdk.list_defined_plans(equipment_name)
+            active = await sdk.list_active_plans(equipment_name)
             return make_ok({"defined": defined, "active": active}, request_id)
         except Exception as exc:
             logger.exception("list_dcps failed")
@@ -323,10 +357,17 @@ class DcpController:
     ) -> dict[str, Any]:
         events = events or []
         exceptions = exceptions or []
-        sdk, err = self._require_sdk(request_id)
+        sdk, err = self._require_governed(request_id)
         if err:
             return err
         assert sdk is not None
+        define_args = self._define_plan_args(
+            plan_name,
+            parameters,
+            sampling_interval_seconds,
+            events,
+            exceptions,
+        )
         try:
             plan_or_approval = await sdk.define_plan(
                 plan_name=plan_name,
@@ -337,7 +378,7 @@ class DcpController:
                 equipment_name=equipment_name,
             )
             if isinstance(plan_or_approval, ApprovalRequired):
-                token = str(uuid.uuid4())
+                token = self._issue_approval_token(sdk, "define_plan", equipment_name, define_args)
                 self._pending_approvals[token] = {
                     "operation": "define_plan",
                     "equipment_name": equipment_name,
@@ -385,9 +426,14 @@ class DcpController:
                 "active": False,
             }
             if auto_activate and plan_id_val:
-                activate_result = await sdk.activate_plan(plan_id_val)
+                activate_result = await sdk.activate_plan(equipment_name, plan_id_val)
                 if isinstance(activate_result, ApprovalRequired):
-                    token = str(uuid.uuid4())
+                    token = self._issue_approval_token(
+                        sdk,
+                        "activate_plan",
+                        equipment_name,
+                        {"plan_id": plan_id_val},
+                    )
                     self._pending_approvals[token] = {
                         "operation": "activate_plan",
                         "equipment_name": equipment_name,
@@ -409,8 +455,8 @@ class DcpController:
             return err
         assert sdk is not None
         try:
-            plan = await sdk.get_plan_definition(plan_id)
-            active_plans = await sdk.list_active_plans()
+            plan = await sdk.get_plan_definition(equipment_name, plan_id)
+            active_plans = await sdk.list_active_plans(equipment_name)
             return make_ok(
                 {
                     "plan_id": plan.plan_id,
@@ -427,14 +473,19 @@ class DcpController:
             return make_error("GET_DCP_FAILED", _friendly_error(exc), request_id)
 
     async def activate_dcp(self, equipment_name: str, plan_id: str, request_id: str | None = None) -> dict[str, Any]:
-        sdk, err = self._require_sdk(request_id)
+        sdk, err = self._require_governed(request_id)
         if err:
             return err
         assert sdk is not None
         try:
-            result_or_approval = await sdk.activate_plan(plan_id)
+            result_or_approval = await sdk.activate_plan(equipment_name, plan_id)
             if isinstance(result_or_approval, ApprovalRequired):
-                token = str(uuid.uuid4())
+                token = self._issue_approval_token(
+                    sdk,
+                    "activate_plan",
+                    equipment_name,
+                    {"plan_id": plan_id},
+                )
                 self._pending_approvals[token] = {
                     "operation": "activate_plan",
                     "equipment_name": equipment_name,
@@ -466,14 +517,19 @@ class DcpController:
     async def deactivate_dcp(
         self, equipment_name: str, plan_id: str, request_id: str | None = None
     ) -> dict[str, Any]:
-        sdk, err = self._require_sdk(request_id)
+        sdk, err = self._require_governed(request_id)
         if err:
             return err
         assert sdk is not None
         try:
-            result_or_approval = await sdk.deactivate_plan(plan_id)
+            result_or_approval = await sdk.deactivate_plan(equipment_name, plan_id)
             if isinstance(result_or_approval, ApprovalRequired):
-                token = str(uuid.uuid4())
+                token = self._issue_approval_token(
+                    sdk,
+                    "deactivate_plan",
+                    equipment_name,
+                    {"plan_id": plan_id},
+                )
                 self._pending_approvals[token] = {
                     "operation": "deactivate_plan",
                     "equipment_name": equipment_name,
@@ -494,14 +550,19 @@ class DcpController:
             return make_error("DEACTIVATE_DCP_FAILED", _friendly_error(exc), request_id)
 
     async def delete_dcp(self, equipment_name: str, plan_id: str, request_id: str | None = None) -> dict[str, Any]:
-        sdk, err = self._require_sdk(request_id)
+        sdk, err = self._require_governed(request_id)
         if err:
             return err
         assert sdk is not None
         try:
-            result_or_approval = await sdk.delete_plan(plan_id)
+            result_or_approval = await sdk.delete_plan(equipment_name, plan_id)
             if isinstance(result_or_approval, ApprovalRequired):
-                token = str(uuid.uuid4())
+                token = self._issue_approval_token(
+                    sdk,
+                    "delete_plan",
+                    equipment_name,
+                    {"plan_id": plan_id},
+                )
                 self._pending_approvals[token] = {
                     "operation": "delete_plan",
                     "equipment_name": equipment_name,
@@ -534,20 +595,22 @@ class DcpController:
         if not approved:
             return make_ok({"approved": False, "message": "Operation cancelled by user"}, request_id)
 
-        sdk_raw = self._get_sdk()
-        if sdk_raw is None:
-            return make_error("NOT_CONNECTED", "No active SDK instance", request_id)
+        svc, err = self._require_governed(request_id)
+        if err:
+            return err
+        assert svc is not None
 
         operation = pending.get("operation", "")
         try:
             if operation == "define_plan":
-                plan = await sdk_raw.define_plan(
+                plan = await svc.define_plan(
                     plan_name=pending["plan_name"],
                     parameters=tuple(pending["parameters"]),
                     sampling_interval_seconds=pending["sampling_interval_seconds"],
                     events=tuple(pending.get("events", []) or []),
                     exceptions=tuple(pending.get("exceptions", []) or []),
                     equipment_name=pending.get("equipment_name"),
+                    approval_token=approval_token,
                 )
                 plan_id_val = plan if isinstance(plan, str) else plan.plan_id
                 plan_name_val = pending["plan_name"] if isinstance(plan, str) else plan.plan_name
@@ -558,17 +621,45 @@ class DcpController:
                     "active": False,
                 }
                 if pending.get("auto_activate") and plan_id_val:
-                    await sdk_raw.activate_plan(plan_id_val)
-                    result["active"] = True
+                    activation = await svc.activate_plan(pending["equipment_name"], plan_id_val)
+                    if isinstance(activation, ApprovalRequired):
+                        token = self._issue_approval_token(
+                            svc,
+                            "activate_plan",
+                            pending["equipment_name"],
+                            {"plan_id": plan_id_val},
+                        )
+                        self._pending_approvals[token] = {
+                            "operation": "activate_plan",
+                            "equipment_name": pending["equipment_name"],
+                            "plan_id": plan_id_val,
+                            "correlation_id": activation.correlation_id,
+                        }
+                        result["activation_approval_required"] = True
+                        result["activation_approval_token"] = token
+                    else:
+                        result["active"] = True
                 return make_ok(result, request_id)
             elif operation == "activate_plan":
-                plan = await sdk_raw.activate_plan(pending["plan_id"])
+                plan = await svc.activate_plan(
+                    pending["equipment_name"],
+                    pending["plan_id"],
+                    approval_token=approval_token,
+                )
                 return make_ok({"approved": True, "plan_id": plan.plan_id, "active": True}, request_id)
             elif operation == "deactivate_plan":
-                await sdk_raw.deactivate_plan(pending["plan_id"])
+                await svc.deactivate_plan(
+                    pending["equipment_name"],
+                    pending["plan_id"],
+                    approval_token=approval_token,
+                )
                 return make_ok({"approved": True, "plan_id": pending["plan_id"], "active": False}, request_id)
             elif operation == "delete_plan":
-                await sdk_raw.delete_plan(pending["plan_id"])
+                await svc.delete_plan(
+                    pending["equipment_name"],
+                    pending["plan_id"],
+                    approval_token=approval_token,
+                )
                 return make_ok({"approved": True, "plan_id": pending["plan_id"], "deleted": True}, request_id)
             else:
                 return make_error("UNKNOWN_OPERATION", f"Unknown pending operation: {operation}", request_id)

@@ -475,7 +475,7 @@ async def run_stdio() -> None:
     grpc_server = Phase1GrpcServer(simulator)
     grpc_server.start()
     sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
-    await sdk.start_phase1_default_collection(sampling_interval_seconds=1.0)
+    await sdk.start_default_collection(sampling_interval_seconds=1.0)
 
     if _GOVERNANCE_AVAILABLE:
         policy = GovernancePolicy(

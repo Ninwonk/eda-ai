@@ -17,6 +17,7 @@ from mcp_server.config import (
     TransportConfig,
 )
 from mcp_server.http_server import _build_http_app
+from eda_sdk.version import SDK_CONTRACT_VERSION
 
 
 def _mock_sdk() -> MagicMock:
@@ -79,14 +80,25 @@ def test_readiness_metrics_and_schema_endpoints() -> None:
     adapter = EdaMcpAdapter(_mock_sdk(), config=config)
     app = _build_http_app(adapter, config)
     client = TestClient(app)
+    headers = {"authorization": "Bearer test-token"}
 
-    assert client.get("/readiness").status_code == 200
-    metrics = client.get("/metrics").json()
+    assert client.get("/readiness", headers=headers).status_code == 200
+    metrics = client.get("/metrics", headers=headers).json()
     assert metrics["compatibility_profile"] == "strict_standard"
-    schema = client.get("/mcp/tools/schema").json()
-    assert schema["schema_version"] == "phase5.1"
+    schema = client.get("/mcp/tools/schema", headers=headers).json()
+    assert schema["schema_version"] == SDK_CONTRACT_VERSION
     assert "eda_query_collected_data" in schema["tools"]
     assert schema["tools"]["eda_query_collected_data"]["operation_class"] == "read_query"
+
+
+def test_diagnostics_require_auth_in_production() -> None:
+    config = _production_config()
+    adapter = EdaMcpAdapter(_mock_sdk(), config=config)
+    client = TestClient(_build_http_app(adapter, config))
+
+    assert client.get("/metrics").status_code == 401
+    assert client.get("/mcp/tools/schema").status_code == 401
+    assert client.get("/mcp/audit").status_code == 401
 
 
 def test_mcp_call_requires_auth_in_production() -> None:
@@ -119,7 +131,7 @@ def test_audit_redacts_sensitive_arguments() -> None:
         },
         headers={"authorization": "Bearer test-token"},
     )
-    audit = client.get("/mcp/audit").json()["events"][0]
+    audit = client.get("/mcp/audit", headers={"authorization": "Bearer test-token"}).json()["events"][0]
     assert audit["details"]["arguments"]["password"] == "<redacted>"
     assert "super-secret" not in str(audit)
 

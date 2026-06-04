@@ -34,6 +34,11 @@ jobs:
       - name: Run test suite
         run: uv run pytest
 
+      - name: Run examples smoke
+        run: |
+          uv run python examples/basic_sdk_query.py
+          uv run python examples/mcp_query_demo.py
+
       - name: Run alpha smoke
         run: uv run python tools/alpha_smoke.py --config config/local_dev.yaml --report-json /tmp/alpha-smoke-local.json
 
@@ -41,10 +46,16 @@ jobs:
         run: uv run python tools/generate_demo_certs.py
 
       - name: Run TLS example smoke
+        run: uv run python examples/tls_smoke_demo.py
+
+      - name: Run TLS example pytest coverage
         run: uv run pytest tests/test_integration/test_tls_smoke_demo.py -v
 
       - name: Run alpha smoke (TLS profile)
         run: uv run python tools/alpha_smoke.py --config config/simulator_tls_demo.yaml --report-json /tmp/alpha-smoke-tls.json
+
+      - name: Run web demo HTTP smoke
+        run: uv run python tools/web_demo_smoke.py --config config/local_dev.yaml --report-json /tmp/web-demo-smoke.json
 
       - name: Validate alpha smoke evidence
         run: |
@@ -74,3 +85,13 @@ jobs:
 
       - name: Validate alpha gate metadata
         run: uv run python tools/validate_alpha_gate.py
+
+      - name: Upload alpha smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: alpha-smoke-evidence
+          path: |
+            /tmp/alpha-smoke-local.json
+            /tmp/alpha-smoke-tls.json
+            /tmp/web-demo-smoke.json

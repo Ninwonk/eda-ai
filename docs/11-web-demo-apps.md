@@ -1,5 +1,9 @@
 # Part 11 - Demo Web Applications
 
+> Current user workflow lives in [alpha-user-guide.md](alpha-user-guide.md).
+> This file is retained as design history and target context; older sections may
+> describe an earlier two-demo design rather than the current three-demo alpha path.
+
 > **Document set navigation:**
 > - [00-overview.md](00-overview.md) - Background, Standards, Cross-Cutting Concerns, Project Structure, Milestones
 > - [01-eda-server-simulator.md](01-eda-server-simulator.md) - Part 1: EDA Server Simulator
@@ -16,7 +20,7 @@
 
 ## 13.1 Objective
 
-This document defines two demo web applications used to demonstrate and inspect the Phase 1 simulator-to-SDK loop:
+This document originally defined two demo web applications used to demonstrate and inspect the simulator-to-SDK loop:
 
 - **Simulator Web App**: a simulator-side diagnostics UI that displays the current equipment model, current parameter values, and the events/exceptions generated during the current simulator run.
 - **SDK Web App**: an SDK-side operator/demo UI that connects to a simulator gRPC endpoint by IP and port, performs EDA operations through the SDK, sends DCPs, receives and displays DCRs, keeps parameter/event/exception history in memory, and supports history queries.

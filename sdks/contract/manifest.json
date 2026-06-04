@@ -7,5 +7,9 @@
     "replay"
   ],
   "fixture_version": "2026-05-20.phase5",
-  "generated_at": "2026-05-20T00:00:00+00:00"
+  "generated_at": "2026-05-20T00:00:00+00:00",
+  "project_version": "0.1.1",
+  "release_tag": "v0.1.1-alpha.1",
+  "sdk_contract_version": "alpha-api-v1",
+  "smoke_schema_version": "alpha-smoke-v1"
 }

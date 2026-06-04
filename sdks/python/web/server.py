@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import threading
 import uuid
 from pathlib import Path
@@ -15,7 +16,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME
-from eda_sdk.governance.governed_service import GovernedEdaService, GovernancePolicy
+from eda_sdk.governance.governed_service import (
+    CallerIdentity,
+    GovernedEdaService,
+    GovernancePolicy,
+    InMemoryApprovalProvider,
+)
 from eda_sdk.service import EdaService
 from eda_sdk.store.sqlite_persistence import SqliteSdkPersistence
 
@@ -35,6 +41,7 @@ class _SdkRegistry:
 
     def __init__(self) -> None:
         self._sdk: EdaService | None = None
+        self._governed: GovernedEdaService | None = None
         self._endpoint: str | None = None
         self._compatibility_profile: str = "local_dev"
         self._lock = threading.Lock()
@@ -47,7 +54,16 @@ class _SdkRegistry:
                         self._sdk.close()
                     except Exception:
                         pass
-                self._sdk = EdaService(e132_endpoint=endpoint, store=SqliteSdkPersistence(db_path="sdk_demo.db"))
+                self._sdk = EdaService(
+                    e132_endpoint=endpoint,
+                    store=SqliteSdkPersistence(db_path=str(_sdk_demo_db_path())),
+                )
+                self._governed = GovernedEdaService(
+                    self._sdk,
+                    GovernancePolicy(require_approval_for_dcp_write=True),
+                    approval_provider=InMemoryApprovalProvider(),
+                    caller=CallerIdentity(caller_id="sdk-web-demo", caller_type="web_demo"),
+                )
                 self._endpoint = endpoint
         return self._sdk
 
@@ -69,6 +85,9 @@ class _SdkRegistry:
     def get(self) -> EdaService | None:
         return self._sdk
 
+    def get_governed(self) -> GovernedEdaService | None:
+        return self._governed
+
     def close(self) -> None:
         with self._lock:
             if self._sdk is not None:
@@ -77,10 +96,20 @@ class _SdkRegistry:
                 except Exception:
                     pass
                 self._sdk = None
+                self._governed = None
                 self._endpoint = None
 
 
 _sdk_registry = _SdkRegistry()
+
+
+def _sdk_demo_db_path() -> Path:
+    configured = os.environ.get("EDA_AI_SDK_DEMO_DB")
+    path = Path(configured) if configured else ROOT / ".eda-ai" / "sdk_demo.db"
+    if not path.is_absolute():
+        path = ROOT / path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 # ---------------------------------------------------------------------------
@@ -129,26 +158,11 @@ def create_app() -> FastAPI:
     def _get_sdk() -> EdaService | None:
         return _sdk_registry.get()
 
-    def _get_governed() -> GovernedEdaService | None:
-        sdk = _sdk_registry.get()
-        if sdk is None:
-            return None
-        return GovernedEdaService(sdk, GovernancePolicy())
-
     conn_ctrl = ConnectionController(_get_sdk)
-    dcp_ctrl = DcpController(_get_sdk)
+    dcp_ctrl = DcpController(_get_sdk, _sdk_registry.get_governed)
     hist_ctrl = HistoryController(_get_sdk)
     meta_ctrl = MetadataController(_get_sdk)
     bridge = LiveUpdateBridge(_get_sdk, interval_seconds=2.0)
-
-    # Wire the governed service into dcp_ctrl on each request via a helper
-    # Since GovernedEdaService wraps the sdk, we build it lazily per request
-    # by setting it on the controller before each DCP write.
-    # For simplicity, we create a governed wrapper at app startup and refresh lazily.
-    def _refresh_governed() -> None:
-        sdk = _sdk_registry.get()
-        if sdk is not None:
-            dcp_ctrl.set_governed_service(GovernedEdaService(sdk, GovernancePolicy()))
 
     # ------------------------------------------------------------------
     # Static frontend
@@ -188,7 +202,7 @@ def create_app() -> FastAPI:
     async def governance_audit(limit: int = 50, request_id: str = "") -> JSONResponse:
         from web.controllers import make_ok
 
-        governed = dcp_ctrl._governed_service
+        governed = _sdk_registry.get_governed()
         if governed is None:
             return JSONResponse(make_ok([], request_id or None))
         events = governed.get_audit_events()
@@ -393,7 +407,6 @@ def create_app() -> FastAPI:
 
     @app.post("/api/connections/{equipment_name}/dcps")
     async def define_dcp(equipment_name: str, body: DefineDcpRequest) -> JSONResponse:
-        _refresh_governed()
         result = await dcp_ctrl.define_dcp(
             equipment_name=equipment_name,
             plan_name=body.plan_name,
@@ -414,21 +427,18 @@ def create_app() -> FastAPI:
 
     @app.post("/api/connections/{equipment_name}/dcps/{plan_id}/activate")
     async def activate_dcp(equipment_name: str, plan_id: str, request_id: str = "") -> JSONResponse:
-        _refresh_governed()
         result = await dcp_ctrl.activate_dcp(equipment_name, plan_id, request_id or None)
         status_code = 200 if result["status"] == "ok" else 400
         return JSONResponse(result, status_code=status_code)
 
     @app.post("/api/connections/{equipment_name}/dcps/{plan_id}/deactivate")
     async def deactivate_dcp(equipment_name: str, plan_id: str, request_id: str = "") -> JSONResponse:
-        _refresh_governed()
         result = await dcp_ctrl.deactivate_dcp(equipment_name, plan_id, request_id or None)
         status_code = 200 if result["status"] == "ok" else 400
         return JSONResponse(result, status_code=status_code)
 
     @app.delete("/api/connections/{equipment_name}/dcps/{plan_id}")
     async def delete_dcp(equipment_name: str, plan_id: str, request_id: str = "") -> JSONResponse:
-        _refresh_governed()
         result = await dcp_ctrl.delete_dcp(equipment_name, plan_id, request_id or None)
         status_code = 200 if result["status"] == "ok" else 400
         return JSONResponse(result, status_code=status_code)

@@ -129,4 +129,5 @@ DEFAULT_CONFIG = McpServerConfig()
 OPERATOR_CONFIG = McpServerConfig(
     enabled_tool_groups=["read_queries", "connection", "metadata", "dcp_read", "dcp_write", "notifications"],
     operator_profile_active=True,
+    require_approval_for_dcp_write=True,
 )

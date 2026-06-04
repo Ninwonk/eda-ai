@@ -15,6 +15,7 @@ from eda_sdk.errors import (
     EdaRateLimitedError,
 )
 from eda_sdk import get_alpha_api_surface
+from eda_sdk.version import SDK_CONTRACT_VERSION
 
 # Governance exception types that must propagate to call_tool_with_audit
 # rather than being swallowed by the broad Exception handler in tool methods.
@@ -275,7 +276,7 @@ class EdaMcpAdapter:
 
     def tool_schema_snapshot(self) -> dict[str, Any]:
         return {
-            "schema_version": "phase5.1",
+            "schema_version": SDK_CONTRACT_VERSION,
             "deployment_profile": self._config.deployment_profile,
             "compatibility_profile": self._config.compatibility_profile,
             "tools": {
@@ -904,9 +905,10 @@ class EdaMcpAdapter:
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            params = await self._sdk.get_parameters_metadata(equipment_name, **self._caller_kwargs())
+            params = await self._sdk.get_parameters(equipment_name, locator=locator, **self._caller_kwargs())
             return {
                 "equipment_name": equipment_name,
+                "locator": locator,
                 "data": [metadata_to_dict(p) for p in params],
                 "correlation_id": cid,
             }
@@ -944,9 +946,10 @@ class EdaMcpAdapter:
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            events = await self._sdk.get_events_metadata(equipment_name, **self._caller_kwargs())
+            events = await self._sdk.get_events(equipment_name, locator=locator, **self._caller_kwargs())
             return {
                 "equipment_name": equipment_name,
+                "locator": locator,
                 "data": [metadata_to_dict(e) for e in events],
                 "correlation_id": cid,
             }
@@ -966,9 +969,10 @@ class EdaMcpAdapter:
     ) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            exceptions = await self._sdk.get_exceptions_metadata(equipment_name, **self._caller_kwargs())
+            exceptions = await self._sdk.get_exceptions(equipment_name, locator=locator, **self._caller_kwargs())
             return {
                 "equipment_name": equipment_name,
+                "locator": locator,
                 "data": [metadata_to_dict(ex) for ex in exceptions],
                 "correlation_id": cid,
             }

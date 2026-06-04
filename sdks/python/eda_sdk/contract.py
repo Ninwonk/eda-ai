@@ -5,30 +5,33 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SDK_PACKAGE_VERSION = "0.1.0"
+from eda_sdk.version import PROJECT_VERSION, RELEASE_TAG, SDK_CONTRACT_VERSION, SMOKE_SCHEMA_VERSION
+
+SDK_PACKAGE_VERSION = PROJECT_VERSION
 SEMI_PROTO_VERSION = "phase5-reference-freeze"
 GENERATED_PROTO_VERSION = "local-generated"
 SDK_CONTRACT_FIXTURE_VERSION = "2026-05-20.phase5"
 COMPATIBILITY_PROFILE_VERSION = "phase5-profile-v1"
 STORAGE_SCHEMA_VERSION = "phase3-durable-v1"
-ALPHA_API_SURFACE_VERSION = "alpha-api-v1"
+ALPHA_API_SURFACE_VERSION = SDK_CONTRACT_VERSION
 
 
 ALPHA_API_SURFACE: dict[str, dict[str, list[str]]] = {
-    "sdk": {
-        "stable": [
-            "connect",
-            "disconnect",
-            "start_phase1_default_collection",
-            "query_collected_data",
-            "query_events",
-            "query_exceptions",
-            "query_notifications",
-            "get_consumer_status",
-            "get_runtime_status",
-        ],
-        "experimental": [
-            "discover_interfaces",
+        "sdk": {
+            "stable": [
+                "connect",
+                "disconnect",
+                "start_default_collection",
+                "query_collected_data",
+                "query_events",
+                "query_exceptions",
+                "query_notifications",
+                "get_consumer_status",
+                "get_runtime_status",
+            ],
+            "experimental": [
+                "start_phase1_default_collection",
+                "discover_interfaces",
             "get_equipment_metadata",
             "read_parameters",
             "reconcile",
@@ -161,6 +164,10 @@ def build_contract_fixture_set() -> dict[str, Any]:
             "fixture_version": SDK_CONTRACT_FIXTURE_VERSION,
             "generated_at": datetime.now(UTC).isoformat(),
             "categories": ["domain", "error", "governance", "profile", "replay"],
+            "project_version": PROJECT_VERSION,
+            "release_tag": RELEASE_TAG,
+            "sdk_contract_version": SDK_CONTRACT_VERSION,
+            "smoke_schema_version": SMOKE_SCHEMA_VERSION,
         },
         "domain": {
             "plan_definition": {

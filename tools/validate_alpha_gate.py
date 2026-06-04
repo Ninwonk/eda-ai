@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 import re
 import subprocess
 import sys
@@ -15,6 +17,8 @@ from tools.demo_config import load_demo_config
 README = ROOT / "README.md"
 ALPHA = ROOT / "ALPHA.md"
 TLS_DEMO_CONFIG = ROOT / "config" / "simulator_tls_demo.yaml"
+RELEASE_MANIFEST = ROOT / "release-manifest.json"
+CONTRACT_MANIFEST = ROOT / "sdks" / "contract" / "manifest.json"
 
 
 def _read_text(path: Path) -> str:
@@ -24,6 +28,21 @@ def _read_text(path: Path) -> str:
 def _project_version() -> str:
     with (ROOT / "pyproject.toml").open("rb") as f:
         return str(tomllib.load(f)["project"]["version"])
+
+
+def _release_manifest() -> dict[str, str]:
+    payload = json.loads(RELEASE_MANIFEST.read_text(encoding="utf-8"))
+    required = {
+        "project_version",
+        "release_channel",
+        "release_tag",
+        "smoke_schema_version",
+        "sdk_contract_version",
+    }
+    missing = sorted(required - set(payload))
+    if missing:
+        raise SystemExit(f"release-manifest.json missing required fields: {', '.join(missing)}")
+    return {key: str(payload[key]) for key in required}
 
 
 def _extract_version(text: str, default: str | None = None) -> str | None:
@@ -126,13 +145,21 @@ def _collect_tls_demo_warnings() -> list[str]:
 def _run_check() -> None:
     readme_text = _read_text(README)
     alpha_text = _read_text(ALPHA)
+    manifest = _release_manifest()
 
     _assert_alpha_status(readme_text, "README.md")
     _assert_alpha_status(alpha_text, "ALPHA.md")
     _assert_no_production_ready_claims(readme_text, "README.md")
     _assert_no_production_ready_claims(alpha_text, "ALPHA.md")
 
-    expected_version = _project_version()
+    expected_version = manifest["project_version"]
+    pyproject_version = _project_version()
+    if pyproject_version != expected_version:
+        raise SystemExit(
+            f"pyproject.toml version mismatch: {pyproject_version} "
+            f"(expected manifest project_version {expected_version})"
+        )
+
     readme_version = _extract_version(readme_text, default=None)
     alpha_version = _extract_version(alpha_text, default=None)
 
@@ -148,6 +175,50 @@ def _run_check() -> None:
     if readme_version != alpha_version:
         raise SystemExit(
             f"README/ALPHA version mismatch: README={readme_version}, ALPHA={alpha_version}"
+        )
+
+    from eda_sdk.contract import SDK_PACKAGE_VERSION, ALPHA_API_SURFACE_VERSION
+    from eda_sdk.version import RELEASE_TAG, SMOKE_SCHEMA_VERSION
+
+    if SDK_PACKAGE_VERSION != expected_version:
+        raise SystemExit(
+            f"SDK contract version mismatch: {SDK_PACKAGE_VERSION} "
+            f"(expected {expected_version})"
+        )
+    if ALPHA_API_SURFACE_VERSION != manifest["sdk_contract_version"]:
+        raise SystemExit(
+            f"SDK API contract mismatch: {ALPHA_API_SURFACE_VERSION} "
+            f"(expected {manifest['sdk_contract_version']})"
+        )
+    if SMOKE_SCHEMA_VERSION != manifest["smoke_schema_version"]:
+        raise SystemExit(
+            f"smoke schema mismatch: {SMOKE_SCHEMA_VERSION} "
+            f"(expected {manifest['smoke_schema_version']})"
+        )
+    if RELEASE_TAG != manifest["release_tag"]:
+        raise SystemExit(
+            f"release tag mismatch: {RELEASE_TAG} (expected {manifest['release_tag']})"
+        )
+
+    contract_manifest = json.loads(CONTRACT_MANIFEST.read_text(encoding="utf-8"))
+    for key in (
+        "project_version",
+        "release_tag",
+        "sdk_contract_version",
+        "smoke_schema_version",
+    ):
+        if str(contract_manifest.get(key)) != manifest[key]:
+            raise SystemExit(
+                f"sdks/contract/manifest.json {key} mismatch: "
+                f"{contract_manifest.get(key)!r} (expected {manifest[key]!r})"
+            )
+
+    github_ref_type = os.environ.get("GITHUB_REF_TYPE")
+    github_ref_name = os.environ.get("GITHUB_REF_NAME")
+    if github_ref_type == "tag" and github_ref_name != manifest["release_tag"]:
+        raise SystemExit(
+            f"tag build ref mismatch: GITHUB_REF_NAME={github_ref_name!r} "
+            f"(expected {manifest['release_tag']!r})"
         )
 
 

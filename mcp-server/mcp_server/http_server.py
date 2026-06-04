@@ -35,17 +35,26 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
         )
 
     @app.get("/readiness")
-    async def readiness() -> JSONResponse:
+    async def readiness(request: Request) -> JSONResponse:
+        access_error = _check_http_access(request, config, adapter, rate_limiter, "readiness")
+        if access_error is not None:
+            return access_error
         data = await adapter.readiness()
         status_code = 200 if data["status"] == "ready" else 503
         return JSONResponse(data, status_code=status_code)
 
     @app.get("/metrics")
-    async def metrics() -> JSONResponse:
+    async def metrics(request: Request) -> JSONResponse:
+        access_error = _check_http_access(request, config, adapter, rate_limiter, "metrics")
+        if access_error is not None:
+            return access_error
         return JSONResponse(adapter.get_metrics())
 
     @app.get("/mcp/tools/schema")
-    async def tool_schema() -> JSONResponse:
+    async def tool_schema(request: Request) -> JSONResponse:
+        access_error = _check_http_access(request, config, adapter, rate_limiter, "mcp_tools_schema")
+        if access_error is not None:
+            return access_error
         return JSONResponse(adapter.tool_schema_snapshot())
 
     @app.post("/mcp/call")
@@ -81,7 +90,10 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
             return JSONResponse({"error": "internal_error", "message": type(e).__name__}, status_code=500)
 
     @app.get("/mcp/audit")
-    async def mcp_audit(limit: int = 50) -> JSONResponse:
+    async def mcp_audit(request: Request, limit: int = 50) -> JSONResponse:
+        access_error = _check_http_access(request, config, adapter, rate_limiter, "mcp_audit")
+        if access_error is not None:
+            return access_error
         return JSONResponse({"events": adapter.get_audit_snapshot(limit)})
 
     # ------------------------------------------------------------------
@@ -196,6 +208,31 @@ def _check_auth(headers: dict[str, str], config: McpServerConfig) -> str | None:
             return "missing trusted client identity"
         return None
     return "unsupported authentication mode"
+
+
+def _check_http_access(
+    request: Request,
+    config: McpServerConfig,
+    adapter: EdaMcpAdapter,
+    rate_limiter: RateLimiter,
+    endpoint_name: str,
+) -> JSONResponse | None:
+    if config.deployment_profile != "production" and not config.auth.required:
+        return None
+
+    headers = dict(request.headers)
+    identity = extract_identity_from_headers(headers, trusted_proxy=config.transport.trusted_proxy)
+    auth_error = _check_auth(headers, config)
+    if auth_error is not None:
+        adapter._record_audit(endpoint_name, "denied", identity, {"error": auth_error})
+        adapter._increment_metric("governance_decisions", "denied")
+        return JSONResponse({"error": "unauthorized", "message": auth_error}, status_code=401)
+
+    if not rate_limiter.check(identity.client_id):
+        adapter._record_audit(endpoint_name, "rate_limited", identity)
+        adapter._increment_metric("governance_decisions", "rate_limited")
+        return JSONResponse({"error": "rate_limited", "retry_after_seconds": 1}, status_code=429)
+    return None
 
 
 class McpHttpServer:

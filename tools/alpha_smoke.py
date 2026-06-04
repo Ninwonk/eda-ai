@@ -5,7 +5,6 @@ import asyncio
 import json
 import sys
 import time
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +23,7 @@ from tools.demo_config import (
 from tools.smoke_dependency_check import MissingSmokeDependenciesError, require_smoke_dependencies
 
 from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME  # noqa: E402
+from eda_sdk.version import PROJECT_VERSION, RELEASE_TAG, SDK_CONTRACT_VERSION, SMOKE_SCHEMA_VERSION  # noqa: E402
 from eda_sdk.models.connection import EquipmentConnection  # noqa: E402
 from eda_sdk.security.credentials import PlaintextCredentialProvider  # noqa: E402
 from eda_sdk.service import EdaService  # noqa: E402
@@ -31,11 +31,6 @@ from simulator import Phase1Simulator  # noqa: E402
 from simulator.scenario.engine import ScenarioEngine  # noqa: E402
 from simulator.services.grpc_runtime import Phase1GrpcServer  # noqa: E402
 from mcp_server.adapter import EdaMcpAdapter  # noqa: E402
-
-
-def _project_version() -> str:
-    with (ROOT / "pyproject.toml").open("rb") as f:
-        return str(tomllib.load(f)["project"]["version"])
 
 
 def _resolve_demo_path(path: str | Path | None) -> str | None:
@@ -50,7 +45,10 @@ def _resolve_demo_path(path: str | Path | None) -> str | None:
 def _empty_report(profile: str) -> dict[str, Any]:
     return {
         "status": "fail",
-        "version": _project_version(),
+        "version": PROJECT_VERSION,
+        "release_tag": RELEASE_TAG,
+        "schema_version": SMOKE_SCHEMA_VERSION,
+        "sdk_contract_version": SDK_CONTRACT_VERSION,
         "profile": profile,
         "equipment_name": DEFAULT_EQUIPMENT_NAME,
         "grpc_endpoint": None,
@@ -292,7 +290,7 @@ async def run_smoke(
         report["grpc_endpoint"] = grpc_server.endpoint
 
         collection_started_at = time.perf_counter()
-        plan = await sdk.start_phase1_default_collection(
+        plan = await sdk.start_default_collection(
             sampling_interval_seconds=sampling_interval_seconds,
         )
         status = await sdk.wait_for_records(

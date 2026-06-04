@@ -1,6 +1,6 @@
 [project]
 name = "eda-ai-project"
-version = "0.1.0"
+version = "0.1.1"
 description = "Alpha SEMI EDA simulator, Python SDK, and MCP adapter for local validation."
 requires-python = ">=3.11"
 dependencies = [
