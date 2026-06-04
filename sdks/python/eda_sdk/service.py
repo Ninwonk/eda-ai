@@ -60,6 +60,15 @@ from eda_sdk.models.metadata import (
 )
 from eda_sdk.models.session import EquipmentInfo, SessionInfo  # noqa: F401
 from eda_sdk.runtime.connection_registry import ConnectionRegistry
+from eda_sdk.runtime.managers import (
+    ConnectionManager,
+    ConsumerManager,
+    DcpManager,
+    FallbackSignal,
+    HistoryService,
+    RuntimeDiagnostics,
+    SessionManager,
+)
 from eda_sdk.security.credentials import (
     CredentialProvider,
     EnvCredentialProvider,
@@ -163,45 +172,45 @@ class EdaService:
             connections = connections or parsed_connections
             credential_provider = credential_provider or parsed_provider
 
-        # Legacy single-endpoint mode (backward compat)
-        self._default_e132_endpoint: str | None = e132_endpoint
-        self._default_e134_endpoint: str | None = e134_endpoint or e132_endpoint
-
-        # Per-equipment connection configuration objects (optional)
-        self._equipment_connections: dict[str, EquipmentConnection] = {}
-        if connections:
-            for conn in connections:
-                self._equipment_connections[conn.name] = conn
-
-        # Global credential provider fallback (used when EquipmentConnection
-        # has no per-equipment provider configured)
-        self._credential_provider: CredentialProvider = (
-            credential_provider or PlaintextCredentialProvider()
+        self.connection_manager = ConnectionManager(
+            e132_endpoint=e132_endpoint,
+            e134_endpoint=e134_endpoint,
+            connections=connections,
+            credential_provider=credential_provider,
+        )
+        self.session_manager = SessionManager()
+        self.consumer_manager = ConsumerManager(store)
+        self.dcp_manager = DcpManager()
+        self.history_service = HistoryService(self.consumer_manager.store)
+        self.runtime_diagnostics = RuntimeDiagnostics(
+            registry=self.session_manager.registry,
+            stream_statuses=self.consumer_manager.stream_statuses,
+            clock_drift_data=self.consumer_manager.clock_drift_data,
+            plan_projections=self.dcp_manager.plan_projections,
         )
 
-        self._store = store or InMemorySdkPersistence()
-        self._consumer = EdaConsumer(self._store)
-        self._consumer.attach_service(self)
-
-        # Per-equipment E132 and E125 clients (one per distinct equipment/endpoint)
-        self._e132_clients: dict[str, E132GrpcClient] = {}
-        self._e125_clients: dict[str, E125GrpcClient] = {}
-
-        # Per-equipment state (keyed by equipment_name)
-        self._sessions: dict[str, str] = {}              # equipment_name -> session_id
-        self._e134_clients: dict[str, E134GrpcClient] = {}
-        self._consumer_servers: dict[str, E134ConsumerGrpcServer] = {}
-        self._active_plans: dict[str, PlanDefinition | None] = {}
-        self._connections: dict[str, dict[str, object]] = {}
-
-        # Phase 4 runtime state
-        self._registry = ConnectionRegistry()
-        self._plan_projections: dict[str, dict[str, PlanStateProjection]] = {}
-        self._stream_statuses: dict[str, StreamStatus] = {}
-        self._clock_drift_data: dict[str, list[float]] = {}
-        self._closing = False
-        self._reconnect_stop = threading.Event()
-        self._reconnect_threads: dict[str, threading.Thread] = {}
+        # Backward-compatible internal aliases; manager instances own the data.
+        self._default_e132_endpoint = self.connection_manager.default_e132_endpoint
+        self._default_e134_endpoint = self.connection_manager.default_e134_endpoint
+        self._equipment_connections = self.connection_manager.equipment_connections
+        self._credential_provider = self.connection_manager.credential_provider
+        self._e132_clients = self.connection_manager.e132_clients
+        self._e125_clients = self.connection_manager.e125_clients
+        self._store = self.consumer_manager.store
+        self._consumer = self.consumer_manager.consumer
+        self.consumer_manager.attach_service(self)
+        self._sessions = self.session_manager.sessions
+        self._connections = self.session_manager.connections
+        self._registry = self.session_manager.registry
+        self._closing = self.session_manager.closing
+        self._reconnect_stop = self.session_manager.reconnect_stop
+        self._reconnect_threads = self.session_manager.reconnect_threads
+        self._e134_clients = self.dcp_manager.e134_clients
+        self._consumer_servers = self.consumer_manager.consumer_servers
+        self._active_plans = self.dcp_manager.active_plans
+        self._plan_projections = self.dcp_manager.plan_projections
+        self._stream_statuses = self.consumer_manager.stream_statuses
+        self._clock_drift_data = self.consumer_manager.clock_drift_data
 
     # ------------------------------------------------------------------
     # Internal helpers — per-equipment client resolution
@@ -209,51 +218,28 @@ class EdaService:
 
     def _get_e132_client(self, equipment_name: str) -> E132GrpcClient:
         """Return (creating if needed) the E132GrpcClient for *equipment_name*."""
-        if equipment_name not in self._e132_clients:
-            eq_conn = self._equipment_connections.get(equipment_name)
-            if eq_conn is not None:
-                endpoint = eq_conn.grpc_endpoint
-                self._e132_clients[equipment_name] = E132GrpcClient(
-                    endpoint,
-                    tls_enabled=eq_conn.tls_enabled or eq_conn.tls_mtls,
-                    tls_mtls=eq_conn.tls_mtls,
-                    ca_cert=eq_conn.tls_ca_cert,
-                    client_cert=eq_conn.tls_client_cert,
-                    client_key=eq_conn.tls_client_key,
-                    server_name=eq_conn.tls_server_name,
-                )
-            elif self._default_e132_endpoint:
+        if not hasattr(self, "connection_manager"):
+            if equipment_name in self._e132_clients:
+                return self._e132_clients[equipment_name]
+            if self._default_e132_endpoint:
                 self._e132_clients[equipment_name] = E132GrpcClient(self._default_e132_endpoint)
-            else:
-                raise RuntimeError(
-                    f"No E132 endpoint configured for equipment '{equipment_name}'. "
-                    "Pass e132_endpoint to EdaService() or provide an EquipmentConnection."
-                )
-        return self._e132_clients[equipment_name]
+                return self._e132_clients[equipment_name]
+            raise RuntimeError(
+                f"No E132 endpoint configured for equipment '{equipment_name}'. "
+                "Pass e132_endpoint to EdaService() or provide an EquipmentConnection."
+            )
+        return self.connection_manager.get_e132_client(equipment_name)
 
     def _get_e125_client(self, equipment_name: str) -> E125GrpcClient:
         """Return (creating if needed) the E125GrpcClient for *equipment_name*."""
-        if equipment_name not in self._e125_clients:
-            eq_conn = self._equipment_connections.get(equipment_name)
-            if eq_conn is not None:
-                endpoint = eq_conn.grpc_endpoint
-                self._e125_clients[equipment_name] = E125GrpcClient(
-                    endpoint,
-                    tls_enabled=eq_conn.tls_enabled or eq_conn.tls_mtls,
-                    tls_mtls=eq_conn.tls_mtls,
-                    tls_ca_cert=eq_conn.tls_ca_cert,
-                    tls_client_cert=eq_conn.tls_client_cert,
-                    tls_client_key=eq_conn.tls_client_key,
-                    tls_server_name=eq_conn.tls_server_name,
-                )
-            elif self._default_e132_endpoint:
-                endpoint = self._default_e132_endpoint
-                self._e125_clients[equipment_name] = E125GrpcClient(endpoint)
-            else:
-                raise RuntimeError(
-                    f"No E125 endpoint configured for equipment '{equipment_name}'."
-                )
-        return self._e125_clients[equipment_name]
+        if not hasattr(self, "connection_manager"):
+            if equipment_name in self._e125_clients:
+                return self._e125_clients[equipment_name]
+            if self._default_e132_endpoint:
+                self._e125_clients[equipment_name] = E125GrpcClient(self._default_e132_endpoint)
+                return self._e125_clients[equipment_name]
+            raise RuntimeError(f"No E125 endpoint configured for equipment '{equipment_name}'.")
+        return self.connection_manager.get_e125_client(equipment_name)
 
     def _resolve_password(
         self,
@@ -267,25 +253,26 @@ class EdaService:
         connection. Passing a reference directly is kept for administrative
         flows such as password rotation, not for plaintext passwords.
         """
-        eq_conn = self._equipment_connections.get(equipment_name)
-
-        if credential_ref is not None:
-            provider = (
-                (eq_conn.credential_provider if eq_conn else None)
-                or self._credential_provider
+        if not hasattr(self, "connection_manager"):
+            eq_conn = self._equipment_connections.get(equipment_name)
+            if credential_ref is not None:
+                provider = (
+                    (eq_conn.credential_provider if eq_conn else None)
+                    or self._credential_provider
+                )
+                return provider.get_password(credential_ref)
+            if eq_conn is not None and eq_conn.credential_ref is not None:
+                provider = eq_conn.credential_provider or self._credential_provider
+                return provider.get_password(eq_conn.credential_ref)
+            if eq_conn is None and self._default_e132_endpoint is not None:
+                return DEFAULT_PASSWORD
+            raise RuntimeError(
+                f"No credential_ref configured for equipment '{equipment_name}'. "
+                "Configure EquipmentConnection.credential_ref and a credential provider."
             )
-            return provider.get_password(credential_ref)
-
-        if eq_conn is not None and eq_conn.credential_ref is not None:
-            provider = eq_conn.credential_provider or self._credential_provider
-            return provider.get_password(eq_conn.credential_ref)
-
-        if eq_conn is None and self._default_e132_endpoint is not None:
-            return DEFAULT_PASSWORD
-
-        raise RuntimeError(
-            f"No credential_ref configured for equipment '{equipment_name}'. "
-            "Configure EquipmentConnection.credential_ref and a credential provider."
+        return self.connection_manager.resolve_password(
+            equipment_name,
+            credential_ref=credential_ref,
         )
 
     # ------------------------------------------------------------------
@@ -459,6 +446,8 @@ class EdaService:
 
     def close(self) -> None:
         self._closing = True
+        if hasattr(self, "session_manager"):
+            self.session_manager.closing = True
         self._reconnect_stop.set()
         equipment_names = set(self._sessions) | set(self._connections)
         for equipment_name in equipment_names:
@@ -1523,6 +1512,7 @@ class EdaService:
         when the equipment does not support GetParameterValues.
         """
         eq = equipment_name or DEFAULT_EQUIPMENT_NAME
+        fallback_reason: str | None = None
 
         # Auto-populate param_names from E125 metadata when not provided.
         resolved_names = param_names
@@ -1556,10 +1546,19 @@ class EdaService:
                             quality="good",
                         ))
                     return results
-            except Exception:
+            except Exception as exc:
+                fallback_reason = type(exc).__name__
                 logger.debug("GetParameterValues failed for %s, falling back to store", eq, exc_info=True)
+        else:
+            fallback_reason = "no_e134_client"
 
         # Fall back to store: most-recent value per parameter
+        self.history_service.record_fallback(
+            operation="read_parameters",
+            equipment_name=eq,
+            source="history_fallback",
+            reason=fallback_reason or "empty_live_response",
+        )
         records = await self._store.query_data(
             DataQuery(
                 equipment_name=eq,
@@ -1604,6 +1603,7 @@ class EdaService:
         """
         eq = equipment_name or DEFAULT_EQUIPMENT_NAME
         e134_client = self._e134_clients.get(eq)
+        fallback_reason: str | None = None
         if e134_client is not None:
             try:
                 live = e134_client.get_current_performance_status()
@@ -1617,10 +1617,19 @@ class EdaService:
                         affected_systems=list(live.get("affected_systems", [])),
                         sampled_at=datetime.now(UTC),
                     )
-            except Exception:
+            except Exception as exc:
+                fallback_reason = type(exc).__name__
                 logger.debug("GetCurrentPerformanceStatus failed for %s, using projection", eq, exc_info=True)
+        else:
+            fallback_reason = "no_e134_client"
 
         # Fallback: local projection + consumer counts
+        self.history_service.record_fallback(
+            operation="get_current_performance_status",
+            equipment_name=eq,
+            source="projection_fallback",
+            reason=fallback_reason or "empty_live_response",
+        )
         projections = self._plan_projections.get(eq, {})
         consumer_status = self.get_consumer_status(eq)
         return PerformanceStatus(
@@ -1643,15 +1652,25 @@ class EdaService:
         """
         eq = equipment_name or DEFAULT_EQUIPMENT_NAME
         e134_client = self._e134_clients.get(eq)
+        fallback_reason: str | None = None
         if e134_client is not None:
             try:
                 dt = e134_client.get_current_datetime()
                 if dt is not None:
                     return dt
-            except Exception:
+            except Exception as exc:
+                fallback_reason = type(exc).__name__
                 logger.debug("GetCurrentDateTime failed for %s, using store fallback", eq, exc_info=True)
+        else:
+            fallback_reason = "no_e134_client"
 
         # Fallback: most recent data record timestamp
+        self.history_service.record_fallback(
+            operation="get_equipment_time",
+            equipment_name=eq,
+            source="history_fallback",
+            reason=fallback_reason or "empty_live_response",
+        )
         records = await self._store.query_data(DataQuery(equipment_name=eq, limit=1))
         if records:
             return records[-1].equipment_time
@@ -1667,6 +1686,13 @@ class EdaService:
             return self._consumer.status_for_equipment(equipment_name)
         # Aggregate across all connected equipment
         return self._consumer.status()
+
+    def get_fallback_signals(self, limit: int | None = None) -> list[FallbackSignal]:
+        """Return observable live-to-history/projection fallback signals."""
+        return self.history_service.fallback_signals(limit)
+
+    def clear_fallback_signals(self) -> None:
+        self.history_service.clear_fallback_signals()
 
     # ------------------------------------------------------------------
     # Internal helpers

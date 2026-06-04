@@ -172,6 +172,7 @@ Full detail in [docs/roadmap.md](docs/roadmap.md):
 |---|---|
 | [docs/alpha-user-guide.md](docs/alpha-user-guide.md) | Canonical local alpha install, demo, smoke, and governance path |
 | [ALPHA.md](ALPHA.md) | Current alpha scope, non-scope, quickstart, acceptance checks, known limitations, and hardening roadmap |
+| [docs/sdk-api-surface.md](docs/sdk-api-surface.md) | Public, experimental, and internal SDK API boundaries |
 | [docs/roadmap.md](docs/roadmap.md) | Post-alpha roadmap: release-freeze flow, `v0.1.1-alpha` patch scope, beta candidate, agent layer |
 | [docs/00-overview.md](docs/00-overview.md) | Current positioning, standards overview, project structure, and roadmap |
 | [docs/01-eda-server-simulator.md](docs/01-eda-server-simulator.md) | Simulator target design |

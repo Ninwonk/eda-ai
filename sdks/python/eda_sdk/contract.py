@@ -35,9 +35,11 @@ ALPHA_API_SURFACE: dict[str, dict[str, list[str]]] = {
             "get_equipment_metadata",
             "read_parameters",
             "reconcile",
-            "get_stream_status",
-            "get_clock_drift",
-            "define_plan",
+                "get_stream_status",
+                "get_clock_drift",
+                "get_fallback_signals",
+                "clear_fallback_signals",
+                "define_plan",
             "activate_plan",
             "deactivate_plan",
             "delete_plan",
@@ -152,7 +154,15 @@ def get_conformance_status() -> dict[str, Any]:
             },
             "alpha_api_surface": {
                 "result": True,
-                "notes": "ALPHA_API_SURFACE classifies stable/experimental/internal MCP tool names; version-locked at ALPHA_API_SURFACE_VERSION",
+                "notes": "ALPHA_API_SURFACE and PublicEdaService classify stable/experimental/internal surfaces; version-locked at ALPHA_API_SURFACE_VERSION",
+            },
+            "runtime_managers": {
+                "result": True,
+                "notes": "EdaService runtime state is grouped into connection/session/consumer/dcp/history/runtime diagnostics managers",
+            },
+            "fallback_observability": {
+                "result": True,
+                "notes": "Live read fallbacks emit FallbackSignal entries queryable through get_fallback_signals()",
             },
         },
     }

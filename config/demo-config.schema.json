@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EDA AI Alpha Demo Configuration",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "meta": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "name": { "type": "string" },
+        "seed": { "type": "integer" }
+      }
+    },
+    "simulator": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "host": { "type": "string" },
+        "grpc_port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "web_port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "security_profile": { "type": "string" },
+        "insecure_grpc": { "type": "boolean" },
+        "tls_enabled": { "type": "boolean" },
+        "mtls_enabled": { "type": "boolean" },
+        "server_certificate_path": { "type": ["string", "null"] },
+        "server_private_key_path": { "type": ["string", "null"] },
+        "client_ca_path": { "type": ["string", "null"] },
+        "allow_nonlocal_local_dev": { "type": "boolean" },
+        "scenario_library": { "type": "string" },
+        "scenario_id": { "type": "string" },
+        "scenario_seed": { "type": "integer" },
+        "auto_start_scenario": { "type": "boolean" }
+      }
+    },
+    "sdk_demo": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "host": { "type": "string" },
+        "web_port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "grpc_host": { "type": "string" },
+        "grpc_port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "consumer_port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "principal_id": { "type": "string" },
+        "password": { "type": "string" },
+        "compatibility_profile": { "type": "string" }
+      }
+    },
+    "mcp_demo": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "host": { "type": "string" },
+        "web_port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "grpc_host": { "type": "string" },
+        "grpc_port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "principal_id": { "type": "string" },
+        "password": { "type": "string" },
+        "compatibility_profile": { "type": "string" }
+      }
+    },
+    "smoke": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "min_data_records": { "type": "integer", "minimum": 1 },
+        "min_events": { "type": "integer", "minimum": 0 },
+        "min_exceptions": { "type": "integer", "minimum": 0 },
+        "timeout_seconds": { "type": "number", "exclusiveMinimum": 0 },
+        "sampling_interval_seconds": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    }
+  }
+}

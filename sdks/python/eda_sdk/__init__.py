@@ -5,6 +5,7 @@ from eda_sdk.contract import (
     get_sdk_contract_info,
 )
 from eda_sdk.service import EdaService
+from eda_sdk.interfaces import PublicEdaService
 from eda_sdk.models.session import EquipmentInfo, SessionInfo
 from eda_sdk.models.records import (
     HealthStatus,
@@ -50,6 +51,7 @@ from eda_sdk.governance.governed_service import (
 __all__ = [
     # Core service
     "EdaService",
+    "PublicEdaService",
     "SessionInfo",
     "EquipmentInfo",
     "HealthStatus",

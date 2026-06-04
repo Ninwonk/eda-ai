@@ -60,3 +60,5 @@ SDK-internal implementation details.
 - TLS demo certificates are generated local artifacts under `certs/generated/`.
 - `Phase1` may still appear in internal compatibility aliases and simulator
   class names; public docs and demo commands use alpha/product wording.
+- Public/experimental/internal SDK surfaces are tracked in
+  [sdk-api-surface.md](sdk-api-surface.md).

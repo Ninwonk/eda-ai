@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -32,8 +33,13 @@ def _mock_sdk() -> MagicMock:
     sdk.get_parameters_metadata = AsyncMock(
         return_value=[ParameterDef("BondForce", "F8", "Force", "N", None)]
     )
+    sdk.get_parameters = AsyncMock(
+        return_value=[ParameterDef("BondForce", "F8", "Force", "N", None)]
+    )
     sdk.get_events_metadata = AsyncMock(return_value=[])
+    sdk.get_events = AsyncMock(return_value=[])
     sdk.get_exceptions_metadata = AsyncMock(return_value=[])
+    sdk.get_exceptions = AsyncMock(return_value=[])
     sdk.get_type_definitions = AsyncMock(return_value=[])
     sdk.get_units = AsyncMock(return_value=[UnitDef("N", "Newton")])
     sdk.get_latest_metadata_revision = AsyncMock(
@@ -194,7 +200,10 @@ async def test_dcp_write_tools_present_with_operator_profile() -> None:
 @pytest.mark.asyncio
 async def test_define_plan_returns_plan_id_on_success() -> None:
     sdk = _mock_sdk()
-    adapter = EdaMcpAdapter(sdk, config=OPERATOR_CONFIG)
+    adapter = EdaMcpAdapter(
+        sdk,
+        config=replace(OPERATOR_CONFIG, require_approval_for_dcp_write=False),
+    )
     result = await adapter.eda_define_collection_plan("NewPlan", ["BondForce"], 1.0)
     assert result["success"] is True
     assert result["plan_id"] == "plan-new"
