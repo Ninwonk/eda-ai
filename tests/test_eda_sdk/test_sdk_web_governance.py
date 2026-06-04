@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from eda_sdk.governance import ApprovalRequired
+from eda_sdk.models.records import PlanStatus
 from web.controllers import DcpController
 
 
@@ -43,7 +45,7 @@ class _FakeGoverned:
                 operation="activate_plan",
                 risk_summary={"operation": "activate_plan"},
             )
-        return SimpleNamespace(plan_id=plan_id)
+        return PlanStatus(equipment_name, plan_id, "ACTIVE", datetime.now(UTC))
 
 
 @pytest.mark.asyncio
@@ -123,3 +125,36 @@ async def test_sdk_web_dcp_auto_activate_returns_follow_up_activation_approval()
     assert approved_activation["data"]["plan_id"] == "plan-1"
     assert approved_activation["data"]["active"] is True
     assert governed.activate_calls[-1]["approval_token"] == "approval-2"
+
+
+@pytest.mark.asyncio
+async def test_sdk_web_dcp_activate_approval_executes_and_returns_active_status() -> None:
+    raw_sdk = MagicMock()
+    governed = _FakeGoverned()
+    controller = DcpController(lambda: raw_sdk, lambda: governed)
+
+    first = await controller.activate_dcp(
+        equipment_name="HB-C2W-9000-A",
+        plan_id="plan-1",
+        request_id="req-1",
+    )
+
+    assert first["status"] == "ok"
+    assert first["data"]["approval_required"] is True
+    assert first["data"]["approval_token"] == "approval-1"
+    assert governed.issued[0][0] == "activate_plan"
+
+    approved = await controller.approve_dcp_write(
+        approval_token="approval-1",
+        approved=True,
+        original_call_args={},
+        request_id="req-2",
+    )
+
+    assert approved["status"] == "ok"
+    assert approved["data"]["approved"] is True
+    assert approved["data"]["plan_id"] == "plan-1"
+    assert approved["data"]["equipment_name"] == "HB-C2W-9000-A"
+    assert approved["data"]["state"] == "ACTIVE"
+    assert approved["data"]["active"] is True
+    assert governed.activate_calls[-1]["approval_token"] == "approval-1"

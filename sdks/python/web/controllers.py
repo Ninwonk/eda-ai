@@ -321,6 +321,29 @@ class DcpController:
             "exceptions": list(exceptions),
         }
 
+    @staticmethod
+    def _activation_result_payload(
+        activation: Any,
+        equipment_name: str,
+        plan_id: str,
+        *,
+        approved: bool = False,
+    ) -> dict[str, Any]:
+        resolved_plan_id = (
+            activation if isinstance(activation, str) else getattr(activation, "plan_id", None)
+        )
+        payload: dict[str, Any] = {
+            "plan_id": resolved_plan_id or plan_id,
+            "equipment_name": getattr(activation, "equipment_name", equipment_name),
+            "active": True,
+        }
+        state = getattr(activation, "state", None)
+        if state is not None:
+            payload["state"] = state
+        if approved:
+            payload["approved"] = True
+        return payload
+
     def _issue_approval_token(
         self,
         svc: Any,
@@ -500,14 +523,8 @@ class DcpController:
                     },
                     request_id,
                 )
-            plan = result_or_approval
             return make_ok(
-                {
-                    "plan_id": plan.plan_id,
-                    "equipment_name": plan.equipment_name,
-                    "state": plan.state,
-                    "active": True,
-                },
+                self._activation_result_payload(result_or_approval, equipment_name, plan_id),
                 request_id,
             )
         except Exception as exc:
@@ -641,12 +658,20 @@ class DcpController:
                         result["active"] = True
                 return make_ok(result, request_id)
             elif operation == "activate_plan":
-                plan = await svc.activate_plan(
+                activation = await svc.activate_plan(
                     pending["equipment_name"],
                     pending["plan_id"],
                     approval_token=approval_token,
                 )
-                return make_ok({"approved": True, "plan_id": plan.plan_id, "active": True}, request_id)
+                return make_ok(
+                    self._activation_result_payload(
+                        activation,
+                        pending["equipment_name"],
+                        pending["plan_id"],
+                        approved=True,
+                    ),
+                    request_id,
+                )
             elif operation == "deactivate_plan":
                 await svc.deactivate_plan(
                     pending["equipment_name"],
