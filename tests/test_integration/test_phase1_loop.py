@@ -143,7 +143,7 @@ async def test_query_filters_and_restart_memory_limit() -> None:
         assert unknown_parameter == []
 
         restarted_sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
-        assert restarted_sdk.get_consumer_status().data_records == 0
+        assert (await restarted_sdk.get_consumer_status()).data_records == 0
     finally:
         sdk.close()
         if restarted_sdk is not None:

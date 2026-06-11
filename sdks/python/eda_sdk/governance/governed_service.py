@@ -76,6 +76,8 @@ class AuditEvent:
     caller: dict[str, Any] = field(default_factory=dict)
     approval_id: str | None = None
     duration_ms: float | None = None
+    sdk_result_summary: dict[str, Any] | None = None   # governance contract §9.9
+    error_summary: dict[str, Any] | None = None        # governance contract §9.9
 
 
 @dataclass
@@ -438,6 +440,8 @@ _OPERATION_CLASSIFICATION: dict[str, OperationClass] = {
     "reconcile": OperationClass.DIAGNOSTIC,
     "get_stream_status": OperationClass.DIAGNOSTIC,
     "get_clock_drift": OperationClass.DIAGNOSTIC,
+    "get_fallback_signals": OperationClass.DIAGNOSTIC,
+    "clear_fallback_signals": OperationClass.DIAGNOSTIC,
     # Canonical aliases
     "get_parameters": OperationClass.READ,
     "get_state_machines": OperationClass.READ,
@@ -689,16 +693,25 @@ class GovernedEdaService:
         *,
         approval_id: str | None = None,
     ) -> None:
+        summarized = self._summarizer.summarize(details)
+        result_summary = summarized.get("result") if decision == "allow" else None
+        error_summary = None
+        if decision == "sdk_error":
+            error_summary = {
+                key: summarized[key] for key in ("error_type", "error") if key in summarized
+            } or None
         event = AuditEvent(
             correlation_id=request.correlation_id,
             operation=request.operation,
             operation_class=request.operation_class,
             decision=decision,
             equipment_name=request.equipment_name,
-            details=self._summarizer.summarize(details),
+            details=summarized,
             caller=asdict(request.caller),
             approval_id=approval_id,
             duration_ms=round((time.monotonic() - start) * 1000.0, 3),
+            sdk_result_summary=result_summary if isinstance(result_summary, dict) else None,
+            error_summary=error_summary,
         )
         self._audit_sink.record(event)
 
@@ -878,14 +891,24 @@ class GovernedEdaService:
     ) -> Any:
         return await self._call("get_plan_definition", equipment_name, {"plan_id": plan_id}, lambda: self._sdk.get_plan_definition(equipment_name, plan_id), caller=caller)
 
-    def get_consumer_status(
+    async def get_consumer_status(
         self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
     ) -> Any:
-        req = self._request("get_consumer_status", equipment_name, {}, caller)
-        start = time.monotonic()
-        result = self._sdk.get_consumer_status(equipment_name)
-        self._audit(req, "allow", {"result": self._summarize_result(result)}, start)
-        return result
+        return await self._call("get_consumer_status", equipment_name, {}, lambda: self._sdk.get_consumer_status(equipment_name), caller=caller)
+
+    async def get_fallback_signals(
+        self, limit: int | None = None, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        async def _invoke() -> Any:
+            return self._sdk.get_fallback_signals(limit)
+
+        return await self._call("get_fallback_signals", None, {"limit": limit}, _invoke, caller=caller)
+
+    async def clear_fallback_signals(self, *, caller: CallerIdentity | None = None) -> None:
+        async def _invoke() -> None:
+            self._sdk.clear_fallback_signals()
+
+        await self._call("clear_fallback_signals", None, {}, _invoke, caller=caller)
 
     async def wait_for_records(
         self,

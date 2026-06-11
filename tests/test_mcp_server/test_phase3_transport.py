@@ -48,7 +48,7 @@ def _mock_sdk() -> MagicMock:
     sdk.get_plan_definition = AsyncMock(
         return_value=PlanDefinition("plan-1", "P1", "HB", ("BondForce",), 1.0)
     )
-    sdk.get_consumer_status = MagicMock(
+    sdk.get_consumer_status = AsyncMock(
         return_value=ConsumerStatus(True, True, "HB", 10, 2, 1, 3)
     )
     sdk.query_collected_data = AsyncMock(return_value=[])

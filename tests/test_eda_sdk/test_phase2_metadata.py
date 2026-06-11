@@ -115,7 +115,7 @@ def _make_mock_sdk() -> MagicMock:
     sdk.list_defined_plans = AsyncMock(return_value=[])
     sdk.list_active_plans = AsyncMock(return_value=[])
     sdk.get_plan_definition = AsyncMock()
-    sdk.get_consumer_status = MagicMock()
+    sdk.get_consumer_status = AsyncMock()
     sdk.wait_for_records = AsyncMock()
     sdk.query_collected_data = AsyncMock(return_value=[])
     sdk.query_events = AsyncMock(return_value=[])

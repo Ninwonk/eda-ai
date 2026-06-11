@@ -349,6 +349,12 @@ class EdaService:
                 ),
             )
             self._sessions[equipment_name] = session.session_id
+            self._consumer.set_equipment_context(
+                equipment_name,
+                equipment_id=eq_conn.resolved_equipment_id if eq_conn else equipment_name,
+                source_profile=eq_conn.compatibility_profile if eq_conn else "local_dev",
+                session_id=session.session_id,
+            )
 
             # Determine E134 endpoint and TLS config for this equipment
             if eq_conn is not None:
@@ -577,7 +583,7 @@ class EdaService:
                 sequence_number=None,
                 equipment_time=None,
                 observed_at=datetime.now(UTC).isoformat(),
-                confidence=0.0,
+                confidence="stale",
             )
         return list(projections.values())
 
@@ -610,7 +616,7 @@ class EdaService:
                         sequence_number=None,
                         equipment_time=None,
                         observed_at=now_iso,
-                        confidence=1.0,
+                        confidence="authoritative",
                     )
                     self._plan_projections.setdefault(equipment_name, {})[pid] = projection
                     changes.append(f"plan:{pid}={projected_state}")
@@ -816,6 +822,12 @@ class EdaService:
                         ),
                     )
                     self._sessions[equipment_name] = session.session_id
+                    self._consumer.set_equipment_context(
+                        equipment_name,
+                        equipment_id=eq_conn.resolved_equipment_id if eq_conn else equipment_name,
+                        source_profile=eq_conn.compatibility_profile if eq_conn else "local_dev",
+                        session_id=session.session_id,
+                    )
 
                     old_e134 = self._e134_clients.pop(equipment_name, None)
                     if old_e134:
@@ -870,7 +882,7 @@ class EdaService:
                                     sequence_number=None,
                                     equipment_time=None,
                                     observed_at=now_iso,
-                                    confidence=1.0,
+                                    confidence="authoritative",
                                 )
                     except Exception as reconcile_exc:
                         logger.warning("DCP reconciliation failed for '%s': %s", equipment_name, reconcile_exc)
@@ -1186,7 +1198,7 @@ class EdaService:
                 sequence_number=existing.sequence_number,
                 equipment_time=None,
                 observed_at=datetime.now(UTC).isoformat(),
-                confidence=0.9,
+                confidence="derived",
             )
         return PlanStatus(eq, plan_id, "DEACTIVATED", datetime.now(UTC))
 
@@ -1224,7 +1236,7 @@ class EdaService:
     ) -> ConsumerStatus:
         deadline = asyncio.get_running_loop().time() + timeout_seconds
         while asyncio.get_running_loop().time() < deadline:
-            status = self.get_consumer_status(equipment_name)
+            status = await self.get_consumer_status(equipment_name)
             if status.data_records >= min_records:
                 return status
             await asyncio.sleep(0.05)
@@ -1631,7 +1643,7 @@ class EdaService:
             reason=fallback_reason or "empty_live_response",
         )
         projections = self._plan_projections.get(eq, {})
-        consumer_status = self.get_consumer_status(eq)
+        consumer_status = await self.get_consumer_status(eq)
         return PerformanceStatus(
             equipment_name=eq,
             is_below_threshold=False,
@@ -1680,7 +1692,7 @@ class EdaService:
     # Consumer status
     # ------------------------------------------------------------------
 
-    def get_consumer_status(self, equipment_name: str | None = None) -> ConsumerStatus:
+    async def get_consumer_status(self, equipment_name: str | None = None) -> ConsumerStatus:
         """Return ``ConsumerStatus`` for *equipment_name* (or aggregate if None)."""
         if equipment_name is not None:
             return self._consumer.status_for_equipment(equipment_name)
@@ -1724,5 +1736,5 @@ class EdaService:
             sequence_number=None,
             equipment_time=None,
             observed_at=datetime.now(UTC).isoformat(),
-            confidence=0.9,
+            confidence="derived",
         )

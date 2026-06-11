@@ -1748,14 +1748,17 @@
     }
 
     function renderConfidenceBar(conf) {
-      const pct = Math.round((conf || 0) * 100);
-      let cls = 'conf-high';
-      if (conf < 0.5) cls = 'conf-low';
-      else if (conf < 0.8) cls = 'conf-mid';
+      // confidence is a contract enum: "authoritative" | "derived" | "stale"
+      const levels = {
+        authoritative: { pct: 100, cls: 'conf-high' },
+        derived: { pct: 66, cls: 'conf-mid' },
+        stale: { pct: 25, cls: 'conf-low' },
+      };
+      const level = levels[conf] || { pct: 0, cls: 'conf-low' };
       return `
     <div class="confidence-bar-wrap">
-      <div class="confidence-bar"><div class="confidence-fill ${cls}" style="width:${pct}%"></div></div>
-      <span class="confidence-pct">${pct}%</span>
+      <div class="confidence-bar"><div class="confidence-fill ${level.cls}" style="width:${level.pct}%"></div></div>
+      <span class="confidence-pct">${conf || 'unknown'}</span>
     </div>
   `;
     }

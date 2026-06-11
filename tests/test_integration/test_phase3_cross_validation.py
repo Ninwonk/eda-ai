@@ -199,7 +199,7 @@ async def test_delivery_metrics_reflect_consumer_state() -> None:
 async def test_sqlite_persistence_mode_in_consumer_status(phase3_sqlite_stack) -> None:
     """ConsumerStatus reports persistence_mode='sqlite' when SQLite store is used."""
     sdk: EdaService = phase3_sqlite_stack["sdk"]
-    status = sdk.get_consumer_status()
+    status = await sdk.get_consumer_status()
     assert status.persistence_mode == "sqlite"
     assert status.in_memory_only is False
 

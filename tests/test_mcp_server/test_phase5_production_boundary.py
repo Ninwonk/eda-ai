@@ -24,7 +24,7 @@ def _mock_sdk() -> MagicMock:
     sdk = MagicMock()
     sdk.list_connections = AsyncMock(return_value=[])
     sdk.health_check = AsyncMock(return_value={"alive": True})
-    sdk.get_consumer_status = MagicMock(return_value={})
+    sdk.get_consumer_status = AsyncMock(return_value={})
     sdk.query_collected_data = AsyncMock(return_value=[])
     sdk.query_events = AsyncMock(return_value=[])
     sdk.query_exceptions = AsyncMock(return_value=[])

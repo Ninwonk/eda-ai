@@ -52,7 +52,7 @@ class LiveUpdateBridge:
             try:
                 from eda_sdk.models.records import record_to_dict
 
-                consumer_status = record_to_dict(sdk.get_consumer_status())
+                consumer_status = record_to_dict(await sdk.get_consumer_status())
             except Exception:
                 pass
             # Phase 4: runtime status per equipment

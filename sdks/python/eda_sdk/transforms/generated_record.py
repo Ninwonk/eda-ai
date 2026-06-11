@@ -10,6 +10,13 @@ def parse_time(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
+def _identity_fields(attrs: dict, equipment_name: str) -> tuple[str, str]:
+    """Extract data-contract identity fields, defaulting to the push source."""
+    equipment_id = str(attrs.pop("equipment_id", "")) or equipment_name
+    source_profile = str(attrs.pop("source_profile", "")) or "simulator_extended"
+    return equipment_id, source_profile
+
+
 def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | ExceptionRecord | NotificationRecord:
     equipment_time = parse_time(record.equipment_time)
     received_at = datetime.now(UTC)
@@ -21,6 +28,7 @@ def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | Excepti
         unit = str(attrs.pop("unit", "")) or None
         locator = str(attrs.pop("locator", "")) or None
         node_id = str(attrs.pop("node_id", "")) or None
+        equipment_id, source_profile = _identity_fields(attrs, record.equipment_name)
         try:
             value: float | str | bool | None = float(record.value)  # type: ignore[arg-type]
         except (TypeError, ValueError):
@@ -39,13 +47,15 @@ def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | Excepti
             unit=unit,
             locator=locator,
             node_id=node_id,
+            equipment_id=equipment_id,
+            source_profile=source_profile,
         )
     if record.kind == "event":
         attrs = dict(record.attributes)
         attrs["raw_type"] = "simulator_extension_event"
-        attrs["source_profile"] = "simulator_extended"
         record_id = str(attrs.pop("record_id", ""))
         quality = str(attrs.pop("quality", "good"))
+        equipment_id, source_profile = _identity_fields(attrs, record.equipment_name)
         return EventRecord(
             equipment_name=record.equipment_name,
             plan_id=record.plan_id,
@@ -57,13 +67,15 @@ def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | Excepti
             record_id=record_id,
             quality=quality,
             received_at=received_at,
+            equipment_id=equipment_id,
+            source_profile=source_profile,
         )
     if record.kind == "exception":
         attrs = dict(record.attributes)
         attrs["raw_type"] = "simulator_extension_exception"
-        attrs["source_profile"] = "simulator_extended"
         record_id = str(attrs.pop("record_id", ""))
         quality = str(attrs.pop("quality", "good"))
+        equipment_id, source_profile = _identity_fields(attrs, record.equipment_name)
         return ExceptionRecord(
             equipment_name=record.equipment_name,
             plan_id=record.plan_id,
@@ -76,12 +88,15 @@ def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | Excepti
             record_id=record_id,
             quality=quality,
             received_at=received_at,
+            equipment_id=equipment_id,
+            source_profile=source_profile,
         )
     if record.kind == "notification":
         attrs = dict(record.attributes)
         attrs.setdefault("raw_type", "simulator_extension_notification")
         record_id = str(attrs.pop("record_id", ""))
         quality = str(attrs.pop("quality", "good"))
+        equipment_id, source_profile = _identity_fields(attrs, record.equipment_name)
         return NotificationRecord(
             equipment_name=record.equipment_name,
             plan_id=record.plan_id,
@@ -93,5 +108,7 @@ def to_sdk_record(record: GeneratedRecord) -> DataRecord | EventRecord | Excepti
             record_id=record_id,
             quality=quality,
             received_at=received_at,
+            equipment_id=equipment_id,
+            source_profile=source_profile,
         )
     raise ValueError(f"unsupported generated record kind: {record.kind}")

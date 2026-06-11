@@ -14,6 +14,7 @@ class ConnectionState(Enum):
     DEGRADED_READ_ONLY = "DEGRADED_READ_ONLY"
     RECONCILING = "RECONCILING"
     DISCONNECTED = "DISCONNECTED"
+    FROZEN = "FROZEN"
     CLOSING = "CLOSING"
     CLOSED = "CLOSED"
 
@@ -28,7 +29,7 @@ class PlanStateProjection:
     sequence_number: int | None
     equipment_time: str | None
     observed_at: str
-    confidence: float  # 0.0 - 1.0
+    confidence: str  # "authoritative" | "derived" | "stale" (runtime contract §7.4.2)
 
 
 @dataclass

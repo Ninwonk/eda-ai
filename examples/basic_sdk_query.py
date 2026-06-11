@@ -63,7 +63,7 @@ async def main() -> None:
 
         # ── 4. Wait for at least 10 records ──────────────────────────────
         await sdk.wait_for_records(min_records=10, timeout_seconds=10.0)
-        status = sdk.get_consumer_status(DEFAULT_EQUIPMENT_NAME)
+        status = await sdk.get_consumer_status(DEFAULT_EQUIPMENT_NAME)
         print(f"✓ Collected {status.data_records} data records")
 
         # ── 5. Query data ─────────────────────────────────────────────────

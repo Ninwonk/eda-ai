@@ -601,7 +601,7 @@ async def test_plan_projection_after_activate(phase4_stack) -> None:
     assert projection.projected_state in ("ACTIVE", "DEFINED", "UNKNOWN"), (
         f"Unexpected projected_state: {projection.projected_state}"
     )
-    assert 0.0 <= projection.confidence <= 1.0
+    assert projection.confidence in ("authoritative", "derived", "stale")
 
 
 @pytest.mark.asyncio

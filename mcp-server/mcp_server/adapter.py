@@ -372,7 +372,7 @@ class EdaMcpAdapter:
             plans = await self._sdk.list_active_plans(equipment_name, **self._caller_kwargs())
             return {"uri": uri, "mimeType": "application/json", "text": _json.dumps({"plans": plans})}
         elif path == "consumer/status":
-            status = self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs())
+            status = await self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs())
             return {"uri": uri, "mimeType": "application/json", "text": _json.dumps(record_to_dict(status))}
         else:
             raise McpAdapterError(f"unknown resource path: {path}", "invalid_request")
@@ -576,7 +576,7 @@ class EdaMcpAdapter:
         cid = _new_correlation_id()
         try:
             return {
-                "status": record_to_dict(self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs())),
+                "status": record_to_dict(await self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs())),
                 "correlation_id": cid,
             }
         except RuntimeError as exc:
@@ -1098,7 +1098,7 @@ class EdaMcpAdapter:
     async def eda_get_current_performance_status(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            status = record_to_dict(self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs()))
+            status = record_to_dict(await self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs()))
             active_plans = await self._sdk.list_active_plans(equipment_name, **self._caller_kwargs())
             return {
                 "consumer_status": status,

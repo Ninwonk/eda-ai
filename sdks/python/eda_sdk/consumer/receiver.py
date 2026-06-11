@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -30,6 +32,9 @@ class EdaConsumer:
         # Per-equipment record counts: equipment_name -> {field -> count}
         self._per_equipment: dict[str, dict[str, int]] = {}
         self._plan_parameters: dict[tuple[str, str], tuple[str, ...]] = {}
+        # Data-contract identity context per equipment (equipment_id,
+        # source_profile, session_id_hash) injected by EdaService at connect.
+        self._equipment_context: dict[str, dict[str, str]] = {}
 
     def attach_service(self, service: EdaService) -> None:
         """Attach the owning EdaService so the consumer can feed Phase 4 telemetry."""
@@ -41,6 +46,24 @@ class EdaConsumer:
         self.equipment_name = equipment_name
         if equipment_name not in self._per_equipment:
             self._per_equipment[equipment_name] = dict(_ZERO_COUNTS)
+
+    def set_equipment_context(
+        self,
+        equipment_name: str,
+        *,
+        equipment_id: str = "",
+        source_profile: str = "",
+        session_id: str | None = None,
+    ) -> None:
+        """Record the data-contract identity fields stamped onto received records."""
+        ctx: dict[str, str] = {}
+        if equipment_id:
+            ctx["equipment_id"] = equipment_id
+        if source_profile:
+            ctx["source_profile"] = source_profile
+        if session_id:
+            ctx["session_id_hash"] = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16]
+        self._equipment_context[equipment_name] = ctx
 
     def remember_plan_parameters(
         self, equipment_name: str, plan_id: str | None, parameters: tuple[str, ...]
@@ -54,6 +77,14 @@ class EdaConsumer:
     async def receive(self, record: GeneratedRecord) -> None:
         received_at = datetime.now(UTC)
         sdk_record = to_sdk_record(record)
+        ctx = self._equipment_context.get(record.equipment_name)
+        if ctx:
+            sdk_record = replace(
+                sdk_record,
+                equipment_id=ctx.get("equipment_id", sdk_record.equipment_id),
+                source_profile=ctx.get("source_profile", sdk_record.source_profile),
+                session_id_hash=ctx.get("session_id_hash", sdk_record.session_id_hash),
+            )
         self.receiving = True
         self.equipment_name = record.equipment_name
 

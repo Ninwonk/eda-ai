@@ -166,7 +166,7 @@ class ConnectionController:
         if sdk is None:
             return make_error("NOT_CONNECTED", "No active SDK instance", request_id)
         try:
-            status = sdk.get_consumer_status(equipment_name)
+            status = await sdk.get_consumer_status(equipment_name)
             return make_ok(record_to_dict(status), request_id)
         except Exception as exc:
             logger.exception("get_consumer_status failed for equipment_name=%s", equipment_name)

@@ -54,6 +54,10 @@ class ConnectionRegistry:
             meta["degraded_at"] = datetime.now(UTC).isoformat()
             if error:
                 meta["last_error"] = error
+        elif new_state == ConnectionState.FROZEN:
+            meta["frozen_at"] = datetime.now(UTC).isoformat()
+            if error:
+                meta["last_error"] = error
         elif new_state in (ConnectionState.CLOSED, ConnectionState.DISCONNECTED):
             if error:
                 meta["last_error"] = error

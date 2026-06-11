@@ -265,7 +265,7 @@ def create_app() -> FastAPI:
 
         if sdk is not None:
             try:
-                consumer_status = sdk.get_consumer_status(eq)
+                consumer_status = await sdk.get_consumer_status(eq)
                 records_count = consumer_status.data_records
                 session_status = "connected"
             except Exception:

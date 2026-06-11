@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS data_records (
     unit TEXT,
     locator TEXT,
     node_id TEXT,
+    equipment_id TEXT DEFAULT '',
+    source_profile TEXT DEFAULT '',
+    session_id_hash TEXT,
+    replayed_at TEXT,
     attributes TEXT
 )
 """
@@ -48,6 +52,10 @@ CREATE TABLE IF NOT EXISTS event_records (
     quality TEXT DEFAULT 'good',
     persisted_at TEXT,
     received_at TEXT,
+    equipment_id TEXT DEFAULT '',
+    source_profile TEXT DEFAULT '',
+    session_id_hash TEXT,
+    replayed_at TEXT,
     attributes TEXT
 )
 """
@@ -65,6 +73,10 @@ CREATE TABLE IF NOT EXISTS exception_records (
     quality TEXT DEFAULT 'good',
     persisted_at TEXT,
     received_at TEXT,
+    equipment_id TEXT DEFAULT '',
+    source_profile TEXT DEFAULT '',
+    session_id_hash TEXT,
+    replayed_at TEXT,
     attributes TEXT
 )
 """
@@ -81,6 +93,10 @@ CREATE TABLE IF NOT EXISTS notification_records (
     quality TEXT DEFAULT 'good',
     persisted_at TEXT,
     received_at TEXT,
+    equipment_id TEXT DEFAULT '',
+    source_profile TEXT DEFAULT '',
+    session_id_hash TEXT,
+    replayed_at TEXT,
     attributes TEXT
 )
 """
@@ -122,6 +138,11 @@ class SqliteSdkPersistence:
         await self._ensure_column("data_records", "locator", "TEXT")
         await self._ensure_column("data_records", "node_id", "TEXT")
         await self._ensure_column("data_records", "attributes", "TEXT")
+        for table in ("data_records", "event_records", "exception_records", "notification_records"):
+            await self._ensure_column(table, "equipment_id", "TEXT DEFAULT ''")
+            await self._ensure_column(table, "source_profile", "TEXT DEFAULT ''")
+            await self._ensure_column(table, "session_id_hash", "TEXT")
+            await self._ensure_column(table, "replayed_at", "TEXT")
         await self._db.commit()
         # Sync counters from DB (useful when reopening an existing DB)
         await self._sync_counts()
@@ -159,8 +180,9 @@ class SqliteSdkPersistence:
             """
             INSERT OR IGNORE INTO data_records
             (record_id, equipment_name, plan_id, parameter_name, value,
-             equipment_time, sequence, quality, persisted_at, received_at, unit, locator, node_id, attributes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             equipment_time, sequence, quality, persisted_at, received_at, unit, locator, node_id,
+             equipment_id, source_profile, session_id_hash, replayed_at, attributes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record_id,
@@ -176,6 +198,10 @@ class SqliteSdkPersistence:
                 record.unit,
                 record.locator,
                 record.node_id,
+                record.equipment_id,
+                record.source_profile,
+                record.session_id_hash,
+                record.replayed_at.isoformat() if record.replayed_at else None,
                 json.dumps(record.attributes),
             ),
         )
@@ -189,8 +215,9 @@ class SqliteSdkPersistence:
             """
             INSERT OR IGNORE INTO event_records
             (record_id, equipment_name, plan_id, event_name, description,
-             equipment_time, sequence, quality, persisted_at, received_at, attributes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             equipment_time, sequence, quality, persisted_at, received_at,
+             equipment_id, source_profile, session_id_hash, replayed_at, attributes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record_id,
@@ -203,6 +230,10 @@ class SqliteSdkPersistence:
                 record.quality,
                 _now_iso(),
                 record.received_at.isoformat() if record.received_at else None,
+                record.equipment_id,
+                record.source_profile,
+                record.session_id_hash,
+                record.replayed_at.isoformat() if record.replayed_at else None,
                 json.dumps(record.attributes),
             ),
         )
@@ -216,8 +247,9 @@ class SqliteSdkPersistence:
             """
             INSERT OR IGNORE INTO exception_records
             (record_id, equipment_name, plan_id, exception_name, severity, state,
-             equipment_time, sequence, quality, persisted_at, received_at, attributes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             equipment_time, sequence, quality, persisted_at, received_at,
+             equipment_id, source_profile, session_id_hash, replayed_at, attributes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record_id,
@@ -231,6 +263,10 @@ class SqliteSdkPersistence:
                 record.quality,
                 _now_iso(),
                 record.received_at.isoformat() if record.received_at else None,
+                record.equipment_id,
+                record.source_profile,
+                record.session_id_hash,
+                record.replayed_at.isoformat() if record.replayed_at else None,
                 json.dumps(record.attributes),
             ),
         )
@@ -244,8 +280,9 @@ class SqliteSdkPersistence:
             """
             INSERT OR IGNORE INTO notification_records
             (record_id, equipment_name, plan_id, notification_type, message,
-             equipment_time, sequence, quality, persisted_at, received_at, attributes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             equipment_time, sequence, quality, persisted_at, received_at,
+             equipment_id, source_profile, session_id_hash, replayed_at, attributes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record_id,
@@ -258,6 +295,10 @@ class SqliteSdkPersistence:
                 record.quality,
                 _now_iso(),
                 record.received_at.isoformat() if record.received_at else None,
+                record.equipment_id,
+                record.source_profile,
+                record.session_id_hash,
+                record.replayed_at.isoformat() if record.replayed_at else None,
                 json.dumps(record.attributes),
             ),
         )
@@ -273,7 +314,8 @@ class SqliteSdkPersistence:
         time_col = "received_at" if query.time_basis == "received_at" else "equipment_time"
         sql = (
             "SELECT record_id, equipment_name, plan_id, parameter_name, value, "
-            "equipment_time, sequence, quality, persisted_at, received_at, unit, locator, node_id, attributes "
+            "equipment_time, sequence, quality, persisted_at, received_at, unit, locator, node_id, "
+            "equipment_id, source_profile, session_id_hash, replayed_at, attributes "
             "FROM data_records WHERE 1=1"
         )
         params: list[object] = []
@@ -329,7 +371,11 @@ class SqliteSdkPersistence:
                         unit=row[10],
                         locator=row[11],
                         node_id=row[12],
-                        attributes=json.loads(row[13]) if row[13] else {},
+                        equipment_id=row[13] or "",
+                        source_profile=row[14] or "",
+                        session_id_hash=row[15],
+                        replayed_at=_parse_time(row[16]) if row[16] else None,
+                        attributes=json.loads(row[17]) if row[17] else {},
                     )
                 )
         if query.limit is not None:
@@ -339,7 +385,7 @@ class SqliteSdkPersistence:
     async def query_events(self, query: EventQuery) -> list[EventRecord]:
         assert self._db is not None
         time_col = "received_at" if query.time_basis == "received_at" else "equipment_time"
-        sql = "SELECT record_id, equipment_name, plan_id, event_name, description, equipment_time, sequence, quality, persisted_at, received_at, attributes FROM event_records WHERE 1=1"
+        sql = "SELECT record_id, equipment_name, plan_id, event_name, description, equipment_time, sequence, quality, persisted_at, received_at, equipment_id, source_profile, session_id_hash, replayed_at, attributes FROM event_records WHERE 1=1"
         params: list[object] = []
         if query.equipment_name is not None:
             sql += " AND equipment_name = ?"
@@ -372,7 +418,11 @@ class SqliteSdkPersistence:
                         quality=row[7],
                         persisted_at=_parse_time(row[8]) if row[8] else None,
                         received_at=_parse_time(row[9]) if row[9] else None,
-                        attributes=json.loads(row[10]) if row[10] else {},
+                        equipment_id=row[10] or "",
+                        source_profile=row[11] or "",
+                        session_id_hash=row[12],
+                        replayed_at=_parse_time(row[13]) if row[13] else None,
+                        attributes=json.loads(row[14]) if row[14] else {},
                     )
                 )
         if query.limit is not None:
@@ -382,7 +432,7 @@ class SqliteSdkPersistence:
     async def query_exceptions(self, query: ExceptionQuery) -> list[ExceptionRecord]:
         assert self._db is not None
         time_col = "received_at" if query.time_basis == "received_at" else "equipment_time"
-        sql = "SELECT record_id, equipment_name, plan_id, exception_name, severity, state, equipment_time, sequence, quality, persisted_at, received_at, attributes FROM exception_records WHERE 1=1"
+        sql = "SELECT record_id, equipment_name, plan_id, exception_name, severity, state, equipment_time, sequence, quality, persisted_at, received_at, equipment_id, source_profile, session_id_hash, replayed_at, attributes FROM exception_records WHERE 1=1"
         params: list[object] = []
         if query.equipment_name is not None:
             sql += " AND equipment_name = ?"
@@ -419,7 +469,11 @@ class SqliteSdkPersistence:
                         quality=row[8],
                         persisted_at=_parse_time(row[9]) if row[9] else None,
                         received_at=_parse_time(row[10]) if row[10] else None,
-                        attributes=json.loads(row[11]) if row[11] else {},
+                        equipment_id=row[11] or "",
+                        source_profile=row[12] or "",
+                        session_id_hash=row[13],
+                        replayed_at=_parse_time(row[14]) if row[14] else None,
+                        attributes=json.loads(row[15]) if row[15] else {},
                     )
                 )
         if query.limit is not None:
@@ -429,7 +483,7 @@ class SqliteSdkPersistence:
     async def query_notifications(self, query: NotificationQuery) -> list[NotificationRecord]:
         assert self._db is not None
         time_col = "received_at" if query.time_basis == "received_at" else "equipment_time"
-        sql = "SELECT record_id, equipment_name, plan_id, notification_type, message, equipment_time, sequence, quality, persisted_at, received_at, attributes FROM notification_records WHERE 1=1"
+        sql = "SELECT record_id, equipment_name, plan_id, notification_type, message, equipment_time, sequence, quality, persisted_at, received_at, equipment_id, source_profile, session_id_hash, replayed_at, attributes FROM notification_records WHERE 1=1"
         params: list[object] = []
         if query.equipment_name is not None:
             sql += " AND equipment_name = ?"
@@ -462,7 +516,11 @@ class SqliteSdkPersistence:
                         quality=row[7],
                         persisted_at=_parse_time(row[8]) if row[8] else None,
                         received_at=_parse_time(row[9]) if row[9] else None,
-                        attributes=json.loads(row[10]) if row[10] else {},
+                        equipment_id=row[10] or "",
+                        source_profile=row[11] or "",
+                        session_id_hash=row[12],
+                        replayed_at=_parse_time(row[13]) if row[13] else None,
+                        attributes=json.loads(row[14]) if row[14] else {},
                     )
                 )
         if query.limit is not None:

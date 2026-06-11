@@ -488,7 +488,7 @@ class TestGetPlanProjection:
         result = await svc.get_plan_projection(DEFAULT_EQUIPMENT_NAME, "plan-999")
         assert isinstance(result, PlanStateProjection)
         assert result.projected_state == "UNKNOWN"
-        assert result.confidence == 0.0
+        assert result.confidence == "stale"
 
     @pytest.mark.asyncio
     async def test_projection_after_define_plan(self) -> None:
@@ -502,7 +502,7 @@ class TestGetPlanProjection:
         assert result.plan_id == "plan-001"
         assert result.projected_state == "DEFINED"
         assert result.source == "local"
-        assert result.confidence > 0
+        assert result.confidence == "derived"
 
     @pytest.mark.asyncio
     async def test_all_projections_for_equipment(self) -> None:
@@ -677,7 +677,7 @@ class TestReconcile:
         assert isinstance(proj_001, PlanStateProjection)
         assert proj_001.projected_state == "DEFINED"
         assert proj_001.source == "reconciled"
-        assert proj_001.confidence == 1.0
+        assert proj_001.confidence == "authoritative"
 
         proj_002 = await svc.get_plan_projection(eq, "plan-002")
         assert isinstance(proj_002, PlanStateProjection)

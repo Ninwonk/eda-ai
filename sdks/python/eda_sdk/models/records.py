@@ -61,6 +61,10 @@ class DataRecord:
     unit: str | None = None                # measurement unit, e.g. "N", "°C"
     locator: str | None = None             # equipment tree node locator (Phase 2)
     node_id: str | None = None             # equipment tree stable node ID (Phase 2)
+    equipment_id: str = ""                 # equipment-reported identity (data contract §8.3)
+    source_profile: str = ""               # compatibility profile that produced the record
+    session_id_hash: str | None = None     # session correlation identifier
+    replayed_at: datetime | None = None    # time replayed from durable queue
 
 
 @dataclass(frozen=True)
@@ -76,6 +80,10 @@ class EventRecord:
     quality: str = "good"                  # "good", "replayed", "dropped" (Phase 3)
     persisted_at: datetime | None = None   # set when written to SQLite (Phase 3)
     received_at: datetime | None = None    # wall-clock time when consumer received this record
+    equipment_id: str = ""                 # equipment-reported identity (data contract §8.3)
+    source_profile: str = ""               # compatibility profile that produced the record
+    session_id_hash: str | None = None     # session correlation identifier
+    replayed_at: datetime | None = None    # time replayed from durable queue
 
 
 @dataclass(frozen=True)
@@ -92,6 +100,10 @@ class ExceptionRecord:
     quality: str = "good"                  # "good", "replayed", "dropped" (Phase 3)
     persisted_at: datetime | None = None   # set when written to SQLite (Phase 3)
     received_at: datetime | None = None    # wall-clock time when consumer received this record
+    equipment_id: str = ""                 # equipment-reported identity (data contract §8.3)
+    source_profile: str = ""               # compatibility profile that produced the record
+    session_id_hash: str | None = None     # session correlation identifier
+    replayed_at: datetime | None = None    # time replayed from durable queue
 
 
 @dataclass(frozen=True)
@@ -107,6 +119,10 @@ class NotificationRecord:
     quality: str = "good"                  # "good", "replayed", "dropped" (Phase 3)
     persisted_at: datetime | None = None   # set when written to SQLite (Phase 3)
     received_at: datetime | None = None    # wall-clock time when consumer received this record
+    equipment_id: str = ""                 # equipment-reported identity (data contract §8.3)
+    source_profile: str = ""               # compatibility profile that produced the record
+    session_id_hash: str | None = None     # session correlation identifier
+    replayed_at: datetime | None = None    # time replayed from durable queue
 
 
 @dataclass(frozen=True)
