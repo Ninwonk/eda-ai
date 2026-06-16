@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import hashlib
+import hmac
 import math
 import os
 import time
@@ -29,6 +30,13 @@ from simulator.persistence.ports import (
 )
 from simulator.scenario.engine import ScenarioEngine
 from simulator.security.auth import AuthService, CredentialPolicy, PrincipalRecord
+from eda_sdk.security.hashing import (
+    LEGACY_E132_SHA256_HASH_ALGORITHM,
+    STANDARD_HASH_ALGORITHM,
+    compute_challenge_password_hash,
+    derive_acl_password_hash,
+    hash_identifier,
+)
 
 
 RecordConsumer = Callable[[GeneratedRecord], Awaitable[None]]
@@ -253,15 +261,29 @@ class Phase1Simulator:
         if time.monotonic() - issued_at > 60.0:
             await self._audit("auth", "challenge_authenticate_failure", principal_id, {"reason": "challenge expired"})
             raise PermissionError("challenge expired")
-        # sha256(challenge + sha256(salt + password)). E132 password rotation
-        # stores the inner password hash directly; local-dev principals may
-        # still store plaintext and derive the inner hash here.
-        if principal.password_hash_version == "e132-sha256-v1":
+        # Challenge auth stores the derived ACL password hash directly after
+        # ChangeACLPassword; local-dev principals may still store plaintext.
+        if principal.password_hash_version in {
+            STANDARD_HASH_ALGORITHM,
+            LEGACY_E132_SHA256_HASH_ALGORITHM,
+        }:
             password_hash = bytes.fromhex(principal.password)
         else:
-            password_hash = hashlib.sha256(principal.salt + principal.password.encode("utf-8")).digest()
-        expected = hashlib.sha256(challenge + password_hash).digest()
-        if challenge_password_hash != expected:
+            password_hash = derive_acl_password_hash(
+                principal.password,
+                principal.salt,
+                hash_algorithm=STANDARD_HASH_ALGORITHM,
+            )
+        expected = compute_challenge_password_hash(
+            password_hash,
+            challenge,
+            hash_algorithm=(
+                principal.password_hash_version
+                if principal.password_hash_version == LEGACY_E132_SHA256_HASH_ALGORITHM
+                else STANDARD_HASH_ALGORITHM
+            ),
+        )
+        if not hmac.compare_digest(challenge_password_hash, expected):
             principal.failed_attempts += 1
             locked_now = principal.failed_attempts >= self._auth.policy.lockout_threshold
             if locked_now:
@@ -420,6 +442,25 @@ class Phase1Simulator:
         if session is None:
             raise PermissionError("unknown or closed session")
         return session
+
+    def resolve_session_reference(
+        self,
+        *,
+        session_id: str | None = None,
+        session_id_hash: str | None = None,
+        client_id_hash: str | None = None,
+    ) -> str | None:
+        if session_id:
+            return session_id
+        if not session_id_hash:
+            return None
+        for session in self._sessions.values():
+            if hash_identifier(session.session_id) != session_id_hash:
+                continue
+            if client_id_hash and hash_identifier(session.principal_id) != client_id_hash:
+                continue
+            return session.session_id
+        return None
 
     async def _create_session(self, principal: PrincipalRecord, consumer_endpoint: str | None = None) -> SessionRecord:
         await self._close_existing_sessions_for_principal(principal.principal_id, self.model.equipment_name)
@@ -1437,7 +1478,10 @@ class Phase1Simulator:
         if record.plan_id:
             plan = self._plans.get(record.plan_id)
             if plan is not None:
-                attrs.setdefault("session_id_hash", hashlib.sha256(plan.owner_session_id.encode("utf-8")).hexdigest())
+                attrs.setdefault("session_id_hash", hash_identifier(plan.owner_session_id))
+                session = self._sessions.get(plan.owner_session_id)
+                if session is not None:
+                    attrs.setdefault("client_id_hash", hash_identifier(session.principal_id))
         record = dataclasses.replace(record, attributes=attrs)
         await self.persistence.save_generated_record(record)
         self._delivery_metrics["generated_records_total"] += 1

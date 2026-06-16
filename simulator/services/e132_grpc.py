@@ -9,6 +9,11 @@ from collections.abc import Callable
 import grpc
 
 from simulator.services.eda_simulator import Phase1Simulator
+from eda_sdk.security.hashing import (
+    CLIENT_ID_METADATA_KEY,
+    LEGACY_SESSION_ID_METADATA_KEY,
+    SESSION_ID_METADATA_KEY,
+)
 
 
 GENERATED_DIR = Path(__file__).resolve().parents[2] / "protos" / "generated"
@@ -41,7 +46,7 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
         )
 
     def ChangeACLPassword(self, request, context):
-        caller_session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        caller_session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
         if not caller_session_id:
             return e132_pb2.ChangeACLPasswordResponseType(
                 error=e179_pb2.ErrorType(
@@ -97,7 +102,7 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
             )
 
     def CloseSession(self, request, context):
-        caller_session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        caller_session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
         if not caller_session_id:
             return e132_pb2.CloseSessionResponseType(
                 error=e179_pb2.ErrorType(
@@ -122,7 +127,7 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
             )
 
     def SessionUsageStream(self, request_iterator, context):
-        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
         if not session_id:
             context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
             return
@@ -200,8 +205,8 @@ class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):
         self._run_coro = run_coro
 
     def _check_security_read(self, context) -> bool:
-        """Validate session-id and security.read privilege. Returns True on success."""
-        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        """Validate session metadata and security.read privilege. Returns True on success."""
+        session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
         if not session_id:
             context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
             return False
@@ -254,7 +259,7 @@ class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):
         )
 
     def AddACLEntry(self, request, context):
-        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
         if not session_id:
             context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
         try:
@@ -288,7 +293,7 @@ class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):
             context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
 
     def DeleteACLEntry(self, request, context):
-        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
         if not session_id:
             context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
         try:
@@ -299,7 +304,7 @@ class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):
             context.abort(grpc.StatusCode.PERMISSION_DENIED, str(exc))
 
     def SetMaxSessions(self, request, context):
-        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
         if not session_id:
             context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
         try:
@@ -318,7 +323,7 @@ class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):
         )
 
     def SetSessionPingSettings(self, request, context):
-        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
         if not session_id:
             context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
         try:
@@ -417,7 +422,16 @@ def _endpoint_from_http_endpoint(endpoint: e132_pb2.HttpEndPointType) -> str | N
 
 
 def _metadata_value(metadata, key: str) -> str | None:
+    normalized_key = key.lower()
     for item in metadata:
-        if item.key == key:
+        if item.key.lower() == normalized_key:
             return item.value
     return None
+
+
+def _session_id_from_metadata(simulator: Phase1Simulator, metadata) -> str | None:
+    return simulator.resolve_session_reference(
+        session_id=_metadata_value(metadata, LEGACY_SESSION_ID_METADATA_KEY),
+        session_id_hash=_metadata_value(metadata, SESSION_ID_METADATA_KEY),
+        client_id_hash=_metadata_value(metadata, CLIENT_ID_METADATA_KEY),
+    )

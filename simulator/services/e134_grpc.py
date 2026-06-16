@@ -15,6 +15,12 @@ from google.protobuf.timestamp_pb2 import Timestamp
 from simulator.config.defaults import DEFAULT_PARAMETERS
 from simulator.persistence.ports import GeneratedRecord
 from simulator.services.eda_simulator import Phase1Simulator, PlanRecord
+from eda_sdk.security.hashing import (
+    CLIENT_ID_METADATA_KEY,
+    LEGACY_SESSION_ID_METADATA_KEY,
+    SESSION_ID_METADATA_KEY,
+    hash_identifier,
+)
 
 
 GENERATED_DIR = Path(__file__).resolve().parents[2] / "protos" / "generated"
@@ -56,7 +62,7 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
                     trigger_window_seconds=trigger_window,
                 )
             )
-            return e134_pb2.DefinePlanResponseType(plan_defined=_plan_defined(plan))
+            return e134_pb2.DefinePlanResponseType(plan_defined=_plan_defined(plan, self._simulator))
         except PermissionError as exc:
             return e134_pb2.DefinePlanResponseType(
                 unauthorized_operation_error=e132_pb2.UnauthorizedOperationType(
@@ -137,7 +143,7 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
                     )
                 )
             plan = self._run_coro(self._simulator.activate_plan(session_id, request.plan_id))
-            return e134_pb2.ActivatePlanResponseType(activated_plan=_plan_activated(plan))
+            return e134_pb2.ActivatePlanResponseType(activated_plan=_plan_activated(plan, self._simulator))
         except PermissionError as exc:
             return e134_pb2.ActivatePlanResponseType(
                 unauthorized_operation_error=e132_pb2.UnauthorizedOperationType(
@@ -183,14 +189,26 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
         session_id = self._require_session(context)
         plan_ids = self._run_coro(self._simulator.list_defined_plans(session_id))
         return e134_pb2.GetDefinedPlanIdsResponseType(
-            defined_plans=[_plan_defined(self._run_coro(self._simulator.get_plan_definition(session_id, plan_id))) for plan_id in plan_ids]
+                defined_plans=[
+                    _plan_defined(
+                        self._run_coro(self._simulator.get_plan_definition(session_id, plan_id)),
+                        self._simulator,
+                    )
+                    for plan_id in plan_ids
+                ]
         )
 
     def GetActivePlanIds(self, request, context):
         session_id = self._require_session(context)
         plan_ids = self._run_coro(self._simulator.list_active_plans(session_id))
         return e134_pb2.GetActivePlanIdsResponseType(
-            activated_plans=[_plan_activated(self._run_coro(self._simulator.get_plan_definition(session_id, plan_id))) for plan_id in plan_ids]
+                activated_plans=[
+                    _plan_activated(
+                        self._run_coro(self._simulator.get_plan_definition(session_id, plan_id)),
+                        self._simulator,
+                    )
+                    for plan_id in plan_ids
+                ]
         )
 
     def GetPlanDefinition(self, request, context):
@@ -369,7 +387,10 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
         try:
             active_plan_ids = self._run_coro(self._simulator.list_active_plans(session_id))
             active_plans = [
-                _plan_activated(self._run_coro(self._simulator.get_plan_definition(session_id, plan_id)))
+                _plan_activated(
+                    self._run_coro(self._simulator.get_plan_definition(session_id, plan_id)),
+                    self._simulator,
+                )
                 for plan_id in active_plan_ids
             ]
         except PermissionError as exc:
@@ -467,7 +488,7 @@ class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagemen
         )
 
     def _require_session(self, context) -> str:
-        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
         if not session_id:
             context.abort(grpc.StatusCode.UNAUTHENTICATED, "missing E132 session id")
         return session_id  # type: ignore
@@ -745,26 +766,33 @@ def _plan_definition(plan: PlanRecord):
     )
 
 
-def _plan_defined(plan: PlanRecord):
+def _plan_client_id_hash(plan: PlanRecord, simulator: Phase1Simulator) -> str:
+    try:
+        return hash_identifier(simulator.get_session(plan.owner_session_id).principal_id)
+    except PermissionError:
+        return ""
+
+
+def _plan_defined(plan: PlanRecord, simulator: Phase1Simulator):
     timestamp = Timestamp()
     timestamp.GetCurrentTime()
     return e134_pb2.DCPDefinedType(
         plan_id=plan.plan_id,
         plan_name=plan.plan_name,
         time_defined=timestamp,
-        client_id=plan.owner_session_id,
+        client_id_hash=_plan_client_id_hash(plan, simulator),
         description="Phase 1 DCP defined",
     )
 
 
-def _plan_activated(plan: PlanRecord):
+def _plan_activated(plan: PlanRecord, simulator: Phase1Simulator):
     timestamp = Timestamp()
     timestamp.GetCurrentTime()
     return e134_pb2.DCPActivatedType(
         plan_id=plan.plan_id,
         plan_name=plan.plan_name,
         time_activated=timestamp,
-        client_id=plan.owner_session_id,
+        client_id_hash=_plan_client_id_hash(plan, simulator),
         description="Phase 1 DCP activated",
     )
 
@@ -792,7 +820,7 @@ def _notification_response(record: GeneratedRecord):
                 plan_id=record.plan_id or "",
                 plan_name=str(record.value or record.attributes.get("plan_name", "")),
                 time_defined=timestamp,
-                client_id_hash=str(record.attributes.get("session_id_hash", "")),
+                client_id_hash=str(record.attributes.get("client_id_hash", "")),
                 description="DCP defined",
             )
         )
@@ -804,7 +832,7 @@ def _notification_response(record: GeneratedRecord):
                         plan_id=record.plan_id or "",
                         plan_name=str(record.value or record.attributes.get("plan_name", "")),
                         time_activated=timestamp,
-                        client_id_hash=str(record.attributes.get("session_id_hash", "")),
+                        client_id_hash=str(record.attributes.get("client_id_hash", "")),
                         description="DCP activated",
                     )
                 ]
@@ -817,7 +845,7 @@ def _notification_response(record: GeneratedRecord):
                     e134_pb2.DCPDeactivatedType(
                         plan_id=record.plan_id or "",
                         time_deactivated=timestamp,
-                        client_id_hash=str(record.attributes.get("session_id_hash", "")),
+                        client_id_hash=str(record.attributes.get("client_id_hash", "")),
                         reason="deactivated",
                     )
                 ]
@@ -828,7 +856,7 @@ def _notification_response(record: GeneratedRecord):
             dcp_deleted_notification=e134_pb2.DCPDeletedType(
                 plan_id=record.plan_id or "",
                 time_deleted=timestamp,
-                client_id_hash=str(record.attributes.get("session_id_hash", "")),
+                client_id_hash=str(record.attributes.get("client_id_hash", "")),
             )
         )
     if record.name == "DCPHibernated":
@@ -917,7 +945,16 @@ def _array_parameter_value(value):
 
 
 def _metadata_value(metadata, key: str) -> str | None:
+    normalized_key = key.lower()
     for item in metadata:
-        if item.key == key:
+        if item.key.lower() == normalized_key:
             return item.value
     return None
+
+
+def _session_id_from_metadata(simulator: Phase1Simulator, metadata) -> str | None:
+    return simulator.resolve_session_reference(
+        session_id=_metadata_value(metadata, LEGACY_SESSION_ID_METADATA_KEY),
+        session_id_hash=_metadata_value(metadata, SESSION_ID_METADATA_KEY),
+        client_id_hash=_metadata_value(metadata, CLIENT_ID_METADATA_KEY),
+    )

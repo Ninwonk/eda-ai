@@ -190,16 +190,16 @@ Callers do not pass plaintext credentials through tool arguments. Credentials ar
 | `equipment_id` | Expected equipment identity |
 | `credential_provider` | `env`, `file`, `vault`, or custom provider |
 | `credential_ref` | Provider-specific reference to the ACL password/secret |
-| `hash_algorithm` | Algorithm and version used to compute E132 password/challenge hashes |
+| `hash_algorithm` | Algorithm and version used to compute E132 password/challenge hashes; defaults to `pbkdf2-hmac-sha256-100000` |
 | `tls_profile` | CA bundle, client certificate, client key, server name, and mTLS policy |
 
 `connect()` runs the E132 challenge sequence:
 
 1. Call `GetEquipmentInformation(equipment_id, client_id)`.
 2. Resolve the ACL password through the credential provider.
-3. Compute `challenge_password_hash` from the returned salt, challenge token, password, and configured algorithm.
+3. Compute `challenge_password_hash` from the returned salt, challenge token, password, and configured algorithm. The default derives `password_hash` with PBKDF2-HMAC-SHA-256/100000 and then computes `HMAC-SHA-256(password_hash, challenge_token)`.
 4. Call `EstablishSession` with the computed challenge hash and destination settings.
-5. Store the returned session ID in memory and attach session metadata to all session-bound unary and streaming RPCs.
+5. Store the returned session ID in memory and attach `sessionidhash` and `clientidhash` metadata to all session-bound unary and streaming RPCs.
 6. Start `SessionUsageStream` and Consumer services.
 
 Authentication failures map to typed exceptions such as `EdaAuthenticationError`, `EdaAuthorizationError`, `EdaCredentialExpiredError`, and `EdaAccountLockedError` when the returned error information supports that distinction.
@@ -392,6 +392,7 @@ eda_sdk:
     - name: "HB-C2W-9000-A"
       equipment_id: "HB-C2W-9000"
       compatibility_profile: "simulator_extended"
+      hash_algorithm: "pbkdf2-hmac-sha256-100000"
       host: "localhost"
       port: 50051
       security_profile: "production"

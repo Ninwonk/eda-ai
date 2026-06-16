@@ -75,6 +75,10 @@ from eda_sdk.security.credentials import (
     FileCredentialProvider,
     PlaintextCredentialProvider,
 )
+from eda_sdk.security.hashing import (
+    LEGACY_E132_SHA256_HASH_ALGORITHM,
+    normalize_hash_algorithm,
+)
 from eda_sdk.store.persistence import InMemorySdkPersistence, SdkPersistencePort
 
 logger = logging.getLogger(__name__)
@@ -114,6 +118,9 @@ def _parse_sdk_config(
                 name=str(item["name"]),
                 equipment_id=str(item.get("equipment_id", item["name"])),
                 compatibility_profile=str(item.get("compatibility_profile", "local_dev")),
+                hash_algorithm=str(
+                    item.get("hash_algorithm", "pbkdf2-hmac-sha256-100000")
+                ),
                 host=str(item.get("host", "localhost")),
                 port=int(item["port"]),
                 client_id=str(item.get("client_id", DEFAULT_PRINCIPAL_ID)),
@@ -241,6 +248,23 @@ class EdaService:
             raise RuntimeError(f"No E125 endpoint configured for equipment '{equipment_name}'.")
         return self.connection_manager.get_e125_client(equipment_name)
 
+    def _connection_client_id(self, equipment_name: str) -> str:
+        conn = self._connections.get(equipment_name, {})
+        value = str(conn.get("principal_id", ""))
+        if value:
+            return value
+        eq_conn = self._equipment_connections.get(equipment_name)
+        return eq_conn.client_id if eq_conn else DEFAULT_PRINCIPAL_ID
+
+    def _include_legacy_session_metadata(self, equipment_name: str) -> bool:
+        eq_conn = self._equipment_connections.get(equipment_name)
+        if eq_conn is None:
+            return False
+        return (
+            normalize_hash_algorithm(eq_conn.hash_algorithm)
+            == LEGACY_E132_SHA256_HASH_ALGORITHM
+        )
+
     def _resolve_password(
         self,
         equipment_name: str,
@@ -328,6 +352,7 @@ class EdaService:
         consumer_server = E134ConsumerGrpcServer(
             self._consumer,
             equipment_name=equipment_name,
+            client_id=resolved_principal_id,
             connection_registry=self._registry,
             **consumer_tls_kwargs,
         )
@@ -362,18 +387,26 @@ class EdaService:
                 self._e134_clients[equipment_name] = E134GrpcClient(
                     e134_ep,
                     session.session_id,
+                    client_id=resolved_principal_id,
                     tls_enabled=eq_conn.tls_enabled or eq_conn.tls_mtls,
                     tls_mtls=eq_conn.tls_mtls,
                     tls_ca_cert=eq_conn.tls_ca_cert,
                     tls_client_cert=eq_conn.tls_client_cert,
                     tls_client_key=eq_conn.tls_client_key,
                     tls_server_name=eq_conn.tls_server_name,
+                    include_legacy_session_id_metadata=self._include_legacy_session_metadata(
+                        equipment_name
+                    ),
                 )
             else:
                 e134_ep = self._default_e134_endpoint or self._default_e132_endpoint
                 if e134_ep is None:
                     raise RuntimeError(f"No E134 endpoint for equipment '{equipment_name}'")
-                self._e134_clients[equipment_name] = E134GrpcClient(e134_ep, session.session_id)
+                self._e134_clients[equipment_name] = E134GrpcClient(
+                    e134_ep,
+                    session.session_id,
+                    client_id=resolved_principal_id,
+                )
 
             # Start session keepalive (SessionUsageStream ping)
             ping_interval = (
@@ -383,6 +416,7 @@ class EdaService:
             )
             e132_client.start_session_keepalive(
                 session.session_id,
+                resolved_principal_id,
                 ping_interval_seconds=ping_interval,
                 on_failure=self._on_session_keepalive_failure,
             )
@@ -425,7 +459,10 @@ class EdaService:
         if session_id is not None and e132_client is not None:
             try:
                 e132_client.stop_session_keepalive(session_id)
-                e132_client.close_session(session_id)
+                e132_client.close_session(
+                    session_id,
+                    client_id=self._connection_client_id(equipment_name),
+                )
             except Exception:
                 logger.exception("Failed to close E132 session for %s", equipment_name)
         if equipment_name in self._connections:
@@ -463,7 +500,10 @@ class EdaService:
             if e132_client is not None:
                 try:
                     e132_client.stop_session_keepalive(session_id)
-                    e132_client.close_session(session_id)
+                    e132_client.close_session(
+                        session_id,
+                        client_id=self._connection_client_id(equipment_name),
+                    )
                 except Exception:
                     logger.exception("Failed to close E132 session for %s during service close", equipment_name)
         self._sessions.clear()
@@ -802,8 +842,7 @@ class EdaService:
 
                 try:
                     eq_conn = self._equipment_connections.get(equipment_name)
-                    conn_data = self._connections.get(equipment_name, {})
-                    principal_id = str(conn_data.get("principal_id", DEFAULT_PRINCIPAL_ID))
+                    principal_id = self._connection_client_id(equipment_name)
                     resolved_password = self._resolve_password(equipment_name)
 
                     e132_client = self._get_e132_client(equipment_name)
@@ -840,12 +879,16 @@ class EdaService:
                         self._e134_clients[equipment_name] = E134GrpcClient(
                             e134_ep,
                             session.session_id,
+                            client_id=principal_id,
                             tls_enabled=eq_conn.tls_enabled or eq_conn.tls_mtls,
                             tls_mtls=eq_conn.tls_mtls,
                             tls_ca_cert=eq_conn.tls_ca_cert,
                             tls_client_cert=eq_conn.tls_client_cert,
                             tls_client_key=eq_conn.tls_client_key,
                             tls_server_name=eq_conn.tls_server_name,
+                            include_legacy_session_id_metadata=self._include_legacy_session_metadata(
+                                equipment_name
+                            ),
                         )
                     else:
                         e134_ep = self._default_e134_endpoint or self._default_e132_endpoint
@@ -853,11 +896,13 @@ class EdaService:
                             self._e134_clients[equipment_name] = E134GrpcClient(
                                 e134_ep,
                                 session.session_id,
+                                client_id=principal_id,
                             )
 
                     ping_interval = eq_conn.ping_interval_seconds if eq_conn else 30.0
                     e132_client.start_session_keepalive(
                         session.session_id,
+                        principal_id,
                         ping_interval_seconds=ping_interval,
                         on_failure=self._on_session_keepalive_failure,
                     )
@@ -992,10 +1037,11 @@ class EdaService:
     async def get_e132_security_snapshot(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> dict[str, object]:
         e132_client = self._get_e132_client(equipment_name)
         sid = self._sessions.get(equipment_name)
+        client_id = self._connection_client_id(equipment_name)
         return {
-            "defined_privileges": e132_client.list_defined_privileges(session_id=sid),
-            "acl": e132_client.list_acl(session_id=sid),
-            "active_sessions": e132_client.list_active_sessions(session_id=sid),
+            "defined_privileges": e132_client.list_defined_privileges(session_id=sid, client_id=client_id),
+            "acl": e132_client.list_acl(session_id=sid, client_id=client_id),
+            "active_sessions": e132_client.list_active_sessions(session_id=sid, client_id=client_id),
             "transport": "grpc-e132",
         }
 
@@ -1003,7 +1049,11 @@ class EdaService:
         eq = self._require_single_equipment(equipment_name)
         await self._ensure_connected(eq)
         session_id = self._sessions.get(eq)
-        return self._get_e125_client(eq).get_metadata(eq, session_id=session_id)
+        return self._get_e125_client(eq).get_metadata(
+            eq,
+            session_id=session_id,
+            client_id=self._connection_client_id(eq),
+        )
 
     async def list_connections(self) -> list[ConnectionStatus]:
         statuses: list[ConnectionStatus] = []
@@ -1332,6 +1382,7 @@ class EdaService:
         return self._get_e125_client(eq).get_equipment_structure(
             eq,
             session_id=self._sessions.get(eq),
+            client_id=self._connection_client_id(eq),
         )
 
     async def get_node_descriptions(
@@ -1345,6 +1396,7 @@ class EdaService:
             eq,
             session_id=self._sessions.get(eq),
             node_ids=node_ids,
+            client_id=self._connection_client_id(eq),
         )
 
     async def get_parameters_metadata(
@@ -1355,6 +1407,7 @@ class EdaService:
         return self._get_e125_client(eq).get_parameters(
             eq,
             session_id=self._sessions.get(eq),
+            client_id=self._connection_client_id(eq),
         )
 
     async def get_events_metadata(
@@ -1365,6 +1418,7 @@ class EdaService:
         return self._get_e125_client(eq).get_events(
             eq,
             session_id=self._sessions.get(eq),
+            client_id=self._connection_client_id(eq),
         )
 
     async def get_exceptions_metadata(
@@ -1375,6 +1429,7 @@ class EdaService:
         return self._get_e125_client(eq).get_exceptions(
             eq,
             session_id=self._sessions.get(eq),
+            client_id=self._connection_client_id(eq),
         )
 
     async def get_type_definitions(
@@ -1385,6 +1440,7 @@ class EdaService:
         return self._get_e125_client(eq).get_type_definitions(
             eq,
             session_id=self._sessions.get(eq),
+            client_id=self._connection_client_id(eq),
         )
 
     async def get_units(
@@ -1395,6 +1451,7 @@ class EdaService:
         return self._get_e125_client(eq).get_units(
             eq,
             session_id=self._sessions.get(eq),
+            client_id=self._connection_client_id(eq),
         )
 
     async def get_semi_object_types(
@@ -1405,6 +1462,7 @@ class EdaService:
         return self._get_e125_client(eq).get_semi_object_types(
             eq,
             session_id=self._sessions.get(eq),
+            client_id=self._connection_client_id(eq),
         )
 
     async def get_latest_metadata_revision(
@@ -1415,6 +1473,7 @@ class EdaService:
         return self._get_e125_client(eq).get_latest_metadata_revision(
             eq,
             session_id=self._sessions.get(eq),
+            client_id=self._connection_client_id(eq),
         )
 
     async def get_metadata_status(
@@ -1429,6 +1488,7 @@ class EdaService:
         return self._get_e125_client(eq).get_full_metadata(
             eq,
             session_id=self._sessions.get(eq),
+            client_id=self._connection_client_id(eq),
         )
 
     # ------------------------------------------------------------------
@@ -1452,6 +1512,7 @@ class EdaService:
         result = self._get_e125_client(eq).get_state_machines(
             eq,
             session_id=self._sessions.get(eq),
+            client_id=self._connection_client_id(eq),
         )
         if locator:
             result = [s for s in result if getattr(s, 'locator', None) == locator]
@@ -1531,7 +1592,11 @@ class EdaService:
         if resolved_names is None:
             try:
                 session_id = self._sessions.get(eq)
-                param_defs = self._get_e125_client(eq).get_parameters(eq, session_id=session_id)
+                param_defs = self._get_e125_client(eq).get_parameters(
+                    eq,
+                    session_id=session_id,
+                    client_id=self._connection_client_id(eq),
+                )
                 if param_defs:
                     resolved_names = [p.parameter_id for p in param_defs]
             except Exception:

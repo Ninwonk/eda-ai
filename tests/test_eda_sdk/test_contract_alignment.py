@@ -99,7 +99,7 @@ async def test_consumer_stamps_equipment_context_on_records() -> None:
     assert records[0].equipment_id == "EQ-9000"
     assert records[0].source_profile == "vendor_compat"
     assert records[0].session_id_hash is not None
-    assert len(records[0].session_id_hash) == 16
+    assert len(records[0].session_id_hash) == 64
     assert "session-abc" not in records[0].session_id_hash
 
 

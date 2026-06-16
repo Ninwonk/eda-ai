@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 import dataclasses
-import hashlib
+import hmac
+import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+
+from eda_sdk.security.hashing import (
+    LEGACY_E132_SHA256_HASH_ALGORITHM,
+    STANDARD_HASH_ALGORITHM,
+    derive_acl_password_hash,
+)
 
 
 class AuthorizationError(PermissionError):
@@ -21,7 +28,7 @@ class LastAdminProtectionError(PermissionError):
 @dataclass(frozen=True)
 class CredentialPolicy:
     lockout_threshold: int = 5
-    current_hash_version: str = "sim-sha256-v1"
+    current_hash_version: str = STANDARD_HASH_ALGORITHM
     minimum_password_length: int = 8
     admin_privilege: str = "security.admin"
     break_glass_last_admin: bool = False
@@ -75,9 +82,19 @@ class AuthService:
         return principal
 
     def _password_matches(self, principal: PrincipalRecord, password: str) -> bool:
-        if principal.password_hash_version == "e132-sha256-v1":
-            digest = hashlib.sha256(principal.salt + password.encode("utf-8")).hexdigest()
-            return principal.password == digest
+        if principal.password_hash_version in {
+            STANDARD_HASH_ALGORITHM,
+            LEGACY_E132_SHA256_HASH_ALGORITHM,
+        }:
+            try:
+                digest = derive_acl_password_hash(
+                    password,
+                    principal.salt,
+                    hash_algorithm=principal.password_hash_version,
+                ).hex()
+            except ValueError:
+                return False
+            return hmac.compare_digest(principal.password, digest)
         return principal.password == password
 
     def get_principal(self, principal_id: str) -> PrincipalRecord:
@@ -153,8 +170,17 @@ class AuthService:
 
     def set_password(self, principal_id: str, new_password: str) -> PrincipalRecord:
         principal = self.get_principal(principal_id)
-        principal.password = new_password
-        principal.password_hash_version = self._policy.current_hash_version
+        hash_version = self._policy.current_hash_version
+        if hash_version in {STANDARD_HASH_ALGORITHM, LEGACY_E132_SHA256_HASH_ALGORITHM}:
+            principal.salt = os.urandom(16)
+            principal.password = derive_acl_password_hash(
+                new_password,
+                principal.salt,
+                hash_algorithm=hash_version,
+            ).hex()
+        else:
+            principal.password = new_password
+        principal.password_hash_version = hash_version
         principal.password_rotated_at = datetime.now(UTC).isoformat()
         principal.password_rotation_count += 1
         self._metrics["password_rotations_total"] += 1
@@ -164,7 +190,7 @@ class AuthService:
         principal = self.get_principal(principal_id)
         principal.salt = salt
         principal.password = password_hash.hex()
-        principal.password_hash_version = "e132-sha256-v1"
+        principal.password_hash_version = STANDARD_HASH_ALGORITHM
         principal.password_rotated_at = datetime.now(UTC).isoformat()
         principal.password_rotation_count += 1
         self._metrics["password_rotations_total"] += 1

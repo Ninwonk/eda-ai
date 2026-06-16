@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import hashlib
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from eda_sdk.models.wire import GeneratedRecord
 from eda_sdk.models.records import ConsumerStatus
+from eda_sdk.security.hashing import hash_identifier
 from eda_sdk.store.persistence import SdkPersistencePort
 from eda_sdk.transforms.generated_record import to_sdk_record
 
@@ -62,7 +62,7 @@ class EdaConsumer:
         if source_profile:
             ctx["source_profile"] = source_profile
         if session_id:
-            ctx["session_id_hash"] = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16]
+            ctx["session_id_hash"] = hash_identifier(session_id)
         self._equipment_context[equipment_name] = ctx
 
     def remember_plan_parameters(

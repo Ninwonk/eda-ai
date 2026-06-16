@@ -10,6 +10,7 @@ from typing import Any, TYPE_CHECKING
 import grpc
 
 from eda_sdk.models.records import PlanDefinition
+from eda_sdk.security.hashing import build_session_metadata
 
 
 logger = logging.getLogger(__name__)
@@ -105,12 +106,14 @@ def _parameter_value_item(parameter_value: Any) -> Any:
 class E134GrpcClient:
     endpoint: str
     session_id: str
+    client_id: str = ""
     tls_enabled: bool = False
     tls_mtls: bool = False
     tls_ca_cert: str | None = None
     tls_client_cert: str | None = None
     tls_client_key: str | None = None
     tls_server_name: str | None = None
+    include_legacy_session_id_metadata: bool = False
 
     def __post_init__(self) -> None:
         from eda_sdk.client.e132_grpc_client import _make_channel
@@ -271,7 +274,11 @@ class E134GrpcClient:
         self._channel.close()
 
     def _metadata(self) -> tuple[tuple[str, str], ...]:
-        return (("session-id", self.session_id),)
+        return build_session_metadata(
+            self.session_id,
+            self.client_id,
+            include_legacy_session_id=self.include_legacy_session_id_metadata,
+        )
 
     # ------------------------------------------------------------------
     # Live equipment state RPCs (E134 §7.x)

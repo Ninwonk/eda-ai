@@ -104,6 +104,9 @@ class EquipmentConnection:
     compatibility_profile: str = "local_dev"
     """Compatibility profile: ``local_dev``, ``simulator_extended``, ``production``."""
 
+    hash_algorithm: str = "pbkdf2-hmac-sha256-100000"
+    """E132 password/challenge hash algorithm for this equipment connection."""
+
     tls_enabled: bool = False
     """Enable TLS on the gRPC channel.  Required for production."""
 

@@ -7,6 +7,11 @@ import grpc
 from google.protobuf.timestamp_pb2 import Timestamp
 
 from simulator.services.eda_simulator import Phase1Simulator
+from eda_sdk.security.hashing import (
+    CLIENT_ID_METADATA_KEY,
+    LEGACY_SESSION_ID_METADATA_KEY,
+    SESSION_ID_METADATA_KEY,
+)
 
 
 GENERATED_DIR = Path(__file__).resolve().parents[2] / "protos" / "generated"
@@ -383,7 +388,7 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
         Does NOT call context.abort() — callers are responsible for returning a
         structured SEMI error response (StatusCode.OK with error field populated).
         """
-        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
         if not session_id:
             return None
         try:
@@ -396,10 +401,10 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
         """Return (session_id, error_description) pair.
 
         When session_id is None, error_description carries the reason:
-          - "missing E132 session id" — no session-id header
+          - "missing E132 session id" — no session metadata
           - other string — PermissionError from _require_session
         """
-        session_id = _metadata_value(context.invocation_metadata(), "session-id")
+        session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
         if not session_id:
             return None, "missing E132 session id"
         try:
@@ -738,10 +743,19 @@ def add_e125_servicers(server: grpc.Server, simulator: Phase1Simulator) -> None:
 
 
 def _metadata_value(metadata, key: str) -> str | None:
+    normalized_key = key.lower()
     for item in metadata:
-        if item.key == key:
+        if item.key.lower() == normalized_key:
             return item.value
     return None
+
+
+def _session_id_from_metadata(simulator: Phase1Simulator, metadata) -> str | None:
+    return simulator.resolve_session_reference(
+        session_id=_metadata_value(metadata, LEGACY_SESSION_ID_METADATA_KEY),
+        session_id_hash=_metadata_value(metadata, SESSION_ID_METADATA_KEY),
+        client_id_hash=_metadata_value(metadata, CLIENT_ID_METADATA_KEY),
+    )
 
 
 def _normalize_node_id(node_id: str, equipment_name: str) -> str:

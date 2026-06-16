@@ -19,6 +19,7 @@ from eda_sdk.models.connection import (
 from eda_sdk.models.records import PlanDefinition
 from eda_sdk.runtime.connection_registry import ConnectionRegistry
 from eda_sdk.security.credentials import CredentialProvider, PlaintextCredentialProvider
+from eda_sdk.security.hashing import LEGACY_E132_SHA256_HASH_ALGORITHM, normalize_hash_algorithm
 from eda_sdk.store.persistence import InMemorySdkPersistence, SdkPersistencePort
 
 
@@ -63,6 +64,7 @@ class ConnectionManager:
                     client_cert=eq_conn.tls_client_cert,
                     client_key=eq_conn.tls_client_key,
                     server_name=eq_conn.tls_server_name,
+                    hash_algorithm=eq_conn.hash_algorithm,
                 )
             elif self.default_e132_endpoint:
                 self.e132_clients[equipment_name] = E132GrpcClient(self.default_e132_endpoint)
@@ -85,6 +87,10 @@ class ConnectionManager:
                     tls_client_cert=eq_conn.tls_client_cert,
                     tls_client_key=eq_conn.tls_client_key,
                     tls_server_name=eq_conn.tls_server_name,
+                    include_legacy_session_id_metadata=(
+                        normalize_hash_algorithm(eq_conn.hash_algorithm)
+                        == LEGACY_E132_SHA256_HASH_ALGORITHM
+                    ),
                 )
             elif self.default_e132_endpoint:
                 self.e125_clients[equipment_name] = E125GrpcClient(self.default_e132_endpoint)

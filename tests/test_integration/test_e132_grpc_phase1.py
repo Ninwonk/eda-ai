@@ -5,6 +5,11 @@ import pytest
 
 from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME
 from eda_sdk.errors import EdaAuthorizationError
+from eda_sdk.models.connection import EquipmentConnection
+from eda_sdk.security.hashing import (
+    LEGACY_E132_SHA256_HASH_ALGORITHM,
+    derive_acl_password_hash,
+)
 from eda_sdk.service import EdaService
 from simulator.config.defaults import SDK_PRIVILEGES
 from simulator import Phase1Simulator
@@ -56,6 +61,51 @@ async def test_e132_grpc_rejects_bad_challenge_response() -> None:
 
         assert simulator.list_active_sessions() == []
     finally:
+        await simulator.shutdown()
+        grpc_server.stop()
+
+
+@pytest.mark.asyncio
+async def test_e132_grpc_supports_explicit_legacy_hash_algorithm() -> None:
+    principal_id = "legacy-client"
+    password = "legacy-secret"
+    salt = b"legacy-salt-1234"
+    simulator = Phase1Simulator(
+        principals=[
+            PrincipalRecord(
+                principal_id=principal_id,
+                password=derive_acl_password_hash(
+                    password,
+                    salt,
+                    hash_algorithm=LEGACY_E132_SHA256_HASH_ALGORITHM,
+                ).hex(),
+                privileges=SDK_PRIVILEGES,
+                salt=salt,
+                password_hash_version=LEGACY_E132_SHA256_HASH_ALGORITHM,
+            )
+        ]
+    )
+    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server.start()
+    host, port = grpc_server.endpoint.rsplit(":", 1)
+    sdk = EdaService(
+        connections=[
+            EquipmentConnection(
+                name=DEFAULT_EQUIPMENT_NAME,
+                host=host,
+                port=int(port),
+                client_id=principal_id,
+                credential_ref=password,
+                hash_algorithm=LEGACY_E132_SHA256_HASH_ALGORITHM,
+            )
+        ]
+    )
+    try:
+        session = await sdk.connect()
+        assert session.principal_id == principal_id
+        assert len(simulator.list_active_sessions()) == 1
+    finally:
+        sdk.close()
         await simulator.shutdown()
         grpc_server.stop()
 

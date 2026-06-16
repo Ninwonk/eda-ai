@@ -134,13 +134,13 @@ Security stores are durable by design. SQLite is the default production backend 
 1. The SDK calls `GetEquipmentInformation(equipment_id, client_id)`.
 2. The simulator checks that the equipment ID is known and that the client ID resolves to a configured principal.
 3. The response includes a per-request `challenge_token` and the principal's current salt. Challenge tokens are random, single-use, short-lived, and kept server-side until they are consumed or expire.
-4. The SDK computes `challenge_password_hash` from the configured hash algorithm, returned salt, challenge token, and credential provider secret.
+4. The SDK computes `challenge_password_hash` from the configured hash algorithm, returned salt, challenge token, and credential provider secret. The default derives `password_hash` with PBKDF2-HMAC-SHA-256/100000 and binds the challenge with HMAC-SHA-256.
 5. The SDK calls `EstablishSession` with `client_id`, `challenge_password_hash`, operational/notification destinations, and endpoint information.
 6. The simulator verifies the challenge token, password hash, client lockout state, session limit policy, endpoint validity, and destination validity.
 7. If validation succeeds, the new session records the authenticated principal, resolved roles, effective privileges, endpoint, destinations, and authentication method.
 8. If validation fails, the response carries the appropriate E132 `ErrorType` or `UnauthorizedOperationType`; failed-attempt counters and audit records are updated when applicable.
 
-Hash algorithm names, iteration/work factor, challenge TTL, failed-attempt thresholds, and lockout durations are configuration-driven and versioned, so credential migration does not force all clients to rotate at the same time.
+Hash algorithm names, iteration/work factor, challenge TTL, failed-attempt thresholds, and lockout durations are configuration-driven and versioned, so credential migration does not force all clients to rotate at the same time. Legacy `e132-sha256-v1` challenge handling is available only for explicitly configured compatibility paths.
 
 **Authorization Model:**
 

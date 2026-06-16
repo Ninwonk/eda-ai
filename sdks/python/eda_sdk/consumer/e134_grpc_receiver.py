@@ -14,6 +14,7 @@ import grpc
 
 from eda_sdk.models.wire import GeneratedRecord
 from eda_sdk.consumer.receiver import EdaConsumer
+from eda_sdk.security.hashing import hash_identifier
 
 
 logger = logging.getLogger(__name__)
@@ -147,10 +148,12 @@ class E132SessionConsumerServicer(e132_grpc.E132SessionConsumerServicer):
     def __init__(
         self,
         equipment_name: str,
+        client_id: str = "",
         connection_registry=None,
         expected_peer_identity: str | None = None,
     ) -> None:
         self._equipment_name = equipment_name
+        self._client_id = client_id
         self._connection_registry = connection_registry
         self._expected_peer_identity = expected_peer_identity
 
@@ -209,9 +212,9 @@ class E132SessionConsumerServicer(e132_grpc.E132SessionConsumerServicer):
                 # Respond with a SessionPingAnswerType so equipment knows we are alive
                 yield e132_pb2.ConsumerSessionUsageStreamResponse(
                     session_ping_answer_from_receiver=e132_pb2.SessionPingAnswerType(
-                        client_id_hash=hashlib.sha256(
-                            self._equipment_name.encode()
-                        ).hexdigest()[:8]
+                        client_id_hash=hash_identifier(
+                            self._client_id or self._equipment_name
+                        )
                     )
                 )
             elif request.HasField("session_closed_notification"):
@@ -251,6 +254,7 @@ class E134ConsumerGrpcServer:
         host: str = "127.0.0.1",
         port: int = 0,
         equipment_name: str = "",
+        client_id: str = "",
         tls_enabled: bool = False,
         tls_mtls: bool = False,
         tls_ca_cert: str | None = None,
@@ -310,6 +314,7 @@ class E134ConsumerGrpcServer:
         e132_grpc.add_E132SessionConsumerServicer_to_server(
             E132SessionConsumerServicer(
                 equipment_name,
+                client_id=client_id,
                 connection_registry=connection_registry,
                 expected_peer_identity=expected_peer_identity,
             ),

@@ -22,7 +22,7 @@ sdk_demo:
   web_port: 52080
   grpc_host: 127.0.0.1
   grpc_port: 50051
-  consumer_port: 50110
+  consumer_port: 50010
   principal_id: phase1-sdk
   password: phase1-secret
   compatibility_profile: local_dev

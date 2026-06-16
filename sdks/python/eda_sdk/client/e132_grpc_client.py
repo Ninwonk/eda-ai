@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import logging
 import sys
 import threading
@@ -14,6 +13,14 @@ import grpc
 from eda_sdk.errors import translate_grpc_error
 from eda_sdk.models.metadata import InterfaceInfo
 from eda_sdk.models.session import SessionInfo, EquipmentInfo
+from eda_sdk.security.hashing import (
+    LEGACY_E132_SHA256_HASH_ALGORITHM,
+    build_session_metadata,
+    compute_challenge_password_hash,
+    derive_acl_password_hash,
+    hash_identifier,
+    normalize_hash_algorithm,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -147,8 +154,13 @@ class E132GrpcClient:
         client_cert: str | None = None,
         client_key: str | None = None,
         server_name: str | None = None,
+        hash_algorithm: str | None = None,
     ) -> None:
         self.endpoint = endpoint
+        self.hash_algorithm = normalize_hash_algorithm(hash_algorithm)
+        self._include_legacy_session_id_metadata = (
+            self.hash_algorithm == LEGACY_E132_SHA256_HASH_ALGORITHM
+        )
         self._tls_enabled = tls_enabled or tls_mtls
         self._channel = _make_channel(
             endpoint,
@@ -213,10 +225,17 @@ class E132GrpcClient:
             )
         except grpc.RpcError as exc:
             raise translate_grpc_error(exc, equipment_name, "GetEquipmentInformation") from exc
-        # sha256(challenge + sha256(salt + password)) per E132 §6.3
         salt = equipment_info.salt
-        password_hash = hashlib.sha256(salt + password.encode("utf-8")).digest()
-        challenge_hash = hashlib.sha256(equipment_info.challenge_token + password_hash).digest()
+        password_hash = derive_acl_password_hash(
+            password,
+            salt,
+            hash_algorithm=self.hash_algorithm,
+        )
+        challenge_hash = compute_challenge_password_hash(
+            password_hash,
+            equipment_info.challenge_token,
+            hash_algorithm=self.hash_algorithm,
+        )
         request = e132_pb2.EstablishSessionRequestType(
                 equipment_id=equipment_name,
                 client_id=principal_id,
@@ -247,20 +266,20 @@ class E132GrpcClient:
             established_at=datetime.now(UTC),
         )
 
-    def close_session(self, session_id: str) -> None:
+    def close_session(self, session_id: str, client_id: str | None = None) -> None:
         response = self.session_management.CloseSession(
             e132_pb2.CloseSessionRequestType(session_id_to_close=session_id),
-            metadata=(("session-id", session_id),),
+            metadata=self._metadata(session_id, client_id),
         )
         _raise_if_response_error(response, "CloseSession")
 
-    def list_defined_privileges(self, session_id: str | None = None) -> list[str]:
-        meta = [("session-id", session_id)] if session_id else []
+    def list_defined_privileges(self, session_id: str | None = None, client_id: str | None = None) -> list[str]:
+        meta = self._metadata(session_id, client_id)
         response = self.security_admin.GetDefinedPrivileges(e132_pb2.GetDefinedPrivilegesRequestType(), metadata=meta)
         return [privilege.privilege_id for privilege in response.privileges]
 
-    def list_acl(self, session_id: str | None = None) -> dict[str, list[str]]:
-        meta = [("session-id", session_id)] if session_id else []
+    def list_acl(self, session_id: str | None = None, client_id: str | None = None) -> dict[str, list[str]]:
+        meta = self._metadata(session_id, client_id)
         response = self.security_admin.GetACL(e132_pb2.GetACLRequestType(), metadata=meta)
         acl: dict[str, list[str]] = {}
         for entry in response.acl_entries:
@@ -269,8 +288,8 @@ class E132GrpcClient:
             acl[principal_id] = list(assignment.privileges)
         return acl
 
-    def list_active_sessions(self, session_id: str | None = None) -> list[str]:
-        meta = [("session-id", session_id)] if session_id else []
+    def list_active_sessions(self, session_id: str | None = None, client_id: str | None = None) -> list[str]:
+        meta = self._metadata(session_id, client_id)
         response = self.security_admin.GetActiveSessions(e132_pb2.GetActiveSessionsRequestType(), metadata=meta)
         return [session.session_id for session in response.active_sessions]
 
@@ -298,12 +317,16 @@ class E132GrpcClient:
         new_password: str,
         session_id: str | None = None,
     ) -> None:
-        meta = [("session-id", session_id)] if session_id else []
+        meta = self._metadata(session_id, client_id)
         salt_response = self.security_admin.GetNewSalt(
             e132_pb2.GetNewSaltRequestType(), metadata=meta
         )
         salt = bytes(salt_response.salt)
-        password_hash = hashlib.sha256(salt + new_password.encode("utf-8")).digest()
+        password_hash = derive_acl_password_hash(
+            new_password,
+            salt,
+            hash_algorithm=self.hash_algorithm,
+        )
         response = self.session_management.ChangeACLPassword(
             e132_pb2.ChangeACLPasswordRequestType(
                 client_id=client_id,
@@ -326,6 +349,7 @@ class E132GrpcClient:
     def start_session_keepalive(
         self,
         session_id: str,
+        client_id: str,
         ping_interval_seconds: float = 30.0,
         on_failure: Callable[[str, Exception], None] | None = None,
     ) -> None:
@@ -341,7 +365,7 @@ class E132GrpcClient:
         stop_event = threading.Event()
 
         def _run() -> None:
-            meta = [("session-id", session_id)]
+            meta = self._metadata(session_id, client_id)
             while not stop_event.is_set():
                 try:
                     def request_generator():
@@ -355,7 +379,7 @@ class E132GrpcClient:
                             # Yield an answer ping so the equipment knows we are alive
                             yield e132_pb2.SessionUsageStreamRequest(
                                 session_ping_answer_from_receiver=e132_pb2.SessionPingAnswerType(
-                                    client_id_hash=hashlib.sha256(session_id.encode()).hexdigest()[:8]
+                                    client_id_hash=hash_identifier(client_id)
                                 )
                             )
 
@@ -412,6 +436,17 @@ class E132GrpcClient:
         self._keepalive_threads[session_id] = (thread, stop_event)
         thread.start()
         logger.debug("Started E132 session keepalive for %s", session_id)
+
+    def _metadata(
+        self,
+        session_id: str | None,
+        client_id: str | None,
+    ) -> tuple[tuple[str, str], ...]:
+        return build_session_metadata(
+            session_id,
+            client_id,
+            include_legacy_session_id=self._include_legacy_session_id_metadata,
+        )
 
     def stop_session_keepalive(self, session_id: str) -> None:
         """Stop the background keepalive for *session_id* (non-blocking)."""

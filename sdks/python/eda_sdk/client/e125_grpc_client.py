@@ -7,6 +7,8 @@ from pathlib import Path
 
 import grpc
 
+from eda_sdk.security.hashing import build_session_metadata
+
 
 GENERATED_DIR = Path(__file__).resolve().parents[4] / "protos" / "generated"
 if str(GENERATED_DIR) not in sys.path:
@@ -50,6 +52,7 @@ class E125GrpcClient:
     tls_client_cert: str | None = None
     tls_client_key: str | None = None
     tls_server_name: str | None = None
+    include_legacy_session_id_metadata: bool = False
 
     def __post_init__(self) -> None:
         from eda_sdk.client.e132_grpc_client import _make_channel
@@ -68,8 +71,13 @@ class E125GrpcClient:
     # Phase 1 backward-compatible method (returns raw dict)
     # ------------------------------------------------------------------
 
-    def get_metadata(self, equipment_name: str, session_id: str | None = None) -> dict[str, object]:
-        metadata = [("session-id", session_id)] if session_id else []
+    def get_metadata(
+        self,
+        equipment_name: str,
+        session_id: str | None = None,
+        client_id: str | None = None,
+    ) -> dict[str, object]:
+        metadata = self._metadata(session_id, client_id)
         structure = self._stub.GetEquipmentStructure(e125_pb2.GetEquipmentStructureRequestType(), metadata=metadata)
         parameters = self._stub.GetParameters(e125_pb2.GetParametersRequestType(), metadata=metadata)
         events = self._stub.GetSimpleEvents(e125_pb2.GetSimpleEventsRequestType(), metadata=metadata)
@@ -100,8 +108,9 @@ class E125GrpcClient:
         self,
         equipment_name: str,
         session_id: str | None = None,
+        client_id: str | None = None,
     ) -> EquipmentNode:
-        meta = [("session-id", session_id)] if session_id else []
+        meta = self._metadata(session_id, client_id)
         response = self._stub.GetEquipmentStructure(
             e125_pb2.GetEquipmentStructureRequestType(), metadata=meta
         )
@@ -112,8 +121,9 @@ class E125GrpcClient:
         equipment_name: str,
         session_id: str | None = None,
         node_ids: list[str] | None = None,
+        client_id: str | None = None,
     ) -> list[NodeDescription]:
-        meta = [("session-id", session_id)] if session_id else []
+        meta = self._metadata(session_id, client_id)
         request = e125_pb2.GetEquipmentNodeDescriptionsRequestType(
             equipment_node_ids=node_ids or []
         )
@@ -124,8 +134,9 @@ class E125GrpcClient:
         self,
         equipment_name: str,
         session_id: str | None = None,
+        client_id: str | None = None,
     ) -> list[ParameterDef]:
-        meta = [("session-id", session_id)] if session_id else []
+        meta = self._metadata(session_id, client_id)
         response = self._stub.GetParameters(e125_pb2.GetParametersRequestType(), metadata=meta)
         return transform_parameters(response.parameters)
 
@@ -133,8 +144,9 @@ class E125GrpcClient:
         self,
         equipment_name: str,
         session_id: str | None = None,
+        client_id: str | None = None,
     ) -> list[StateMachineDef]:
-        meta = [("session-id", session_id)] if session_id else []
+        meta = self._metadata(session_id, client_id)
         response = self._stub.GetStateMachines(e125_pb2.GetStateMachinesRequestType(), metadata=meta)
         return transform_state_machines(response.state_machines)
 
@@ -142,8 +154,9 @@ class E125GrpcClient:
         self,
         equipment_name: str,
         session_id: str | None = None,
+        client_id: str | None = None,
     ) -> list[EventDef]:
-        meta = [("session-id", session_id)] if session_id else []
+        meta = self._metadata(session_id, client_id)
         response = self._stub.GetSimpleEvents(e125_pb2.GetSimpleEventsRequestType(), metadata=meta)
         return transform_events(response.simple_events)
 
@@ -151,8 +164,9 @@ class E125GrpcClient:
         self,
         equipment_name: str,
         session_id: str | None = None,
+        client_id: str | None = None,
     ) -> list[ExceptionDef]:
-        meta = [("session-id", session_id)] if session_id else []
+        meta = self._metadata(session_id, client_id)
         response = self._stub.GetExceptions(e125_pb2.GetExceptionsRequestType(), metadata=meta)
         return transform_exceptions(response.exceptions)
 
@@ -160,8 +174,9 @@ class E125GrpcClient:
         self,
         equipment_name: str,
         session_id: str | None = None,
+        client_id: str | None = None,
     ) -> list[TypeDef]:
-        meta = [("session-id", session_id)] if session_id else []
+        meta = self._metadata(session_id, client_id)
         response = self._stub.GetTypeDefinitions(
             e125_pb2.GetTypeDefinitionsRequestType(), metadata=meta
         )
@@ -171,8 +186,9 @@ class E125GrpcClient:
         self,
         equipment_name: str,
         session_id: str | None = None,
+        client_id: str | None = None,
     ) -> list[UnitDef]:
-        meta = [("session-id", session_id)] if session_id else []
+        meta = self._metadata(session_id, client_id)
         response = self._stub.GetUnits(e125_pb2.GetUnitsRequestType(), metadata=meta)
         return transform_units(response.units)
 
@@ -180,8 +196,9 @@ class E125GrpcClient:
         self,
         equipment_name: str,
         session_id: str | None = None,
+        client_id: str | None = None,
     ) -> list[SemiObjectTypeDef]:
-        meta = [("session-id", session_id)] if session_id else []
+        meta = self._metadata(session_id, client_id)
         response = self._stub.GetSEMIObjTypes(e125_pb2.GetSEMIObjTypesRequestType(), metadata=meta)
         return transform_semi_object_types(response.obj_types)
 
@@ -189,8 +206,9 @@ class E125GrpcClient:
         self,
         equipment_name: str,
         session_id: str | None = None,
+        client_id: str | None = None,
     ) -> MetadataRevisionStatus:
-        meta = [("session-id", session_id)] if session_id else []
+        meta = self._metadata(session_id, client_id)
         response = self._stub.GetLatestRevision(
             e125_pb2.GetLatestRevisionRequestType(), metadata=meta
         )
@@ -218,16 +236,17 @@ class E125GrpcClient:
         self,
         equipment_name: str,
         session_id: str | None = None,
+        client_id: str | None = None,
     ) -> EquipmentMetadata:
-        structure = self.get_equipment_structure(equipment_name, session_id)
-        parameters = self.get_parameters(equipment_name, session_id)
-        events = self.get_events(equipment_name, session_id)
-        exceptions = self.get_exceptions(equipment_name, session_id)
-        state_machines = self.get_state_machines(equipment_name, session_id)
-        type_definitions = self.get_type_definitions(equipment_name, session_id)
-        units = self.get_units(equipment_name, session_id)
-        semi_object_types = self.get_semi_object_types(equipment_name, session_id)
-        revision = self.get_latest_metadata_revision(equipment_name, session_id)
+        structure = self.get_equipment_structure(equipment_name, session_id, client_id)
+        parameters = self.get_parameters(equipment_name, session_id, client_id)
+        events = self.get_events(equipment_name, session_id, client_id)
+        exceptions = self.get_exceptions(equipment_name, session_id, client_id)
+        state_machines = self.get_state_machines(equipment_name, session_id, client_id)
+        type_definitions = self.get_type_definitions(equipment_name, session_id, client_id)
+        units = self.get_units(equipment_name, session_id, client_id)
+        semi_object_types = self.get_semi_object_types(equipment_name, session_id, client_id)
+        revision = self.get_latest_metadata_revision(equipment_name, session_id, client_id)
         return EquipmentMetadata(
             equipment_name=equipment_name,
             structure=structure,
@@ -243,3 +262,14 @@ class E125GrpcClient:
 
     def close(self) -> None:
         self._channel.close()
+
+    def _metadata(
+        self,
+        session_id: str | None,
+        client_id: str | None,
+    ) -> tuple[tuple[str, str], ...]:
+        return build_session_metadata(
+            session_id,
+            client_id,
+            include_legacy_session_id=self.include_legacy_session_id_metadata,
+        )

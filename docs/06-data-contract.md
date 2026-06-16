@@ -48,7 +48,7 @@ Every operational record contains:
 | `replayed_at` | No | Time replayed from durable queue |
 | `quality` | Yes | Data quality marker |
 | `sequence_number` | No | Per-plan or per-stream sequence where available |
-| `session_id_hash` | No | Session correlation identifier |
+| `session_id_hash` | No | Full SHA-256 hex session correlation identifier |
 | `raw_type` | No | Original protobuf oneof/type discriminator |
 
 ## 8.4 Identity Keys

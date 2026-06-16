@@ -44,7 +44,8 @@
         "consumer_port": { "type": "integer", "minimum": 0, "maximum": 65535 },
         "principal_id": { "type": "string" },
         "password": { "type": "string" },
-        "compatibility_profile": { "type": "string" }
+        "compatibility_profile": { "type": "string" },
+        "hash_algorithm": { "type": "string" }
       }
     },
     "mcp_demo": {
@@ -57,7 +58,8 @@
         "grpc_port": { "type": "integer", "minimum": 0, "maximum": 65535 },
         "principal_id": { "type": "string" },
         "password": { "type": "string" },
-        "compatibility_profile": { "type": "string" }
+        "compatibility_profile": { "type": "string" },
+        "hash_algorithm": { "type": "string" }
       }
     },
     "smoke": {
