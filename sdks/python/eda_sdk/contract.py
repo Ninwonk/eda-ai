@@ -30,7 +30,6 @@ ALPHA_API_SURFACE: dict[str, dict[str, list[str]]] = {
                 "get_runtime_status",
             ],
             "experimental": [
-                "start_phase1_default_collection",
                 "discover_interfaces",
             "get_equipment_metadata",
             "read_parameters",
@@ -46,6 +45,7 @@ ALPHA_API_SURFACE: dict[str, dict[str, list[str]]] = {
             "rotate_acl_password",
         ],
         "internal": [
+            "start_phase1_default_collection",
             "generated_proto_modules",
             "simulator_internal_registries",
             "direct_security_admin_mutation",

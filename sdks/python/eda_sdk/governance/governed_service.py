@@ -428,7 +428,6 @@ _OPERATION_CLASSIFICATION: dict[str, OperationClass] = {
     "wait_for_records": OperationClass.DIAGNOSTIC,
     "start_phase1_default_collection": OperationClass.DATA_COLLECTION_WRITE,
     "stop_phase1_default_collection": OperationClass.DATA_COLLECTION_WRITE,
-    # Preferred aliases (no phase1_ prefix)
     "start_default_collection": OperationClass.DATA_COLLECTION_WRITE,
     "stop_default_collection": OperationClass.DATA_COLLECTION_WRITE,
     "define_plan": OperationClass.DATA_COLLECTION_WRITE,
@@ -1204,7 +1203,6 @@ class GovernedEdaService:
             approval_token=approval_token,
         )
 
-    # Preferred aliases — no phase1_ prefix.
     async def start_default_collection(
         self,
         equipment_name: str | None = None,
@@ -1213,7 +1211,7 @@ class GovernedEdaService:
         caller: CallerIdentity | None = None,
         approval_token: ApprovalToken | str | None = None,
     ) -> Any:
-        """Alias for start_phase1_default_collection; prefer this name in new code."""
+        """Start the default data collection plan."""
         return await self._call(
             "start_default_collection",
             equipment_name,
@@ -1230,7 +1228,7 @@ class GovernedEdaService:
         caller: CallerIdentity | None = None,
         approval_token: ApprovalToken | str | None = None,
     ) -> Any:
-        """Alias for stop_phase1_default_collection; prefer this name in new code."""
+        """Stop the default data collection plan."""
         return await self._call(
             "stop_default_collection",
             equipment_name,

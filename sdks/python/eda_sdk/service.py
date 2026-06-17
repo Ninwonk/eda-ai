@@ -10,7 +10,6 @@ from eda_sdk.client.e132_grpc_client import E132GrpcClient
 from eda_sdk.client.e134_grpc_client import E134GrpcClient
 from eda_sdk.config.defaults import (
     DEFAULT_EQUIPMENT_NAME,
-    DEFAULT_PARAMETERS,
     DEFAULT_PASSWORD,
     DEFAULT_PLAN_NAME,
     DEFAULT_PRINCIPAL_ID,
@@ -1074,24 +1073,38 @@ class EdaService:
             )
         return statuses
 
-    async def start_phase1_default_collection(
+    async def _default_collection_parameters(self, equipment_name: str) -> tuple[str, ...]:
+        parameters = await self.get_parameters_metadata(equipment_name)
+        parameter_names = tuple(
+            parameter.parameter_id
+            for parameter in parameters
+            if parameter.parameter_id
+        )
+        if not parameter_names:
+            raise RuntimeError(
+                f"No parameters returned by server for equipment '{equipment_name}'."
+            )
+        return parameter_names[:1]
+
+    async def _start_default_collection(
         self,
-        equipment_name: str = DEFAULT_EQUIPMENT_NAME,
-        sampling_interval_seconds: float = 1.0,
+        equipment_name: str,
+        sampling_interval_seconds: float,
+        *,
+        operation_name: str,
+        include_legacy_reports: bool,
     ) -> PlanDefinition:
         if equipment_name not in self._connections:
             await self.connect(equipment_name)
-        self._assert_not_degraded(equipment_name, "start_phase1_default_collection")
+        self._assert_not_degraded(equipment_name, operation_name)
         client = self._require_e134_client(equipment_name)
-        # The Phase-1 default plan explicitly subscribes to the legacy demo
-        # event/exception pair. Without an explicit subscription the simulator
-        # delivers nothing per SEMI E134.
-        default_events = ("CycleCompleted",)
-        default_exceptions = ("HeadTemperatureHigh",)
+        default_parameters = await self._default_collection_parameters(equipment_name)
+        default_events = ("CycleCompleted",) if include_legacy_reports else ()
+        default_exceptions = ("HeadTemperatureHigh",) if include_legacy_reports else ()
         plan = client.define_plan(
             equipment_name=equipment_name,
             plan_name=DEFAULT_PLAN_NAME,
-            parameters=DEFAULT_PARAMETERS,
+            parameters=default_parameters,
             sampling_interval_seconds=sampling_interval_seconds,
             events=default_events,
             exceptions=default_exceptions,
@@ -1101,8 +1114,8 @@ class EdaService:
             equipment_name=equipment_name,
             plan_name=plan.plan_name,
             parameters=plan.parameters,
-            events=plan.events or default_events,
-            exceptions=plan.exceptions or default_exceptions,
+            events=plan.events,
+            exceptions=plan.exceptions,
         )
         self._active_plans[equipment_name] = active
         self._consumer.remember_plan_parameters(
@@ -1113,8 +1126,22 @@ class EdaService:
         self._update_plan_projection(equipment_name, active, "ACTIVE")
         return active
 
-    async def stop_phase1_default_collection(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> None:
-        self._assert_not_degraded(equipment_name, "stop_phase1_default_collection")
+    async def start_default_collection(
+        self,
+        equipment_name: str = DEFAULT_EQUIPMENT_NAME,
+        sampling_interval_seconds: float = 1.0,
+    ) -> PlanDefinition:
+        """Start the default data collection plan using server metadata."""
+        return await self._start_default_collection(
+            equipment_name=equipment_name,
+            sampling_interval_seconds=sampling_interval_seconds,
+            operation_name="start_default_collection",
+            include_legacy_reports=False,
+        )
+
+    async def stop_default_collection(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> None:
+        """Stop the default data collection plan."""
+        self._assert_not_degraded(equipment_name, "stop_default_collection")
         active = self._active_plans.get(equipment_name)
         if active and active.plan_id:
             self._require_e134_client(equipment_name).deactivate_plan(active.plan_id)
@@ -1122,33 +1149,26 @@ class EdaService:
             self._active_plans[equipment_name] = None
 
     # ------------------------------------------------------------------
-    # Compatibility aliases — prefer these names in new code.
-    # The phase1_ prefix is a historical artefact; the methods are not
-    # specific to any protocol phase.
+    # Backward-compatible aliases. The phase1_ prefix is historical; new code
+    # should use start_default_collection / stop_default_collection.
     # ------------------------------------------------------------------
 
-    async def start_default_collection(
+    async def start_phase1_default_collection(
         self,
         equipment_name: str = DEFAULT_EQUIPMENT_NAME,
         sampling_interval_seconds: float = 1.0,
     ) -> PlanDefinition:
-        """Start the default data collection plan.
-
-        Alias for :meth:`start_phase1_default_collection`.  Prefer this name
-        in new code; the ``phase1_`` prefix is a historical artefact.
-        """
-        return await self.start_phase1_default_collection(
+        """Backward-compatible legacy default collection helper."""
+        return await self._start_default_collection(
             equipment_name=equipment_name,
             sampling_interval_seconds=sampling_interval_seconds,
+            operation_name="start_phase1_default_collection",
+            include_legacy_reports=True,
         )
 
-    async def stop_default_collection(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> None:
-        """Stop the default data collection plan.
-
-        Alias for :meth:`stop_phase1_default_collection`.  Prefer this name
-        in new code; the ``phase1_`` prefix is a historical artefact.
-        """
-        return await self.stop_phase1_default_collection(equipment_name=equipment_name)
+    async def stop_phase1_default_collection(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> None:
+        """Backward-compatible alias for :meth:`stop_default_collection`."""
+        return await self.stop_default_collection(equipment_name=equipment_name)
 
     async def define_plan(
         self,

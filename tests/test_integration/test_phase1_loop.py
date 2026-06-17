@@ -5,7 +5,12 @@ import asyncio
 import pytest
 import grpc
 
-from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME, DEFAULT_PASSWORD, DEFAULT_PRINCIPAL_ID
+from eda_sdk.config.defaults import (
+    DEFAULT_EQUIPMENT_NAME,
+    DEFAULT_PASSWORD,
+    DEFAULT_PLAN_NAME,
+    DEFAULT_PRINCIPAL_ID,
+)
 from eda_sdk.models.records import DataQuery, EventQuery, ExceptionQuery
 from eda_sdk.service import EdaService
 from mcp_server.adapter import EdaMcpAdapter
@@ -40,10 +45,11 @@ async def test_sdk_bootstrap_receives_records_and_mcp_queries_history() -> None:
         assert status.connected is True
         assert status.receiving is True
         assert status.data_records >= 4
-        assert plan.plan_name == "Phase1DefaultCollection"
+        assert plan.plan_name == DEFAULT_PLAN_NAME
+        parameter_name = plan.parameters[0]
 
         data = await sdk.query_collected_data(
-            DataQuery(equipment_name=DEFAULT_EQUIPMENT_NAME, parameter_names=("BondForce",))
+            DataQuery(equipment_name=DEFAULT_EQUIPMENT_NAME, parameter_names=(parameter_name,))
         )
         events = await _wait_for_query(
             lambda: sdk.query_events(EventQuery(equipment_name=DEFAULT_EQUIPMENT_NAME))
@@ -60,14 +66,14 @@ async def test_sdk_bootstrap_receives_records_and_mcp_queries_history() -> None:
         mcp_status = await mcp.eda_get_consumer_status(DEFAULT_EQUIPMENT_NAME)
         mcp_data = await mcp.eda_query_collected_data(
             equipment_name=DEFAULT_EQUIPMENT_NAME,
-            parameter_names=["BondForce"],
+            parameter_names=[parameter_name],
         )
         mcp_events = await mcp.eda_query_events(equipment_name=DEFAULT_EQUIPMENT_NAME)
         mcp_exceptions = await mcp.eda_query_exceptions(equipment_name=DEFAULT_EQUIPMENT_NAME)
 
         assert mcp_status["status"]["data_records"] >= 4
         assert mcp_data["records"]
-        assert mcp_data["summary"]["BondForce"]["count"] >= 1
+        assert mcp_data["summary"][parameter_name]["count"] >= 1
         assert mcp_events["records"]
         assert mcp_exceptions["records"]
     finally:
@@ -129,17 +135,18 @@ async def test_query_filters_and_restart_memory_limit() -> None:
     grpc_server.start()
     sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
     try:
-        await sdk.start_phase1_default_collection(sampling_interval_seconds=0.05)
+        plan = await sdk.start_phase1_default_collection(sampling_interval_seconds=0.05)
         await sdk.wait_for_records(min_records=4, timeout_seconds=2)
+        parameter_name = plan.parameters[0]
 
-        bond_force = await sdk.query_collected_data(
-            DataQuery(equipment_name=DEFAULT_EQUIPMENT_NAME, parameter_names=("BondForce",))
+        collected = await sdk.query_collected_data(
+            DataQuery(equipment_name=DEFAULT_EQUIPMENT_NAME, parameter_names=(parameter_name,))
         )
         unknown_parameter = await sdk.query_collected_data(
             DataQuery(equipment_name=DEFAULT_EQUIPMENT_NAME, parameter_names=("Unknown",))
         )
 
-        assert bond_force
+        assert collected
         assert unknown_parameter == []
 
         restarted_sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
@@ -186,8 +193,9 @@ async def test_mcp_stdio_protocol_lists_and_calls_tools() -> None:
     grpc_server.start()
     sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
     try:
-        await sdk.start_phase1_default_collection(sampling_interval_seconds=0.05)
+        plan = await sdk.start_phase1_default_collection(sampling_interval_seconds=0.05)
         await sdk.wait_for_records(min_records=4, timeout_seconds=2)
+        parameter_name = plan.parameters[0]
         server = MinimalMcpStdioServer(EdaMcpAdapter(sdk))
 
         initialize = await server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
@@ -201,7 +209,7 @@ async def test_mcp_stdio_protocol_lists_and_calls_tools() -> None:
                     "name": "eda_query_collected_data",
                     "arguments": {
                         "equipment_name": DEFAULT_EQUIPMENT_NAME,
-                        "parameter_names": ["BondForce"],
+                        "parameter_names": [parameter_name],
                     },
                 },
             }
@@ -217,7 +225,7 @@ async def test_mcp_stdio_protocol_lists_and_calls_tools() -> None:
         }
         assert call is not None
         assert call["result"]["isError"] is False
-        assert "BondForce" in call["result"]["content"][0]["text"]
+        assert parameter_name in call["result"]["content"][0]["text"]
     finally:
         sdk.close()
         grpc_server.run_coroutine(simulator.shutdown())

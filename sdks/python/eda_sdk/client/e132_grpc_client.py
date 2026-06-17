@@ -307,7 +307,10 @@ class E132GrpcClient:
             response = self.session_management.IsEquipmentServerAlive(
                 e132_pb2.IsEquipmentServerAliveRequestType()
             )
-            return not getattr(response, "error", None)
+            # `error` lives inside the `error_information` oneof; an unset oneof means the
+            # server is healthy. Testing `response.error` directly is wrong because an empty
+            # protobuf message is always truthy, which made this always report "not alive".
+            return response.WhichOneof("error_information") is None
         except grpc.RpcError:
             return False
 
