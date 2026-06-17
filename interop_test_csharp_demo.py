@@ -96,7 +96,19 @@ async def main() -> int:
         step(3, "discover_interfaces (E132)")
         try:
             ifaces = await sdk.discover_interfaces(EQUIPMENT_ID)
-            print(f"    ✓ 返回 {len(ifaces)} 个接口")
+            names = {iface.name for iface in ifaces}
+            expected = {
+                "E132SessionManagement",
+                "E132SecurityAdmin",
+                "E125EquipmentMetadataManagement",
+                "E134DataCollectionManagement",
+            }
+            missing = expected - names
+            if missing:
+                print(f"    ✗ 接口发现缺失: {sorted(missing)}; 返回={sorted(names)}")
+                failures += 1
+            else:
+                print(f"    ✓ 返回 {len(ifaces)} 个接口: {sorted(names)}")
         except Exception as e:
             print(f"    ✗ 异常: {type(e).__name__}: {e}")
             failures += 1
