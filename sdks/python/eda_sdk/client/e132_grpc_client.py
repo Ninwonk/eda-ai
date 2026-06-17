@@ -302,11 +302,13 @@ class E132GrpcClient:
     def list_defined_privileges(self, session_id: str | None = None, client_id: str | None = None) -> list[str]:
         meta = self._metadata(session_id, client_id)
         response = self.security_admin.GetDefinedPrivileges(e132_pb2.GetDefinedPrivilegesRequestType(), metadata=meta)
+        _raise_if_response_error(response, "GetDefinedPrivileges")
         return [privilege.privilege_id for privilege in response.privileges]
 
     def list_acl(self, session_id: str | None = None, client_id: str | None = None) -> dict[str, list[str]]:
         meta = self._metadata(session_id, client_id)
         response = self.security_admin.GetACL(e132_pb2.GetACLRequestType(), metadata=meta)
+        _raise_if_response_error(response, "GetACL")
         acl: dict[str, list[str]] = {}
         for entry in response.acl_entries:
             assignment = entry.privilege_assignment
@@ -317,6 +319,7 @@ class E132GrpcClient:
     def list_active_sessions(self, session_id: str | None = None, client_id: str | None = None) -> list[str]:
         meta = self._metadata(session_id, client_id)
         response = self.security_admin.GetActiveSessions(e132_pb2.GetActiveSessionsRequestType(), metadata=meta)
+        _raise_if_response_error(response, "GetActiveSessions")
         return [session.session_id for session in response.active_sessions]
 
     def list_active_session_details(
@@ -329,6 +332,7 @@ class E132GrpcClient:
             e132_pb2.GetActiveSessionsRequestType(),
             metadata=meta,
         )
+        _raise_if_response_error(response, "GetActiveSessions")
         sessions: list[dict[str, object]] = []
         for session in response.active_sessions:
             endpoint: dict[str, object] | None = None
