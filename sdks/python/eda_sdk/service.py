@@ -1573,6 +1573,19 @@ class EdaService:
             client_id=self._connection_client_id(eq),
         )
 
+    async def notify_on_metadata_revisions(
+        self,
+        enabled: bool = True,
+        equipment_name: str | None = None,
+    ) -> None:
+        eq = self._require_single_equipment(equipment_name)
+        await self._ensure_connected(eq)
+        self._get_e125_client(eq).notify_on_revisions(
+            enabled,
+            session_id=self._sessions.get(eq),
+            client_id=self._connection_client_id(eq),
+        )
+
     async def get_metadata_status(
         self, equipment_name: str | None = None
     ) -> MetadataRevisionStatus:

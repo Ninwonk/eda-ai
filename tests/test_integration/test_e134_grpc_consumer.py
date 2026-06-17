@@ -4,10 +4,15 @@ from datetime import UTC, datetime
 
 import pytest
 
-from eda_sdk.consumer.e134_grpc_receiver import _generated_records_from_new_data
+from eda_sdk.consumer.e134_grpc_receiver import (
+    _generated_records_from_new_data,
+    _metadata_revision_record,
+)
+from eda_sdk.consumer.receiver import EdaConsumer
 from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME, DEFAULT_PLAN_NAME
-from eda_sdk.models.records import DataQuery
+from eda_sdk.models.records import DataQuery, NotificationQuery
 from eda_sdk.service import EdaService
+from eda_sdk.store.persistence import InMemorySdkPersistence
 from simulator import Phase1Simulator
 from simulator.services.grpc_runtime import Phase1GrpcServer
 from protos.generated import semi_e125_02_1225_pb2 as e125_pb2
@@ -204,3 +209,28 @@ def test_consumer_converts_standard_trace_report_new_data() -> None:
     assert record.value == 21.5
     assert record.attributes["trace_request_id"] == 4
     assert record.attributes["collected_data_index"] == 1
+
+
+@pytest.mark.asyncio
+async def test_consumer_persists_e125_metadata_revision_notification() -> None:
+    store = InMemorySdkPersistence()
+    consumer = EdaConsumer(store)
+    revision_time = datetime(2026, 6, 17, 1, 2, 3, tzinfo=UTC)
+    notification = e125_pb2.MetadataRevisedNotificationType(
+        metadata_fingerprint="fingerprint-1"
+    )
+    notification.revision_date_time.FromDatetime(revision_time)
+    record = _metadata_revision_record(notification, DEFAULT_EQUIPMENT_NAME)
+
+    await consumer.receive(record)
+    notifications = await store.query_notifications(
+        NotificationQuery(
+            equipment_name=DEFAULT_EQUIPMENT_NAME,
+            notification_type="metadata_revised",
+        )
+    )
+
+    assert len(notifications) == 1
+    assert notifications[0].message == "fingerprint-1"
+    assert notifications[0].attributes["metadata_fingerprint"] == "fingerprint-1"
+    assert notifications[0].attributes["transport"] == "e125-grpc"

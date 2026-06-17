@@ -5,7 +5,7 @@ import logging
 import sys
 import threading
 from concurrent import futures
-from datetime import timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import hashlib
@@ -236,8 +236,10 @@ class E125EquipmentMetadataConsumerServicer(
 ):
     """Receives E125 metadata revision notifications from equipment."""
 
-    def __init__(self, equipment_name: str) -> None:
+    def __init__(self, equipment_name: str, consumer: EdaConsumer, run_coro) -> None:
         self._equipment_name = equipment_name
+        self._consumer = consumer
+        self._run_coro = run_coro
 
     def ConsumerEquipmentMetadataNotificationUsageStream(
         self, request_iterator, context
@@ -245,6 +247,8 @@ class E125EquipmentMetadataConsumerServicer(
         for request in request_iterator:
             if request.HasField("metadata_revised_notification"):
                 notification = request.metadata_revised_notification
+                record = _metadata_revision_record(notification, self._equipment_name)
+                self._run_coro(self._consumer.receive(record))
                 logger.info(
                     "Metadata revision notification for equipment '%s': %s",
                     self._equipment_name,
@@ -327,7 +331,11 @@ class E134ConsumerGrpcServer:
             self._server,
         )
         e125_grpc.add_E125EquipmentMetadataConsumerServicer_to_server(
-            E125EquipmentMetadataConsumerServicer(equipment_name),
+            E125EquipmentMetadataConsumerServicer(
+                equipment_name,
+                consumer,
+                self.run_coroutine,
+            ),
             self._server,
         )
 
@@ -673,3 +681,34 @@ def _notification_record_from_stream_request(request, equipment_name: str) -> Ge
             attributes={"notification_type": "dcp_activation_notification", "plan_ids": plan_ids},
         )
     return None
+
+
+def _metadata_revision_record(notification, equipment_name: str) -> GeneratedRecord:
+    try:
+        equipment_time = notification.revision_date_time.ToDatetime(
+            tzinfo=timezone.utc
+        ).isoformat()
+    except Exception:
+        equipment_time = datetime.now(timezone.utc).isoformat()
+    fingerprint = notification.metadata_fingerprint
+    return GeneratedRecord(
+        kind="notification",
+        equipment_name=equipment_name,
+        plan_id="",
+        name="metadata_revised",
+        value=fingerprint,
+        equipment_time=equipment_time,
+        sequence=_next_sequence(),
+        attributes={
+            "notification_type": "metadata_revised",
+            "metadata_fingerprint": fingerprint,
+            "record_id": _grpc_record_id(
+                equipment_name,
+                "",
+                "metadata_revised",
+                equipment_time,
+                fingerprint,
+            ),
+            "transport": "e125-grpc",
+        },
+    )

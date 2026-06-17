@@ -232,6 +232,23 @@ class E125GrpcClient:
             confidence="authoritative",
         )
 
+    def notify_on_revisions(
+        self,
+        enabled: bool,
+        session_id: str | None = None,
+        client_id: str | None = None,
+    ) -> None:
+        meta = self._metadata(session_id, client_id)
+        response = self._stub.NotifyOnRevisions(
+            e125_pb2.NotifyOnRevisionsRequestType(enable=enabled),
+            metadata=meta,
+        )
+        which = response.WhichOneof("error_information")
+        if which == "unauthorized_operation_error":
+            raise grpc.RpcError(response.unauthorized_operation_error.description)
+        if which == "error":
+            raise grpc.RpcError(response.error.description)
+
     def get_full_metadata(
         self,
         equipment_name: str,

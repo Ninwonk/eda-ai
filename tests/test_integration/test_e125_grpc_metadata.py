@@ -16,6 +16,7 @@ async def test_sdk_reads_phase1_metadata_through_e125_grpc() -> None:
     try:
         await sdk.connect()
         metadata = await sdk.get_equipment_metadata()
+        await sdk.notify_on_metadata_revisions(True)
 
         assert metadata["transport"] == "grpc-e125"
         assert metadata["equipment_name"] == "HB-C2W-9000-A"
