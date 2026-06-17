@@ -10,6 +10,7 @@ from eda_sdk.models.records import DataQuery
 from eda_sdk.service import EdaService
 from simulator import Phase1Simulator
 from simulator.services.grpc_runtime import Phase1GrpcServer
+from protos.generated import semi_e125_02_1225_pb2 as e125_pb2
 from protos.generated import semi_e134_02_1225_pb2 as e134_pb2
 
 
@@ -134,4 +135,33 @@ def test_consumer_converts_standard_event_report_new_data() -> None:
     assert record.plan_id == "plan-events"
     assert record.name == "CycleCompleted"
     assert record.attributes["event_request_id"] == 7
+    assert record.attributes["transport"] == "e134-grpc"
+
+
+def test_consumer_converts_standard_exception_report_new_data() -> None:
+    exception_time = datetime(2026, 6, 17, 1, 2, 3, tzinfo=UTC)
+    new_data = e134_pb2.NewDataType(plan_id="plan-exceptions")
+    new_data.report_time.FromDatetime(exception_time)
+    new_data.buffer_start_time.FromDatetime(exception_time)
+    new_data.buffer_end_time.FromDatetime(exception_time)
+    exception_report = e134_pb2.ExceptionReportType(
+        exception_request_id=3,
+        source_id="BondHead",
+        exception_name="HeadTemperatureHigh",
+        description="Head temperature exceeded the warning threshold.",
+        severity=e125_pb2.WARNING,
+        state=e134_pb2.SET_STATE,
+    )
+    exception_report.exception_time.FromDatetime(exception_time)
+    new_data.reports.append(e134_pb2.ReportType(exception_report=exception_report))
+
+    records = list(_generated_records_from_new_data(new_data, DEFAULT_EQUIPMENT_NAME))
+
+    record = records[0]
+    assert len(records) == 1
+    assert record.kind == "exception"
+    assert record.equipment_name == "BondHead"
+    assert record.plan_id == "plan-exceptions"
+    assert record.name == "HeadTemperatureHigh"
+    assert record.attributes["exception_request_id"] == 3
     assert record.attributes["transport"] == "e134-grpc"
