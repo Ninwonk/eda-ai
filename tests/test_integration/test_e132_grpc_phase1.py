@@ -51,6 +51,13 @@ async def test_sdk_uses_e132_grpc_for_auth_acl_and_session_registry() -> None:
         assert security["max_sessions"]["session_count"] >= 1
         assert security["session_ping_settings"]["ping_interval"] >= 0
 
+        changed_endpoint = await sdk.initiate_change_session_endpoint()
+        refreshed_security = await sdk.get_e132_security_snapshot()
+        session_endpoint = refreshed_security["active_session_details"][0]["session_endpoint"]
+
+        assert changed_endpoint["target_address"] == "127.0.0.1"
+        assert session_endpoint == changed_endpoint
+
         plan = await sdk.start_phase1_default_collection(sampling_interval_seconds=0.05)
         status = await sdk.wait_for_records(min_records=4, timeout_seconds=2)
 

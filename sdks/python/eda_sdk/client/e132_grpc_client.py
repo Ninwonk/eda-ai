@@ -273,6 +273,32 @@ class E132GrpcClient:
         )
         _raise_if_response_error(response, "CloseSession")
 
+    def initiate_change_session_endpoint(
+        self,
+        consumer_endpoint: str,
+        session_id: str | None = None,
+        client_id: str | None = None,
+    ) -> dict[str, object]:
+        host, port = consumer_endpoint.rsplit(":", 1)
+        response = self.session_management.InitiateChangeSessionEndpoint(
+            e132_pb2.InitiateChangeSessionEndpointRequestType(
+                endpoint=e132_pb2.HttpEndPointType(
+                    connection_port=e132_pb2.PortConfigurationType(
+                        target_address=host,
+                        port_number=int(port),
+                        use_secure_connection=self._tls_enabled,
+                    )
+                )
+            ),
+            metadata=self._metadata(session_id, client_id),
+        )
+        _raise_if_response_error(response, "InitiateChangeSessionEndpoint")
+        return {
+            "target_address": host,
+            "port_number": int(port),
+            "use_secure_connection": self._tls_enabled,
+        }
+
     def list_defined_privileges(self, session_id: str | None = None, client_id: str | None = None) -> list[str]:
         meta = self._metadata(session_id, client_id)
         response = self.security_admin.GetDefinedPrivileges(e132_pb2.GetDefinedPrivilegesRequestType(), metadata=meta)

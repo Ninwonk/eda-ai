@@ -123,6 +123,9 @@ async def main() -> int:
                 failures += 1
             else:
                 print(f"    ✓ SessionPing 设置 round-trip 成功: {ping}")
+
+            changed_endpoint = await sdk.initiate_change_session_endpoint(EQUIPMENT_ID)
+            print(f"    ✓ endpoint change round-trip 成功: {changed_endpoint}")
         except Exception as e:
             print(f"    ✗ 异常: {type(e).__name__}: {e}")
             traceback.print_exc()

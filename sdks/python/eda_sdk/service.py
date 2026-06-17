@@ -1106,6 +1106,21 @@ class EdaService:
             client_id=self._connection_client_id(equipment_name),
         )
 
+    async def initiate_change_session_endpoint(
+        self,
+        equipment_name: str = DEFAULT_EQUIPMENT_NAME,
+        consumer_endpoint: str | None = None,
+    ) -> dict[str, object]:
+        endpoint = consumer_endpoint or self.get_consumer_endpoint(equipment_name)
+        if endpoint is None:
+            raise RuntimeError(f"No Consumer endpoint is active for equipment '{equipment_name}'.")
+        e132_client = self._get_e132_client(equipment_name)
+        return e132_client.initiate_change_session_endpoint(
+            endpoint,
+            session_id=self._sessions.get(equipment_name),
+            client_id=self._connection_client_id(equipment_name),
+        )
+
     async def get_equipment_metadata(self, equipment_name: str | None = None) -> dict[str, object]:
         eq = self._require_single_equipment(equipment_name)
         await self._ensure_connected(eq)

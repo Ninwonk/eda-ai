@@ -443,6 +443,30 @@ class Phase1Simulator:
             raise PermissionError("unknown or closed session")
         return session
 
+    async def change_session_endpoint(self, session_id: str, consumer_endpoint: str) -> SessionRecord:
+        session = self.get_session(session_id)
+        if session.consumer_endpoint is None:
+            raise ValueError("cannot change endpoint when the session has no Consumer endpoint")
+        updated = dataclasses.replace(session, consumer_endpoint=consumer_endpoint)
+        self._sessions[session_id] = updated
+        await self.persistence.save_session_snapshot(
+            SessionSnapshot(
+                session_id=updated.session_id,
+                principal_id=updated.principal_id,
+                equipment_name=updated.equipment_name,
+                status="active",
+                created_at=updated.established_at.isoformat(),
+                consumer_endpoint=updated.consumer_endpoint,
+            )
+        )
+        await self._audit(
+            "session",
+            "endpoint_changed",
+            updated.principal_id,
+            {"session_id_redacted": _redact(updated.session_id)},
+        )
+        return updated
+
     def resolve_session_reference(
         self,
         *,

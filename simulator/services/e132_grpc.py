@@ -135,6 +135,37 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
                 )
             )
 
+    def InitiateChangeSessionEndpoint(self, request, context):
+        caller_session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
+        if not caller_session_id:
+            return e132_pb2.InitiateChangeSessionEndpointResponseType(
+                error=_e132_error(6005, "missing or unrecognized E132 session id")
+            )
+        if not request.HasField("endpoint") or not request.endpoint.HasField("connection_port"):
+            return e132_pb2.InitiateChangeSessionEndpointResponseType(
+                error=_e132_error(6012, "endpoint must use the connection_port form")
+            )
+        endpoint = _endpoint_from_http_endpoint(request.endpoint)
+        if not endpoint:
+            return e132_pb2.InitiateChangeSessionEndpointResponseType(
+                error=_e132_error(6012, "endpoint is invalid")
+            )
+        try:
+            self._run_coro(self._simulator.change_session_endpoint(caller_session_id, endpoint))
+            return e132_pb2.InitiateChangeSessionEndpointResponseType()
+        except ValueError as exc:
+            return e132_pb2.InitiateChangeSessionEndpointResponseType(
+                error=_e132_error(6026, str(exc))
+            )
+        except PermissionError as exc:
+            return e132_pb2.InitiateChangeSessionEndpointResponseType(
+                error=_e132_error(6005, str(exc))
+            )
+        except Exception:
+            return e132_pb2.InitiateChangeSessionEndpointResponseType(
+                error=_e132_error(6025, "could not change the session endpoint")
+            )
+
     def SessionUsageStream(self, request_iterator, context):
         session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
         if not session_id:
@@ -256,15 +287,18 @@ class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):
     def GetActiveSessions(self, request, context):
         if not self._check_security_read(context):
             return e132_pb2.GetActiveSessionsResponseType()
+        active_sessions = []
+        for session in self._simulator.list_active_sessions():
+            active = e132_pb2.ActiveSessionType(
+                session_id=session.session_id,
+                client_id=session.principal_id,
+                operational_recipient=e132_pb2.CONSUMER,
+            )
+            if session.consumer_endpoint:
+                active.session_endpoint.CopyFrom(_http_endpoint_from_endpoint_string(session.consumer_endpoint))
+            active_sessions.append(active)
         return e132_pb2.GetActiveSessionsResponseType(
-            active_sessions=[
-                e132_pb2.ActiveSessionType(
-                    session_id=session.session_id,
-                    client_id=session.principal_id,
-                    operational_recipient=e132_pb2.CONSUMER,
-                )
-                for session in self._simulator.list_active_sessions()
-            ]
+            active_sessions=active_sessions
         )
 
     def AddACLEntry(self, request, context):
@@ -428,6 +462,21 @@ def _endpoint_from_http_endpoint(endpoint: e132_pb2.HttpEndPointType) -> str | N
     if endpoint.url:
         return endpoint.url.removeprefix("http://").removeprefix("https://")
     return None
+
+
+def _http_endpoint_from_endpoint_string(endpoint: str) -> e132_pb2.HttpEndPointType:
+    host, port = endpoint.rsplit(":", 1)
+    return e132_pb2.HttpEndPointType(
+        connection_port=e132_pb2.PortConfigurationType(
+            target_address=host,
+            port_number=int(port),
+            use_secure_connection=False,
+        )
+    )
+
+
+def _e132_error(code: int, description: str) -> e179_pb2.ErrorType:
+    return e179_pb2.ErrorType(source="E132", code=code, description=description)
 
 
 def _metadata_value(metadata, key: str) -> str | None:
