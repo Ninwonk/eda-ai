@@ -1052,8 +1052,59 @@ class EdaService:
             "defined_privileges": e132_client.list_defined_privileges(session_id=sid, client_id=client_id),
             "acl": e132_client.list_acl(session_id=sid, client_id=client_id),
             "active_sessions": e132_client.list_active_sessions(session_id=sid, client_id=client_id),
+            "active_session_details": e132_client.list_active_session_details(session_id=sid, client_id=client_id),
+            "max_sessions": e132_client.get_max_sessions(session_id=sid, client_id=client_id),
+            "session_ping_settings": e132_client.get_session_ping_settings(session_id=sid, client_id=client_id),
             "transport": "grpc-e132",
         }
+
+    async def get_e132_max_sessions(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> dict[str, int]:
+        e132_client = self._get_e132_client(equipment_name)
+        return e132_client.get_max_sessions(
+            session_id=self._sessions.get(equipment_name),
+            client_id=self._connection_client_id(equipment_name),
+        )
+
+    async def set_e132_max_sessions(
+        self,
+        max_sessions: int,
+        equipment_name: str = DEFAULT_EQUIPMENT_NAME,
+    ) -> dict[str, int]:
+        e132_client = self._get_e132_client(equipment_name)
+        return e132_client.set_max_sessions(
+            max_sessions,
+            session_id=self._sessions.get(equipment_name),
+            client_id=self._connection_client_id(equipment_name),
+        )
+
+    async def get_e132_session_ping_settings(
+        self,
+        equipment_name: str = DEFAULT_EQUIPMENT_NAME,
+    ) -> dict[str, int]:
+        e132_client = self._get_e132_client(equipment_name)
+        return e132_client.get_session_ping_settings(
+            session_id=self._sessions.get(equipment_name),
+            client_id=self._connection_client_id(equipment_name),
+        )
+
+    async def set_e132_session_ping_settings(
+        self,
+        *,
+        ping_interval: int,
+        ping_response_timeout: int,
+        ping_maximum_failures: int,
+        ping_retry_interval: int,
+        equipment_name: str = DEFAULT_EQUIPMENT_NAME,
+    ) -> None:
+        e132_client = self._get_e132_client(equipment_name)
+        e132_client.set_session_ping_settings(
+            ping_interval=ping_interval,
+            ping_response_timeout=ping_response_timeout,
+            ping_maximum_failures=ping_maximum_failures,
+            ping_retry_interval=ping_retry_interval,
+            session_id=self._sessions.get(equipment_name),
+            client_id=self._connection_client_id(equipment_name),
+        )
 
     async def get_equipment_metadata(self, equipment_name: str | None = None) -> dict[str, object]:
         eq = self._require_single_equipment(equipment_name)

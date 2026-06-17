@@ -293,6 +293,108 @@ class E132GrpcClient:
         response = self.security_admin.GetActiveSessions(e132_pb2.GetActiveSessionsRequestType(), metadata=meta)
         return [session.session_id for session in response.active_sessions]
 
+    def list_active_session_details(
+        self,
+        session_id: str | None = None,
+        client_id: str | None = None,
+    ) -> list[dict[str, object]]:
+        meta = self._metadata(session_id, client_id)
+        response = self.security_admin.GetActiveSessions(
+            e132_pb2.GetActiveSessionsRequestType(),
+            metadata=meta,
+        )
+        sessions: list[dict[str, object]] = []
+        for session in response.active_sessions:
+            endpoint: dict[str, object] | None = None
+            if session.HasField("session_endpoint") and session.session_endpoint.HasField("connection_port"):
+                port = session.session_endpoint.connection_port
+                endpoint = {
+                    "target_address": port.target_address,
+                    "port_number": int(port.port_number),
+                    "use_secure_connection": bool(port.use_secure_connection),
+                }
+            sessions.append(
+                {
+                    "session_id": session.session_id,
+                    "client_id": session.client_id,
+                    "operational_recipient": e132_pb2.OperationalDestination.Name(
+                        session.operational_recipient
+                    ),
+                    "session_endpoint": endpoint,
+                }
+            )
+        return sessions
+
+    def set_max_sessions(
+        self,
+        max_sessions: int,
+        session_id: str | None = None,
+        client_id: str | None = None,
+    ) -> dict[str, int]:
+        meta = self._metadata(session_id, client_id)
+        response = self.security_admin.SetMaxSessions(
+            e132_pb2.SetMaxSessionsRequestType(max_sessions=max_sessions),
+            metadata=meta,
+        )
+        _raise_if_response_error(response, "SetMaxSessions")
+        return {"session_count": int(response.session_count)}
+
+    def get_max_sessions(
+        self,
+        session_id: str | None = None,
+        client_id: str | None = None,
+    ) -> dict[str, int]:
+        meta = self._metadata(session_id, client_id)
+        response = self.security_admin.GetMaxSessions(
+            e132_pb2.GetMaxSessionsRequestType(),
+            metadata=meta,
+        )
+        _raise_if_response_error(response, "GetMaxSessions")
+        return {
+            "max_sessions": int(response.max_session),
+            "session_count": int(response.session_count),
+        }
+
+    def set_session_ping_settings(
+        self,
+        *,
+        ping_interval: int,
+        ping_response_timeout: int,
+        ping_maximum_failures: int,
+        ping_retry_interval: int,
+        session_id: str | None = None,
+        client_id: str | None = None,
+    ) -> None:
+        meta = self._metadata(session_id, client_id)
+        response = self.security_admin.SetSessionPingSettings(
+            e132_pb2.SetSessionPingSettingsRequestType(
+                ping_interval=ping_interval,
+                ping_response_timeout=ping_response_timeout,
+                ping_maximum_failures=ping_maximum_failures,
+                ping_retry_interval=ping_retry_interval,
+            ),
+            metadata=meta,
+        )
+        _raise_if_response_error(response, "SetSessionPingSettings")
+
+    def get_session_ping_settings(
+        self,
+        session_id: str | None = None,
+        client_id: str | None = None,
+    ) -> dict[str, int]:
+        meta = self._metadata(session_id, client_id)
+        response = self.security_admin.GetSessionPingSettings(
+            e132_pb2.GetSessionPingSettingsRequestType(),
+            metadata=meta,
+        )
+        _raise_if_response_error(response, "GetSessionPingSettings")
+        return {
+            "ping_interval": int(response.ping_interval),
+            "ping_response_timeout": int(response.ping_response_timeout),
+            "ping_maximum_failures": int(response.ping_maximum_failures),
+            "ping_retry_interval": int(response.ping_retry_interval),
+        }
+
     def get_equipment_info(self, equipment_name: str, principal_id: str) -> EquipmentInfo:
         response = self.session_management.GetEquipmentInformation(
             e132_pb2.GetEquipmentInformationRequestType(

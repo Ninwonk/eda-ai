@@ -46,6 +46,10 @@ async def test_sdk_uses_e132_grpc_for_auth_acl_and_session_registry() -> None:
         assert "session.establish" in security["defined_privileges"]
         assert "phase1-sdk" in security["acl"]
         assert security["active_sessions"]
+        assert security["active_session_details"][0]["session_id"] in security["active_sessions"]
+        assert security["max_sessions"]["max_sessions"] >= 1
+        assert security["max_sessions"]["session_count"] >= 1
+        assert security["session_ping_settings"]["ping_interval"] >= 0
 
         plan = await sdk.start_phase1_default_collection(sampling_interval_seconds=0.05)
         status = await sdk.wait_for_records(min_records=4, timeout_seconds=2)
@@ -70,6 +74,49 @@ async def test_e132_grpc_rejects_bad_challenge_response() -> None:
 
         assert simulator.list_active_sessions() == []
     finally:
+        await simulator.shutdown()
+        grpc_server.stop()
+
+
+@pytest.mark.asyncio
+async def test_e132_security_admin_settings_round_trip() -> None:
+    principal_id = "settings-admin"
+    password = "admin-secret"
+    simulator = Phase1Simulator(
+        principals=[
+            PrincipalRecord(
+                principal_id=principal_id,
+                password=password,
+                privileges=frozenset(SDK_PRIVILEGES | {"security.admin"}),
+            )
+        ]
+    )
+    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server.start()
+    sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    try:
+        await sdk.connect(principal_id=principal_id, password=password)
+
+        max_result = await sdk.set_e132_max_sessions(7)
+        current_max = await sdk.get_e132_max_sessions()
+        await sdk.set_e132_session_ping_settings(
+            ping_interval=11,
+            ping_response_timeout=3,
+            ping_maximum_failures=2,
+            ping_retry_interval=5,
+        )
+        ping_settings = await sdk.get_e132_session_ping_settings()
+
+        assert max_result["session_count"] == 1
+        assert current_max == {"max_sessions": 7, "session_count": 1}
+        assert ping_settings == {
+            "ping_interval": 11,
+            "ping_response_timeout": 3,
+            "ping_maximum_failures": 2,
+            "ping_retry_interval": 5,
+        }
+    finally:
+        sdk.close()
         await simulator.shutdown()
         grpc_server.stop()
 

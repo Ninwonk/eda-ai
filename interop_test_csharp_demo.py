@@ -102,7 +102,34 @@ async def main() -> int:
             failures += 1
 
         # 4. 设备元数据 (E125)
-        step(4, "get_equipment_metadata (E125)")
+        step(4, "security snapshot + SessionPing settings (E132 SecurityAdmin)")
+        try:
+            security = await sdk.get_e132_security_snapshot(EQUIPMENT_ID)
+            print(
+                "    ✓ SecurityAdmin 快照: "
+                f"active={len(security['active_sessions'])} "
+                f"max={security['max_sessions']} ping={security['session_ping_settings']}"
+            )
+            await sdk.set_e132_session_ping_settings(
+                equipment_name=EQUIPMENT_ID,
+                ping_interval=12,
+                ping_response_timeout=4,
+                ping_maximum_failures=2,
+                ping_retry_interval=9,
+            )
+            ping = await sdk.get_e132_session_ping_settings(EQUIPMENT_ID)
+            if ping["ping_interval"] != 12 or ping["ping_response_timeout"] != 4:
+                print(f"    ✗ SessionPing 设置回读不一致: {ping}")
+                failures += 1
+            else:
+                print(f"    ✓ SessionPing 设置 round-trip 成功: {ping}")
+        except Exception as e:
+            print(f"    ✗ 异常: {type(e).__name__}: {e}")
+            traceback.print_exc()
+            failures += 1
+
+        # 5. 设备元数据 (E125)
+        step(5, "get_equipment_metadata (E125)")
         try:
             meta = await sdk.get_equipment_metadata(EQUIPMENT_ID)
             print(f"    ✓ 元数据返回 keys={list(meta.keys())[:8]}")
@@ -110,8 +137,8 @@ async def main() -> int:
             print(f"    ✗ 异常: {type(e).__name__}: {e}")
             failures += 1
 
-        # 5. 启动默认采集计划 (E134 define + activate)
-        step(5, "start_default_collection (E134)")
+        # 6. 启动默认采集计划 (E134 define + activate)
+        step(6, "start_default_collection (E134)")
         try:
             plan = await sdk.start_default_collection(EQUIPMENT_ID, sampling_interval_seconds=0.2)
             print(f"    ✓ 计划已激活 plan_id={plan.plan_id!r} name={plan.plan_name!r}")
@@ -119,8 +146,8 @@ async def main() -> int:
             print(f"    ✗ 异常: {type(e).__name__}: {e}")
             failures += 1
 
-        # 6. 等待并查询采集数据 (E134 数据面推送)
-        step(6, "wait_for_records + query_collected_data (E134 数据面)")
+        # 7. 等待并查询采集数据 (E134 数据面推送)
+        step(7, "wait_for_records + query_collected_data (E134 数据面)")
         try:
             await sdk.wait_for_records(EQUIPMENT_ID, min_records=1, timeout_seconds=8.0)
             recs = await sdk.query_collected_data(DataQuery(equipment_name=EQUIPMENT_ID, limit=20))
