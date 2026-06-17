@@ -33,30 +33,41 @@ def step(n, msg):
     print(f"\n[{n}] {msg}", flush=True)
 
 
+async def test_auth_rejects_wrong_password() -> bool:
+    """负向用例: 错误密码必须被服务端的挑战-应答认证拒绝。"""
+    step(0, "认证负向测试: 错误密码应被拒绝 (E132 challenge-response)")
+    bad = EdaService(e132_endpoint=ENDPOINT, e134_endpoint=ENDPOINT)
+    try:
+        await bad.connect(EQUIPMENT_ID, principal_id=PRINCIPAL, password="wrong-password")
+        print("    ✗ 错误密码竟然建立了会话 —— 认证未生效!")
+        return False
+    except Exception as e:
+        msg = str(e)
+        if "auth" in msg.lower() or "unauthenticat" in msg.lower() or "Challenge" in msg:
+            print(f"    ✓ 已正确拒绝: {type(e).__name__}: {msg.splitlines()[0][:120]}")
+            return True
+        print(f"    ✗ 被拒但原因不符合预期: {type(e).__name__}: {msg.splitlines()[0][:120]}")
+        return False
+    finally:
+        try:
+            bad.close()
+        except Exception:
+            pass
+
+
 async def main() -> int:
     print(f"目标 C# 服务端: {ENDPOINT}")
     print(f"equipment_id  : {EQUIPMENT_ID}")
-    sdk = EdaService(e132_endpoint=ENDPOINT, e134_endpoint=ENDPOINT)
     failures = 0
-    try:
-        # 1. 基础可达性: IsEquipmentServerAlive
-        step(1, "health_check (E132 IsEquipmentServerAlive)")
-        try:
-            h = await sdk.health_check(EQUIPMENT_ID)
-            print(f"    alive={h.alive} latency_ms={h.latency_ms}")
-            if not h.alive:
-                print("    ✗ 服务端未响应存活探测")
-                failures += 1
-            else:
-                print("    ✓ gRPC 通道可达 (HTTP/2 明文协商成功)")
-        except Exception as e:
-            print(f"    ✗ 异常: {type(e).__name__}: {e}")
-            traceback.print_exc()
-            failures += 1
-            return 1  # 通道都不通,后续无意义
 
-        # 2. 建立会话 (GetEquipmentInformation + EstablishSession)
-        step(2, "connect (建立 E132 会话 + 启动本地 E134 consumer)")
+    # 步骤 0: 认证负向测试 (用独立的 service 实例,避免污染后续状态)
+    if not await test_auth_rejects_wrong_password():
+        failures += 1
+
+    sdk = EdaService(e132_endpoint=ENDPOINT, e134_endpoint=ENDPOINT)
+    try:
+        # 1. 建立会话 (GetEquipmentInformation + EstablishSession)
+        step(1, "connect (建立 E132 会话 + 启动本地 E134 consumer)")
         try:
             session = await sdk.connect(EQUIPMENT_ID, principal_id=PRINCIPAL, password=PASSWORD)
             print(f"    ✓ 会话建立成功 session_id={session.session_id!r}")
@@ -65,6 +76,21 @@ async def main() -> int:
             traceback.print_exc()
             failures += 1
             return 1
+
+        # 2. 会话内存活探测: IsEquipmentServerAlive 需要携带 E132 session metadata
+        step(2, "health_check (E132 IsEquipmentServerAlive, after session)")
+        try:
+            h = await sdk.health_check(EQUIPMENT_ID)
+            print(f"    alive={h.alive} connected={h.connected} latency_ms={h.latency_ms}")
+            if not h.alive:
+                print("    ✗ 已建立会话,但服务端未响应存活探测")
+                failures += 1
+            else:
+                print("    ✓ 会话内存活探测成功")
+        except Exception as e:
+            print(f"    ✗ 异常: {type(e).__name__}: {e}")
+            traceback.print_exc()
+            failures += 1
 
         # 3. 接口发现 (E132)
         step(3, "discover_interfaces (E132)")

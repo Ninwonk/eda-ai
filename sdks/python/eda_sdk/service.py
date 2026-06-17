@@ -110,8 +110,8 @@ def _parse_sdk_config(
         credential_ref = item.get("credential_ref", credential_ref)
         session = item.get("session") if isinstance(item.get("session"), dict) else {}
         consumer = sdk_config.get("consumer") if isinstance(sdk_config.get("consumer"), dict) else {}
-        grpc_server = consumer.get("grpc_server") if isinstance(consumer.get("grpc_server"), dict) else {}
-        consumer_tls = grpc_server.get("tls") if isinstance(grpc_server.get("tls"), dict) else {}
+        grpc_server = consumer.get("grpc_server") if isinstance(consumer.get("grpc_server"), dict) else {} # type: ignore
+        consumer_tls = grpc_server.get("tls") if isinstance(grpc_server.get("tls"), dict) else {} # type: ignore
         connections.append(
             EquipmentConnection(
                 name=str(item["name"]),
@@ -123,22 +123,22 @@ def _parse_sdk_config(
                 host=str(item.get("host", "localhost")),
                 port=int(item["port"]),
                 client_id=str(item.get("client_id", DEFAULT_PRINCIPAL_ID)),
-                tls_enabled=bool(tls.get("enabled", False)),
-                tls_mtls=bool(tls.get("mtls", False)),
-                tls_ca_cert=tls.get("ca_cert"),
-                tls_client_cert=tls.get("client_cert"),
-                tls_client_key=tls.get("client_key"),
-                tls_server_name=tls.get("server_name"),
-                tls_expected_peer_identity=tls.get("expected_peer_identity"),
-                consumer_tls_server_cert=consumer_tls.get("server_cert"),
-                consumer_tls_server_key=consumer_tls.get("server_key"),
+                tls_enabled=bool(tls.get("enabled", False)), # type: ignore
+                tls_mtls=bool(tls.get("mtls", False)), # type: ignore
+                tls_ca_cert=tls.get("ca_cert"), # type: ignore
+                tls_client_cert=tls.get("client_cert"), # type: ignore
+                tls_client_key=tls.get("client_key"), # type: ignore
+                tls_server_name=tls.get("server_name"), # type: ignore
+                tls_expected_peer_identity=tls.get("expected_peer_identity"), # type: ignore
+                consumer_tls_server_cert=consumer_tls.get("server_cert"), # type: ignore
+                consumer_tls_server_key=consumer_tls.get("server_key"), # type: ignore
                 credential_provider=per_connection_provider,
                 credential_ref=credential_ref,
-                ping_interval_seconds=float(session.get("ping_interval_seconds", 30.0)),
+                ping_interval_seconds=float(session.get("ping_interval_seconds", 30.0)), # type: ignore
                 auto_connect=bool(item.get("auto_connect", False)),
                 e134_endpoint=item.get("e134_endpoint"),
-                operational_destination=str(session.get("operational_destination", "CONSUMER")),
-                notification_destination=str(session.get("notification_destination", "CONSUMER")),
+                operational_destination=str(session.get("operational_destination", "CONSUMER")), # type: ignore
+                notification_destination=str(session.get("notification_destination", "CONSUMER")), # type: ignore
             )
         )
     return connections, provider
@@ -353,7 +353,7 @@ class EdaService:
             equipment_name=equipment_name,
             client_id=resolved_principal_id,
             connection_registry=self._registry,
-            **consumer_tls_kwargs,
+            **consumer_tls_kwargs, # type: ignore
         )
         consumer_server.start()
         self._consumer_servers[equipment_name] = consumer_server
@@ -1014,10 +1014,21 @@ class EdaService:
     async def health_check(self, equipment_name: str = DEFAULT_EQUIPMENT_NAME) -> HealthStatus:
         connected = equipment_name in self._connections
         session_id = self._sessions.get(equipment_name)
+        if not session_id:
+            return HealthStatus(
+                equipment_name=equipment_name,
+                alive=False,
+                connected=connected,
+                session_id=session_id,
+                latency_ms=None,
+            )
         try:
             import time as _t
             t0 = _t.monotonic()
-            alive = self._get_e132_client(equipment_name).is_alive()
+            alive = self._get_e132_client(equipment_name).is_alive(
+                session_id,
+                self._connection_client_id(equipment_name),
+            )
             latency_ms = (_t.monotonic() - t0) * 1000
         except Exception:
             alive = False
@@ -1203,7 +1214,7 @@ class EdaService:
             eq = self._require_single_equipment(equipment_name)
             resolved_plan = PlanDefinition(
                 plan_id=plan_id,
-                plan_name=equipment_name_or_plan_name,
+                plan_name=equipment_name_or_plan_name, # type: ignore
                 equipment_name=eq,
                 parameters=tuple(plan_def) if plan_def is not None else (),
                 sampling_interval_seconds=sampling_interval_seconds or 1.0,

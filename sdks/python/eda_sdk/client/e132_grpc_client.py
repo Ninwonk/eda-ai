@@ -240,8 +240,8 @@ class E132GrpcClient:
                 equipment_id=equipment_name,
                 client_id=principal_id,
                 challenge_password_hash=challenge_hash,
-                operational_recipient=_recipient_value(operational_destination),
-                notification_recipients=_notification_value(notification_destination),
+                operational_recipient=_recipient_value(operational_destination), # type: ignore
+                notification_recipients=_notification_value(notification_destination), # type: ignore
             )
         if consumer_endpoint:
             host, port = consumer_endpoint.rsplit(":", 1)
@@ -302,10 +302,18 @@ class E132GrpcClient:
         )
         return EquipmentInfo(equipment_name=equipment_name, salt=bytes(response.salt))
 
-    def is_alive(self) -> bool:
+    def is_alive(
+        self,
+        session_id: str | None = None,
+        client_id: str | None = None,
+    ) -> bool:
+        if not session_id:
+            return False
+        meta = self._metadata(session_id, client_id)
         try:
             response = self.session_management.IsEquipmentServerAlive(
-                e132_pb2.IsEquipmentServerAliveRequestType()
+                e132_pb2.IsEquipmentServerAliveRequestType(),
+                metadata=meta,
             )
             # `error` lives inside the `error_information` oneof; an unset oneof means the
             # server is healthy. Testing `response.error` directly is wrong because an empty

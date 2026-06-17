@@ -30,9 +30,18 @@ async def test_sdk_uses_e132_grpc_for_auth_acl_and_session_registry() -> None:
         assert "E132SessionManagement" in interfaces
         assert "E132SecurityAdmin" in interfaces
 
+        before_connect = await sdk.health_check()
+        assert before_connect.alive is False
+        assert before_connect.connected is False
+        assert before_connect.session_id is None
+
         await sdk.connect()
+        health = await sdk.health_check()
         security = await sdk.get_e132_security_snapshot()
 
+        assert health.alive is True
+        assert health.connected is True
+        assert health.session_id is not None
         assert security["transport"] == "grpc-e132"
         assert "session.establish" in security["defined_privileges"]
         assert "phase1-sdk" in security["acl"]

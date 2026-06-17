@@ -78,6 +78,15 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
             )
 
     def IsEquipmentServerAlive(self, request, context):
+        caller_session_id = _session_id_from_metadata(self._simulator, context.invocation_metadata())
+        if not caller_session_id:
+            return e132_pb2.IsEquipmentServerAliveResponseType(
+                error=e179_pb2.ErrorType(
+                    source="E132",
+                    code=-1,
+                    description="missing or unrecognized E132 session id",
+                )
+            )
         return e132_pb2.IsEquipmentServerAliveResponseType(
             equipment_id=self._simulator.model.equipment_name,
         )
