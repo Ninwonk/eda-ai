@@ -138,6 +138,8 @@ async def main() -> int:
             print(f"    ✓ 元数据返回 keys={list(meta.keys())[:8]}")
             await sdk.notify_on_metadata_revisions(True, EQUIPMENT_ID)
             print("    ✓ NotifyOnRevisions 设置成功")
+            nodes = await sdk.get_node_descriptions(EQUIPMENT_ID, filter_mask=1 | 2 | 8)
+            print(f"    ✓ NodeDescriptions filter 返回 {len(nodes)} 个节点")
         except Exception as e:
             print(f"    ✗ 异常: {type(e).__name__}: {e}")
             failures += 1

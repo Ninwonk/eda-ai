@@ -122,10 +122,12 @@ class E125GrpcClient:
         session_id: str | None = None,
         node_ids: list[str] | None = None,
         client_id: str | None = None,
+        filter_mask: int = 0,
     ) -> list[NodeDescription]:
         meta = self._metadata(session_id, client_id)
         request = e125_pb2.GetEquipmentNodeDescriptionsRequestType(
-            equipment_node_ids=node_ids or []
+            equipment_node_ids=node_ids or [],
+            filter=filter_mask,
         )
         response = self._stub.GetEquipmentNodeDescriptions(request, metadata=meta)
         return transform_node_descriptions(response.equipment_node_description)

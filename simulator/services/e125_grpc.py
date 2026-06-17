@@ -695,14 +695,14 @@ class E125EquipmentMetadataManagementServicer(e125_grpc.E125EquipmentMetadataMan
         requested_ids = [_normalize_node_id(nid, model.equipment_name) for nid in request.equipment_node_ids]
 
         if not requested_ids:
-            node_descriptions = [_make_node(nid) for nid in all_node_ids]
+            node_descriptions = [_apply_node_description_filter(_make_node(nid), request.filter) for nid in all_node_ids]
             unrecognized: list[str] = []
         else:
             node_descriptions = []
             unrecognized = []
             for nid in requested_ids:
                 if nid in all_known:
-                    node_descriptions.append(_make_node(nid))
+                    node_descriptions.append(_apply_node_description_filter(_make_node(nid), request.filter))
                 else:
                     unrecognized.append(nid)
 
@@ -748,6 +748,22 @@ def _metadata_value(metadata, key: str) -> str | None:
         if item.key.lower() == normalized_key:
             return item.value
     return None
+
+
+def _apply_node_description_filter(node, filter_mask: int):
+    if filter_mask & 1:
+        node.ClearField("exception_instances")
+    if filter_mask & 2:
+        node.ClearField("parameter_references")
+    if filter_mask & 4:
+        node.ClearField("semi_obj_type_references")
+    if filter_mask & 8:
+        node.ClearField("simple_event_instances")
+    if filter_mask & 16:
+        node.ClearField("state_machine_instances")
+    if filter_mask & 32:
+        node.ClearField("state_machine_references")
+    return node
 
 
 def _session_id_from_metadata(simulator: Phase1Simulator, metadata) -> str | None:

@@ -819,14 +819,19 @@ class GovernedEdaService:
         self,
         equipment_name: str | None = None,
         node_ids: list[str] | None = None,
+        filter_mask: int = 0,
         *,
         caller: CallerIdentity | None = None,
     ) -> Any:
         return await self._call(
             "get_node_descriptions",
             equipment_name,
-            {"node_ids": node_ids},
-            lambda: self._sdk.get_node_descriptions(equipment_name, node_ids=node_ids),
+            {"node_ids": node_ids, "filter_mask": filter_mask},
+            lambda: self._sdk.get_node_descriptions(
+                equipment_name,
+                node_ids=node_ids,
+                filter_mask=filter_mask,
+            ),
             caller=caller,
         )
 

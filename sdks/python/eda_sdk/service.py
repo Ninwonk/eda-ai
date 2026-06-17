@@ -1486,6 +1486,7 @@ class EdaService:
         self,
         equipment_name: str | None = None,
         node_ids: list[str] | None = None,
+        filter_mask: int = 0,
     ) -> list[NodeDescription]:
         eq = self._require_single_equipment(equipment_name)
         await self._ensure_connected(eq)
@@ -1494,6 +1495,7 @@ class EdaService:
             session_id=self._sessions.get(eq),
             node_ids=node_ids,
             client_id=self._connection_client_id(eq),
+            filter_mask=filter_mask,
         )
 
     async def get_parameters_metadata(
