@@ -203,6 +203,12 @@ class E132SessionConsumerServicer(e132_grpc.E132SessionConsumerServicer):
         logger.info(
             "ConfirmConnection accepted for equipment '%s'", self._equipment_name
         )
+        if self._connection_registry is not None:
+            from eda_sdk.models.connection import ConnectionState
+            self._connection_registry.update_state(
+                self._equipment_name,
+                ConnectionState.ESTABLISHED,
+            )
         return e132_pb2.ConfirmConnectionResponseType()
 
     def ConsumerSessionUsageStream(self, request_iterator, context):

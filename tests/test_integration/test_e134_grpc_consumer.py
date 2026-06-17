@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
+from eda_sdk.consumer.e134_grpc_receiver import _generated_records_from_new_data
 from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME, DEFAULT_PLAN_NAME
 from eda_sdk.models.records import DataQuery
 from eda_sdk.service import EdaService
 from simulator import Phase1Simulator
 from simulator.services.grpc_runtime import Phase1GrpcServer
+from protos.generated import semi_e134_02_1225_pb2 as e134_pb2
 
 
 @pytest.mark.asyncio
@@ -104,3 +108,30 @@ async def test_multi_parameter_dcp_no_record_amplification() -> None:
         sdk.close()
         grpc_server.run_coroutine(simulator.shutdown())
         grpc_server.stop()
+
+
+def test_consumer_converts_standard_event_report_new_data() -> None:
+    event_time = datetime(2026, 6, 17, 1, 2, 3, tzinfo=UTC)
+    new_data = e134_pb2.NewDataType(plan_id="plan-events")
+    new_data.report_time.FromDatetime(event_time)
+    new_data.buffer_start_time.FromDatetime(event_time)
+    new_data.buffer_end_time.FromDatetime(event_time)
+    event_report = e134_pb2.EventReportType(
+        event_request_id=7,
+        source_id="BondHead",
+        event_name="CycleCompleted",
+        numeric_id=123,
+    )
+    event_report.event_time.FromDatetime(event_time)
+    new_data.reports.append(e134_pb2.ReportType(event_report=event_report))
+
+    records = list(_generated_records_from_new_data(new_data, DEFAULT_EQUIPMENT_NAME))
+
+    record = records[0]
+    assert len(records) == 1
+    assert record.kind == "event"
+    assert record.equipment_name == "BondHead"
+    assert record.plan_id == "plan-events"
+    assert record.name == "CycleCompleted"
+    assert record.attributes["event_request_id"] == 7
+    assert record.attributes["transport"] == "e134-grpc"

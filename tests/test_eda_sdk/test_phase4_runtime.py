@@ -180,6 +180,19 @@ class TestConnectionRegistry:
         assert "EQ-A" in exc_info.value.connected_equipment
         assert "EQ-B" in exc_info.value.connected_equipment
 
+    def test_confirm_connection_marks_registry_established(self) -> None:
+        from eda_sdk.consumer.e134_grpc_receiver import E132SessionConsumerServicer
+
+        reg = ConnectionRegistry()
+        reg.register("EQ-A")
+        context = MagicMock()
+        context.auth_context.return_value = {}
+        servicer = E132SessionConsumerServicer("EQ-A", connection_registry=reg)
+
+        servicer.ConfirmConnection(object(), context)
+
+        assert reg.get_state("EQ-A") == ConnectionState.ESTABLISHED
+
 
 # ---------------------------------------------------------------------------
 # Error class tests
