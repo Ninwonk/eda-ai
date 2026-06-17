@@ -417,6 +417,33 @@ def _cached_parameter_values(cached) -> list[object]:
     return values
 
 
+def _parameter_value_item(parameter_value):
+    which = parameter_value.WhichOneof("value")
+    if which is None:
+        return None
+    if which in {
+        "float_item",
+        "double_item",
+        "sint32_item",
+        "sint64_item",
+        "uint32_item",
+        "uint64_item",
+        "string_item",
+        "boolean_item",
+        "bytes_item",
+        "fixed32_item",
+        "fixed64_item",
+        "sfixed32_item",
+        "sfixed64_item",
+    }:
+        return getattr(parameter_value, which)
+    if which == "date_time_item":
+        return parameter_value.date_time_item.ToDatetime(tzinfo=timezone.utc)
+    if which == "no_value_item":
+        return None
+    return getattr(parameter_value, which)
+
+
 def _generated_records_from_new_data(
     new_data,
     equipment_name: str,
@@ -474,6 +501,40 @@ def _generated_records_from_new_data(
                     "record_id": _grpc_record_id(equipment_name, new_data.plan_id, parameter_name, eq_time, cached.cached_data_request_id),
                 },
             )
+
+        elif report.HasField("trace_report"):
+            trace = report.trace_report
+            for collected in trace.collected_data:
+                collection_time = collected.collection_time.ToDatetime(tzinfo=timezone.utc).isoformat()
+                for index, parameter_value in enumerate(collected.parameter_values):
+                    parameter_name = (
+                        plan_parameters[index]
+                        if index < len(plan_parameters)
+                        else f"trace_request_{trace.trace_request_id}_parameter_{index + 1}"
+                    )
+                    value = _parameter_value_item(parameter_value)
+                    seq = _next_sequence()
+                    yield GeneratedRecord(
+                        kind="data",
+                        equipment_name=equipment_name,
+                        plan_id=new_data.plan_id,
+                        name=parameter_name,
+                        value=value,
+                        equipment_time=collection_time,
+                        sequence=seq,
+                        attributes={
+                            "transport": "e134-grpc",
+                            "trace_request_id": trace.trace_request_id,
+                            "collected_data_index": collected.index,
+                            "record_id": _grpc_record_id(
+                                equipment_name,
+                                new_data.plan_id,
+                                parameter_name,
+                                collection_time,
+                                f"{trace.trace_request_id}:{collected.index}:{index + 1}",
+                            ),
+                        },
+                    )
 
         elif report.HasField("event_report"):
             event = report.event_report

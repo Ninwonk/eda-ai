@@ -12,6 +12,7 @@ from simulator import Phase1Simulator
 from simulator.services.grpc_runtime import Phase1GrpcServer
 from protos.generated import semi_e125_02_1225_pb2 as e125_pb2
 from protos.generated import semi_e134_02_1225_pb2 as e134_pb2
+from protos.generated import semi_e179_1225_pb2 as e179_pb2
 
 
 @pytest.mark.asyncio
@@ -165,3 +166,41 @@ def test_consumer_converts_standard_exception_report_new_data() -> None:
     assert record.name == "HeadTemperatureHigh"
     assert record.attributes["exception_request_id"] == 3
     assert record.attributes["transport"] == "e134-grpc"
+
+
+def test_consumer_converts_standard_trace_report_new_data() -> None:
+    collection_time = datetime(2026, 6, 17, 1, 2, 3, tzinfo=UTC)
+    new_data = e134_pb2.NewDataType(plan_id="plan-trace")
+    new_data.report_time.FromDatetime(collection_time)
+    new_data.buffer_start_time.FromDatetime(collection_time)
+    new_data.buffer_end_time.FromDatetime(collection_time)
+    collected_data = e134_pb2.CollectedDataType(index=1)
+    collected_data.collection_time.FromDatetime(collection_time)
+    collected_data.parameter_values.append(
+        e179_pb2.ParameterValueType(
+            item_type=e179_pb2.F8,
+            double_item=21.5,
+        )
+    )
+    trace_report = e134_pb2.TraceReportType(trace_request_id=4)
+    trace_report.report_time.FromDatetime(collection_time)
+    trace_report.collected_data.append(collected_data)
+    new_data.reports.append(e134_pb2.ReportType(trace_report=trace_report))
+
+    records = list(
+        _generated_records_from_new_data(
+            new_data,
+            DEFAULT_EQUIPMENT_NAME,
+            plan_parameters=("Temperature",),
+        )
+    )
+
+    record = records[0]
+    assert len(records) == 1
+    assert record.kind == "data"
+    assert record.equipment_name == DEFAULT_EQUIPMENT_NAME
+    assert record.plan_id == "plan-trace"
+    assert record.name == "Temperature"
+    assert record.value == 21.5
+    assert record.attributes["trace_request_id"] == 4
+    assert record.attributes["collected_data_index"] == 1
