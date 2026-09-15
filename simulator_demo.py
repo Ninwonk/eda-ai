@@ -6,6 +6,11 @@ import asyncio
 import sys
 from pathlib import Path
 
+# Make the repository's Python SDK available when running this script directly.
+_SDK_PATH = str(Path(__file__).resolve().parent / "sdks" / "python")
+if _SDK_PATH not in sys.path:
+    sys.path.insert(0, _SDK_PATH)
+
 from simulator.scenario.engine import ScenarioEngine
 from simulator.services.eda_simulator import Phase1Simulator
 from simulator.services.grpc_runtime import Phase1GrpcServer
