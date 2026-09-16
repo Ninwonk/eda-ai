@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Any
 
 
@@ -218,9 +218,19 @@ class HealthStatus:
     latency_ms: float | None = None
 
 
-def record_to_dict(record: object) -> dict[str, Any]:
+def record_to_dict(record: object, tz: tzinfo | None = None) -> dict[str, Any]:
+    """Flatten a record dataclass to JSON-friendly values.
+
+    Datetimes are rendered as ISO 8601. Pass *tz* to render aware datetimes in
+    that timezone instead of the one they carry: the same instant with a
+    different offset, which is still the unambiguous form SEMI E125 asks for.
+    Which timezone to *present* is the caller's choice, so the default leaves
+    the values exactly as stored (UTC).
+    """
     data = asdict(record)  # type: ignore[call-overload]
     for key, value in list(data.items()):
         if isinstance(value, datetime):
+            if tz is not None and value.tzinfo is not None:
+                value = value.astimezone(tz)
             data[key] = value.isoformat()
     return data

@@ -192,10 +192,18 @@ def create_app() -> FastAPI:
     # Static frontend
     # ------------------------------------------------------------------
 
+    # The diagnostic frontend is edited during development and reloaded from
+    # disk on every request; without an explicit directive browsers apply
+    # heuristic caching and keep serving a stale page (surviving reboots),
+    # which looks exactly like "the change was lost".
+    _NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}
+
     @app.get("/")
     @app.get("/index.html")
     async def serve_index() -> FileResponse:
-        return FileResponse(str(FRONTEND_DIR / "index.html"), media_type="text/html")
+        return FileResponse(
+            str(FRONTEND_DIR / "index.html"), media_type="text/html", headers=_NO_CACHE
+        )
 
     # ------------------------------------------------------------------
     # WebSocket

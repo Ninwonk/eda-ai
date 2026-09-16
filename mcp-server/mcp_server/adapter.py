@@ -4,7 +4,9 @@ import contextvars
 import inspect
 import secrets
 from dataclasses import asdict, dataclass, field, is_dataclass
-from datetime import UTC, datetime, timezone
+import re
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo
 from enum import Enum
 from typing import Any
 
@@ -70,27 +72,72 @@ def _resolve_equipment_name(equipment_name: str | None) -> str:
     return equipment_name or DEFAULT_EQUIPMENT_NAME
 
 
-def _jsonable(value: Any) -> Any:
+def resolve_display_timezone(spec: str | None) -> tzinfo | None:
+    """Turn a configured timezone spec into a ``tzinfo``.
+
+    Accepts a fixed UTC offset (``"+08:00"``, ``"-0530"``, ``"+8"``), an IANA
+    zone name (``"Asia/Shanghai"``), ``"local"`` for the host's own zone, or
+    ``"UTC"``. Returns None when unset, meaning "leave timestamps as stored".
+    An unusable spec raises, so a typo fails at startup rather than silently
+    shifting nothing.
+    """
+    if spec is None:
+        return None
+    text = spec.strip()
+    if not text:
+        return None
+    lowered = text.lower()
+    if lowered == "local":
+        return datetime.now().astimezone().tzinfo
+    if lowered in ("utc", "z"):
+        return UTC
+
+    match = re.fullmatch(r"(?:UTC)?([+-])(\d{1,2})(?::?(\d{2}))?", text, re.IGNORECASE)
+    if match:
+        sign, hours, minutes = match.group(1), int(match.group(2)), int(match.group(3) or 0)
+        delta = timedelta(hours=hours, minutes=minutes)
+        if delta > timedelta(hours=24):
+            raise ValueError(f"display timezone offset out of range: {spec!r}")
+        return timezone(-delta if sign == "-" else delta)
+
+    try:
+        return ZoneInfo(text)
+    except Exception as exc:
+        # Windows ships no system tz database, so IANA names need the `tzdata`
+        # package. Point at the forms that always work rather than failing blank.
+        raise ValueError(
+            f"unusable display timezone: {spec!r}. Use a fixed offset "
+            '("+08:00"), "local", or "UTC" — IANA zone names additionally '
+            "require the `tzdata` package on this platform."
+        ) from exc
+
+
+def _jsonable(value: Any, tz: tzinfo | None = None) -> Any:
     """Recursively convert SDK domain objects into JSON-serializable values.
 
     ``record_to_dict`` only flattens the top level of a dataclass, so nested
     enums and datetimes survive and break ``json.dumps`` in the stdio/HTTP
     transports. Tool results must always be JSON-encodable.
+
+    *tz* re-renders aware datetimes in that timezone (same instant, different
+    offset); None leaves them as they are.
     """
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, Enum):
         return value.value
     if isinstance(value, datetime):
+        if tz is not None and value.tzinfo is not None:
+            value = value.astimezone(tz)
         return value.isoformat()
     if is_dataclass(value) and not isinstance(value, type):
-        return {k: _jsonable(v) for k, v in asdict(value).items()}
+        return {k: _jsonable(v, tz) for k, v in asdict(value).items()}
     if isinstance(value, dict):
-        return {str(k): _jsonable(v) for k, v in value.items()}
+        return {str(k): _jsonable(v, tz) for k, v in value.items()}
     if isinstance(value, (list, tuple, set)):
-        return [_jsonable(v) for v in value]
+        return [_jsonable(v, tz) for v in value]
     if hasattr(value, "__dict__"):
-        return {k: _jsonable(v) for k, v in vars(value).items() if not k.startswith("_")}
+        return {k: _jsonable(v, tz) for k, v in vars(value).items() if not k.startswith("_")}
     return str(value)
 
 
@@ -227,6 +274,9 @@ class EdaMcpAdapter:
             self._sdk = GovernedEdaService(sdk, policy=policy)
         else:
             self._sdk = sdk  # type: ignore[assignment]
+
+        # Timezone tool results render timestamps in (None = as stored, UTC).
+        self._display_tz = resolve_display_timezone(self._config.query_defaults.display_timezone)
 
         self._audit_log: list[AuditEvent] = []
         self._notification_manager = notification_manager or NotificationManager()
@@ -399,7 +449,7 @@ class EdaMcpAdapter:
                 ExceptionQuery(equipment_name=equipment_name, state="set"), # type: ignore
                 **self._caller_kwargs(),
             )
-            return {"uri": uri, "mimeType": "application/json", "text": _json.dumps([record_to_dict(e) for e in exceptions])}
+            return {"uri": uri, "mimeType": "application/json", "text": _json.dumps([self._record(e) for e in exceptions])}
         elif path == "plans/defined":
             plans = await self._sdk.list_defined_plans(equipment_name, **self._caller_kwargs())
             return {"uri": uri, "mimeType": "application/json", "text": _json.dumps({"plans": plans})}
@@ -408,7 +458,7 @@ class EdaMcpAdapter:
             return {"uri": uri, "mimeType": "application/json", "text": _json.dumps({"plans": plans})}
         elif path == "consumer/status":
             status = await self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs())
-            return {"uri": uri, "mimeType": "application/json", "text": _json.dumps(record_to_dict(status))}
+            return {"uri": uri, "mimeType": "application/json", "text": _json.dumps(self._record(status))}
         else:
             raise McpAdapterError(f"unknown resource path: {path}", "invalid_request")
 
@@ -447,6 +497,14 @@ class EdaMcpAdapter:
         )
         self._audit_log.append(event)
 
+    def _to_json(self, value: Any) -> Any:
+        """Serialize SDK objects, rendering timestamps in the display timezone."""
+        return _jsonable(value, self._display_tz)
+
+    def _record(self, record: object) -> dict[str, Any]:
+        """Flatten a record, rendering timestamps in the display timezone."""
+        return record_to_dict(record, tz=self._display_tz)
+
     async def call_tool_with_audit(self, tool_name: str, identity: Any = None, **kwargs: Any) -> dict:
         """Call a tool method and record audit event.
 
@@ -473,6 +531,10 @@ class EdaMcpAdapter:
         try:
             result = await tool_method(**kwargs)
             result.setdefault("compatibility_profile", self._config.compatibility_profile)
+            if self._display_tz is not None:
+                # The offset is already on every timestamp, but saying it once
+                # spares the caller from inferring it from the records.
+                result.setdefault("timezone", self._config.query_defaults.display_timezone)
             outcome = "approval_required" if result.get("approval_required") else "allowed"
             self._increment_metric("governance_decisions", outcome)
             self._record_audit(tool_name, outcome, identity, {"arguments": _safe_argument_summary(kwargs)})
@@ -600,7 +662,7 @@ class EdaMcpAdapter:
         cid = _new_correlation_id()
         try:
             connections = await self._sdk.list_connections(**self._caller_kwargs())
-            return {"connections": _jsonable(connections), "correlation_id": cid}
+            return {"connections": self._to_json(connections), "correlation_id": cid}
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
         except _GOVERNANCE_EXCEPTIONS:
@@ -612,7 +674,7 @@ class EdaMcpAdapter:
         cid = _new_correlation_id()
         try:
             return {
-                "status": record_to_dict(await self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs())),
+                "status": self._record(await self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs())),
                 "correlation_id": cid,
             }
         except RuntimeError as exc:
@@ -652,7 +714,7 @@ class EdaMcpAdapter:
                 records = records[-resolved_limit:]
             return {
                 "equipment_name": equipment_name,
-                "records": [record_to_dict(record) for record in records],
+                "records": [self._record(record) for record in records],
                 "summary": _summarize_data(records),
                 "retention_limited": False,
                 "correlation_id": cid,
@@ -696,7 +758,7 @@ class EdaMcpAdapter:
                 records = records[-resolved_limit:]
             return {
                 "equipment_name": equipment_name,
-                "records": [record_to_dict(record) for record in records],
+                "records": [self._record(record) for record in records],
                 "retention_limited": False,
                 "correlation_id": cid,
                 "time_basis": resolved_time_basis,
@@ -742,7 +804,7 @@ class EdaMcpAdapter:
                 records = records[-resolved_limit:]
             return {
                 "equipment_name": equipment_name,
-                "records": [record_to_dict(record) for record in records],
+                "records": [self._record(record) for record in records],
                 "retention_limited": False,
                 "correlation_id": cid,
                 "time_basis": resolved_time_basis,
@@ -788,7 +850,7 @@ class EdaMcpAdapter:
                 records = records[-resolved_limit:]
             return {
                 "equipment_name": equipment_name,
-                "records": [record_to_dict(record) for record in records],
+                "records": [self._record(record) for record in records],
                 "retention_limited": False,
                 "correlation_id": cid,
                 "time_basis": resolved_time_basis,
@@ -845,7 +907,7 @@ class EdaMcpAdapter:
         try:
             resolved = _resolve_equipment_name(equipment_name)
             result = await self._sdk.health_check(resolved, **self._caller_kwargs())# type: ignore
-            return {"health": _jsonable(result), "equipment_name": resolved, "correlation_id": cid}
+            return {"health": self._to_json(result), "equipment_name": resolved, "correlation_id": cid}
         except McpAdapterError:
             raise
         except RuntimeError as exc:
@@ -862,8 +924,8 @@ class EdaMcpAdapter:
             connections = await self._sdk.list_connections(**self._caller_kwargs())
             health = await self._sdk.health_check(resolved, **self._caller_kwargs())# type: ignore
             return {
-                "connections": _jsonable(connections),
-                "health": _jsonable(health),
+                "connections": self._to_json(connections),
+                "health": self._to_json(health),
                 "equipment_name": resolved,
                 "correlation_id": cid,
             }
@@ -881,7 +943,7 @@ class EdaMcpAdapter:
         try:
             resolved = _resolve_equipment_name(equipment_name)
             interfaces = await self._sdk.discover_interfaces(resolved, **self._caller_kwargs())# type: ignore
-            return {"interfaces": _jsonable(interfaces), "equipment_name": resolved, "correlation_id": cid}
+            return {"interfaces": self._to_json(interfaces), "equipment_name": resolved, "correlation_id": cid}
         except McpAdapterError:
             raise
         except RuntimeError as exc:
@@ -1121,7 +1183,7 @@ class EdaMcpAdapter:
             # _require_single_equipment resolves None to the default single equipment
             plan = await self._sdk.get_plan_definition(equipment_name, plan_id, **self._caller_kwargs())# type: ignore
             return {
-                "plan": record_to_dict(plan),
+                "plan": self._record(plan),
                 "equipment_name": equipment_name,
                 "correlation_id": cid,
             }
@@ -1137,7 +1199,7 @@ class EdaMcpAdapter:
     async def eda_get_current_performance_status(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            status = record_to_dict(await self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs()))
+            status = self._record(await self._sdk.get_consumer_status(equipment_name, **self._caller_kwargs()))
             active_plans = await self._sdk.list_active_plans(equipment_name, **self._caller_kwargs())
             return {
                 "consumer_status": status,

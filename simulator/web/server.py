@@ -41,10 +41,16 @@ def _build_app(snapshot: RuntimeSnapshotService) -> FastAPI:
     # Static frontend
     # ------------------------------------------------------------------ #
 
+    # The diagnostic frontend is edited during development and reloaded from
+    # disk on every request; without an explicit directive browsers apply
+    # heuristic caching and keep serving a stale page (surviving reboots),
+    # which looks exactly like "the change was lost".
+    _NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}
+
     @app.get("/", include_in_schema=False)
     @app.get("/index.html", include_in_schema=False)
     async def serve_index() -> FileResponse:
-        return FileResponse(str(_INDEX_HTML), media_type="text/html")
+        return FileResponse(str(_INDEX_HTML), media_type="text/html", headers=_NO_CACHE)
 
     # ------------------------------------------------------------------ #
     # REST API

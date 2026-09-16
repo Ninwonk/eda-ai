@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace as _dc_replace
 
 from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME, DEFAULT_PARAMETERS
 from eda_sdk.service import EdaService
-from mcp_server.adapter import EdaMcpAdapter
+from mcp_server.adapter import EdaMcpAdapter, resolve_display_timezone
 from mcp_server.config import DEFAULT_CONFIG, McpServerConfig, OPERATOR_CONFIG
 from mcp_server.jsonrpc import DEMO_PLAN_NAME
 from simulator import Phase1Simulator
@@ -165,6 +165,26 @@ class McpRuntime:
         self.sdk.close()
 
 
+def _demo_config_display_timezone() -> str:
+    """Read ``display_timezone`` from the demo config, when one is configured.
+
+    Keeping it in the same file that already points at the simulator means the
+    setting survives a restart — an env var only set by hand gets forgotten,
+    and the symptom (an agent quoting UTC) looks like the feature is broken.
+    """
+    config_path = os.environ.get("EDA_MCP_DEMO_CONFIG", "").strip()
+    if not config_path:
+        return ""
+    try:
+        from tools.demo_config import load_demo_config
+
+        value = load_demo_config(config_path).get("display_timezone")
+    except Exception as exc:
+        logger_warn(f"could not read display_timezone from demo config: {exc}")
+        return ""
+    return str(value).strip() if value else ""
+
+
 def build_config() -> McpServerConfig:
     """Resolve the MCP server config from the environment."""
     operator_profile = _env_flag("EDA_MCP_OPERATOR_PROFILE")
@@ -181,6 +201,19 @@ def build_config() -> McpServerConfig:
         config = _dc_replace(
             config,
             require_approval_for_dcp_write=approval_env.lower() in ("1", "true", "yes"),
+        )
+
+    # Timestamps are stored and transported as UTC; this only changes which
+    # offset tool results are rendered with, so an agent reports the operator's
+    # wall-clock time instead of UTC. Taken from the demo config so it survives
+    # a restart, with the environment variable as an explicit override.
+    # Validated here so a typo fails at startup instead of silently doing nothing.
+    display_tz = os.environ.get("EDA_MCP_DISPLAY_TIMEZONE", "").strip() or _demo_config_display_timezone()
+    if display_tz:
+        resolve_display_timezone(display_tz)
+        config = _dc_replace(
+            config,
+            query_defaults=_dc_replace(config.query_defaults, display_timezone=display_tz),
         )
     return config
 

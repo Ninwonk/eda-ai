@@ -46,9 +46,10 @@ async def _serve(host: str, port: int) -> None:
     )
 
     runtime = await bootstrap_runtime(config)
+    tz = config.query_defaults.display_timezone
     print(
         f"[mcp-service] simulator={runtime.endpoint} equipment={runtime.equipment_name} "
-        f"plan={runtime.plan_id}",
+        f"plan={runtime.plan_id} timestamps={tz or 'UTC (as stored)'}",
         file=sys.stderr,
         flush=True,
     )

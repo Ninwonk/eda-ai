@@ -1,4 +1,10 @@
 name: local_dev
+
+# MCP 工具结果里时间戳渲染用的时区。"local" 跟随运行服务的机器;也可写固定偏移
+# "+08:00" 或 "UTC"。只影响呈现,存储与 gRPC 传输始终是 UTC。
+# 环境变量 EDA_MCP_DISPLAY_TIMEZONE 优先级更高。
+display_timezone: local
+
 meta:
   name: local_dev
   seed: 42

@@ -23,6 +23,11 @@ class QueryDefaults:
     max_limit: int | None = 5000
     default_time_basis: str = "equipment_time"
     max_parameters_per_call: int | None = 20
+    # Timezone the tool results render timestamps in. None keeps them exactly
+    # as stored (UTC). Accepts a fixed offset ("+08:00"), an IANA zone
+    # ("Asia/Shanghai"), "local" for the server host's zone, or "UTC".
+    # Only the presentation changes: same instant, ISO 8601 either way.
+    display_timezone: str | None = None
 
 
 @dataclass

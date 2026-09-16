@@ -16,6 +16,11 @@ DEFAULT_DEMO_CONFIG_PATH = DEFAULT_CONFIG_FILE
 
 
 DEFAULT_DEMO_CONFIG: dict[str, Any] = {
+    # Timezone the MCP adapter renders tool-result timestamps in. "local"
+    # follows the machine running the service, which is what an operator
+    # watching the simulator UI expects. Storage and gRPC stay UTC either way;
+    # EDA_MCP_DISPLAY_TIMEZONE overrides this.
+    "display_timezone": "local",
     "meta": {
         "name": "local_dev",
         "seed": DEFAULT_SCENARIO_SEED,

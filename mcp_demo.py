@@ -340,8 +340,12 @@ async def phase5_status() -> dict[str, Any]:
 
 
 @app.get("/", response_class=HTMLResponse)
-async def index() -> str:
-    return _FRONTEND_HTML
+async def index() -> HTMLResponse:
+    # See the note in simulator/web/server.py: without this browsers keep
+    # serving a stale page after the frontend is edited.
+    return HTMLResponse(
+        _FRONTEND_HTML, headers={"Cache-Control": "no-cache, must-revalidate"}
+    )
 
 
 def _run_smoke(config_path: str) -> None:

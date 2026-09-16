@@ -166,13 +166,37 @@ EDA_MCP_REQUIRE_APPROVAL=0 \
 uv run python mcp_service.py --port 53100
 ```
 
-看到下面两行说明已挂载到模拟器并激活了采集计划:
+`EDA_MCP_DEMO_CONFIG` 是关键的一项:服务从这份配置里读模拟器端点,**以及 Agent 看到的时间戳
+用哪个时区**(`config/local_dev.yaml` 里的 `display_timezone`,默认 `local` = 跟随本机)。
+两项都不带就会退回到自带模拟器 + UTC 时间戳;只用 `EDA_MCP_SIMULATOR_ENDPOINT` 指端点的话,
+时区得单独用下面的 `EDA_MCP_DISPLAY_TIMEZONE` 指定。
+
+启动日志应该是这样:
 
 ```text
 [mcp] attaching to external simulator at 127.0.0.1:50051
-[mcp] activated plan 'McpDemoCollection' (…): 4 parameters, 14 events, 13 exceptions
+[mcp] connecting to HB-C2W-9000-A as the SDK default principal (pid 33488)
+[mcp] activated plan 'McpDemoCollection' (06f608f3-…): 4 parameters, 14 events, 13 exceptions
+[mcp-service] simulator=127.0.0.1:50051 equipment=HB-C2W-9000-A plan=06f608f3-… timestamps=local
 [mcp-service] MCP endpoint: http://127.0.0.1:53100/mcp   (health: http://127.0.0.1:53100/health)
 ```
+
+三个地方值得确认一眼:
+
+| 日志片段 | 含义 |
+|---|---|
+| `attaching to external simulator` | 挂上了第一步起的模拟器;写着 `started in-process simulator` 说明 `EDA_MCP_DEMO_CONFIG` 没生效 |
+| `activated plan 'McpDemoCollection'` | 采集计划已激活,数据开始推送 |
+| `timestamps=local` | 时区已生效;显示 `UTC (as stored)` 则 Agent 回答时会说 UTC 时间 |
+
+想临时换个时区(优先级高于配置文件):
+
+```powershell
+$env:EDA_MCP_DISPLAY_TIMEZONE = "+08:00"     # 或 "UTC" / "local"
+```
+
+> Windows 上没有系统时区库,`Asia/Shanghai` 这类 IANA 名字需要额外装 `tzdata`;
+> 用 `+08:00` 或 `local` 则始终可用。写错时区会在启动时直接报错,不会静默失效。
 
 自检:
 
@@ -247,7 +271,7 @@ uv run python -m mcp_server.stdio_server
 ```
 
 对应的 `.mcp.json` 写法见
-[mcp-server/CLAUDE-DESKTOP-接入指南.md](mcp-server/CLAUDE-DESKTOP-接入指南.md) 第 3 节
+[mcp-server/CLAUDE-DESKTOP-接入指南.md](mcp-server/CLAUDE-DESKTOP-接入指南.md) 第 4 节
 (注意 `uv --directory`、四条绝对 `PYTHONPATH`、`PYTHONIOENCODING=utf-8` 三个坑)。
 
 不改客户端配置的前提下做一次快速自检(应打印 31 个工具):
@@ -269,6 +293,7 @@ uv run python tools/mcp_stdio_check.py
 | `EDA_MCP_SIMULATOR_ENDPOINT` | 未设 | 直接指定端点如 `127.0.0.1:50051`,优先级高于上一项 |
 | `EDA_MCP_OPERATOR_PROFILE` | `0` | `1` 时启用 `dcp_write` 工具组(27 → 31 个工具) |
 | `EDA_MCP_REQUIRE_APPROVAL` | 跟随 profile | `0` 关闭 DCP 写操作的审批门控;`1` 保留门控(用于演示"治理层拦住了写操作") |
+| `EDA_MCP_DISPLAY_TIMEZONE` | demo 配置的 `display_timezone`(默认 `local`) | 工具结果里时间戳渲染用的时区,如 `+08:00` / `local` / `UTC`;只改呈现,存储与传输仍是 UTC |
 | `EDA_MCP_PRINCIPAL_ID` | SDK 默认账号 | 客户端身份;账号必须已存在于模拟器 ACL 中 |
 | `EDA_MCP_EQUIPMENT_NAME` | `HB-C2W-9000-A` | 目标设备名 |
 | `EDA_MCP_SAMPLING_INTERVAL` | `1.0` | 采集周期(秒) |
@@ -278,6 +303,11 @@ uv run python tools/mcp_stdio_check.py
 
 两个环境变量都不设时,MCP 会在自己进程内起一个模拟器(端口随机)。这适合零依赖自检,
 但模拟器 Web UI 看不到这份数据,所以**演示请用挂载模式**。
+
+时间戳时区同样来自 demo 配置(见第二步),stdio 模式也一样 —— `.mcp.json` 的 `env` 里带了
+`EDA_MCP_DEMO_CONFIG` 就会生效。只影响呈现,gRPC 传输与 SQLite 存储始终是 UTC。原理与
+SEMI E125 的时间格式规定见
+[接入指南](mcp-server/CLAUDE-DESKTOP-接入指南.md)「关于时间戳时区」。
 
 ---
 
@@ -302,6 +332,8 @@ uv run python simulator_demo.py --config config/simulator_extended.yaml # 另一
 - `config/local_dev.yaml`(默认)
 - `config/simulator_extended.yaml`
 - `config/simulator_tls_demo.yaml`(实验性 TLS 档位;需要证书文件,默认启用单向 TLS,mTLS 可配置)
+
+配置里的顶层 `display_timezone` 决定 MCP 工具结果的时间戳用哪个时区呈现(默认 `local`)。
 
 `mcp_demo.py` 会自带一个进程内模拟器;`sdk_demo.py` 不自带,它在页面的 Connection 标签里
 填 gRPC 端点连到已经在跑的模拟器上。
