@@ -1566,11 +1566,30 @@
       return json.data;
     }
 
+    // Offset of the viewer's timezone from UTC, as "UTC+8" / "UTC-5:30".
+    // Computed from the value itself so DST transitions are handled.
+    function utcOffsetLabel(d) {
+      const minutes = -d.getTimezoneOffset();   // JS reports UTC-minus-local
+      const sign = minutes < 0 ? '-' : '+';
+      const abs = Math.abs(minutes);
+      const hours = Math.floor(abs / 60);
+      const mins = abs % 60;
+      return `UTC${sign}${hours}` + (mins ? `:${String(mins).padStart(2, '0')}` : '');
+    }
+
+    // Times are stored and transported as UTC (protobuf Timestamp has no
+    // timezone field), but are shown in the viewer's local time with an
+    // explicit offset — the unambiguous form SEMI E125 §9.4.2.2 asks for.
     function fmtTime(iso) {
       if (!iso) return '–';
       try {
         const d = new Date(iso);
-        return d.toISOString().replace('T', ' ').replace('Z', ' UTC');
+        if (isNaN(d.getTime())) return iso;
+        const pad = (n, width = 2) => String(n).padStart(width, '0');
+        const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+        const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+          + `.${pad(d.getMilliseconds(), 3)}`;
+        return `${date} ${time} ${utcOffsetLabel(d)}`;
       } catch { return iso; }
     }
 

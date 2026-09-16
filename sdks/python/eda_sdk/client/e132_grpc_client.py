@@ -495,12 +495,17 @@ class E132GrpcClient:
         client_id: str,
         ping_interval_seconds: float = 30.0,
         on_failure: Callable[[str, Exception], None] | None = None,
+        on_session_closed: Callable[[str], None] | None = None,
     ) -> None:
         """Start a background ``SessionUsageStream`` keepalive for *session_id*.
 
         The equipment sends ``SessionPingQueryType`` messages on the stream; the
         SDK responds with ``SessionPingAnswerType``.  If the stream breaks, the
         optional *on_failure* callback is invoked with ``(session_id, exc)``.
+
+        A ``SessionClosedNotification`` is a different thing entirely: the
+        equipment closed the session on purpose, so *on_session_closed* fires
+        instead and the keepalive stops rather than retrying.
         """
         if session_id in self._keepalive_threads:
             return  # already running
@@ -541,6 +546,13 @@ class E132GrpcClient:
                                 "Session %s received SessionClosedNotification", session_id
                             )
                             stop_event.set()
+                            if on_session_closed is not None:
+                                try:
+                                    on_session_closed(session_id)
+                                except Exception:
+                                    logger.exception(
+                                        "on_session_closed callback failed for %s", session_id
+                                    )
                             break
                 except grpc.RpcError as exc:
                     if stop_event.is_set():

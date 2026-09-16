@@ -1,101 +1,110 @@
-# EDA & AI Integration Project
+# EDA & AI 集成项目
 
-This repository bridges SEMI Equipment Data Acquisition (EDA) standards with AI-facing tooling. It currently contains a simulator-backed alpha candidate for the core loop:
-
-```text
-Simulator -> Python SDK -> Governed SDK facade -> MCP adapter / demo clients
-```
-
-## Current State
-
-**Status:** Alpha candidate for internal, local, simulator-driven validation.
-Alpha version: 0.1.1
-
-The repository is no longer an empty scaffold: it can run a useful end-to-end EDA simulator, Python SDK, and MCP/Web query path. It should not yet be described as production-grade, production-ready, formally SEMI-conformant, or ready for real equipment deployment.
-
-| Area | Alpha status |
-|---|---|
-| Simulator | Implements the local E132/E125/E134 path needed for challenge auth, ACL checks, sessions, DCP lifecycle, generated records, scenarios, diagnostics, and optional SQLite-backed state. |
-| Python SDK | Provides the reference facade for connect, default collection startup, Consumer receive, history query, runtime status, and governed access experiments. |
-| MCP adapter | Exposes read-oriented stdio/HTTP query paths over SDK history and governance boundaries for local AI-client validation. |
-| Web demos | Provides simulator diagnostics, SDK data explorer, and MCP HTTP playground demos. |
-| Shared SDK contract | Provides JSON fixtures and contract direction for future SDK implementations, but C# and C++ SDKs are not alpha deliverables. |
-| Tests | Covers the main simulator -> SDK -> MCP demo loop, representative security/governance paths, and the closed P0 hardening items (session close metadata, password rotation routing, parameter value parsing, secure discovery flag, alpha smoke report). A short list of remaining release-hygiene blockers is tracked in [ALPHA.md](ALPHA.md). |
-
-See [docs/alpha-user-guide.md](docs/alpha-user-guide.md) for the current demo path
-and [ALPHA.md](ALPHA.md) for scope, non-scope, acceptance checks, known limitations,
-and next hardening priorities.
-
-## Architecture
+本仓库把 SEMI 设备数据采集(EDA)标准与面向 AI 的工具链连接起来。当前包含一条由模拟器驱动的
+alpha 候选主链路:
 
 ```text
-AI Client / Agent / REST Client
-        |
-        v
-MCP Adapter (stdio + HTTP demo transports, identity, rate limiting)
-        |
-        v
-GovernedEdaService (operation classification, policy bounds, approval gating, audit)
-        |
-        v
-Python SDK / EdaService (connection, session, DCP, Consumer receiver, history store)
-        |
-        v
-SEMI EDA gRPC Services (E125 / E132 / E134 generated stubs)
-        |
-        v
-Simulator (Python gRPC server implementing the local alpha EDA target)
+模拟器 -> Python SDK -> 治理层 SDK 门面 -> MCP 适配器 / 演示客户端
 ```
 
-Key design rule: the Python SDK is the first reference implementation of the SDK contract, not the normative implementation for every language. Future C# and C++ SDKs should implement the same contract using native runtime patterns.
+## 当前状态
 
-## Standards Baseline
+**状态:** 面向内部、本地、模拟器驱动验证的 alpha 候选版本。
+Alpha 版本:0.1.1
 
-The selected SEMI EDA freeze/version set is documented in [docs/09-semi-conformance-matrix.md](docs/09-semi-conformance-matrix.md).
+本仓库已经不是空骨架:它可以跑通一条可用的端到端链路 —— EDA 模拟器、Python SDK,以及
+MCP / Web 查询路径。但它**还不能**被描述为生产级、生产就绪、已通过 SEMI 正式符合性认证,
+或可用于真实设备部署。
 
-| Standard | Role |
+| 模块 | Alpha 状态 |
 |---|---|
-| E179 | Common data types |
-| E120 / E120.2 | Common Equipment Model and protobuf mapping |
-| E125 / E125.2 | Equipment self-description and metadata services |
-| E132 / E132.2 | Authentication, authorization, sessions, Consumer confirmation, interface discovery |
-| E134 / E134.2 | Data collection plans, operational data streams, Consumer data collection |
-| E164 | EDA common metadata conventions |
-| E178 | EDA freeze/version set guide |
+| 模拟器 | 实现了本地 E132/E125/E134 链路:挑战式认证、ACL 校验、会话、DCP 生命周期、记录生成、场景、诊断页面,以及可选的 SQLite 持久化。 |
+| Python SDK | 提供参考门面:连接、启动默认采集、Consumer 接收、历史查询、运行时状态,以及治理访问试验。 |
+| MCP 适配器 | 通过 stdio / HTTP 暴露以读为主的查询路径,覆盖 SDK 历史数据与治理边界,供本地 AI 客户端验证。 |
+| Web 演示 | 提供模拟器诊断页、SDK 数据浏览器、MCP HTTP 演练场。 |
+| 共享 SDK 契约 | 提供 JSON fixture 与契约方向,供未来的其他语言 SDK 参考;C# 与 C++ SDK 不在 alpha 交付范围内。 |
+| 测试 | 覆盖主链路(模拟器 → SDK → MCP)、代表性的安全/治理路径,以及已关闭的 P0 加固项(会话关闭元数据、密码轮换路由、参数值解析、安全发现标志、alpha 冒烟报告)。剩余的发布卫生项记录在 [ALPHA.md](ALPHA.md)。 |
 
-The alpha uses the generated SEMI gRPC interfaces as its protocol foundation. Current compatibility evidence is internal validation evidence, not SEMI certification.
+当前演示路径见 [docs/alpha-user-guide.md](docs/alpha-user-guide.md);范围、非范围、验收检查、
+已知限制与下一步加固优先级见 [ALPHA.md](ALPHA.md)。
 
-## Repository Structure
+## 架构
+
+```text
+AI 客户端 / Agent / REST 客户端
+        |
+        v
+MCP 适配器(stdio + HTTP 传输、身份识别、限流)
+        |
+        v
+GovernedEdaService(操作分类、策略边界、审批门控、审计)
+        |
+        v
+Python SDK / EdaService(连接、会话、DCP、Consumer 接收器、历史存储)
+        |
+        v
+SEMI EDA gRPC 服务(E125 / E132 / E134 生成桩)
+        |
+        v
+模拟器(Python gRPC 服务端,实现本地 alpha EDA 目标)
+```
+
+核心设计原则:Python SDK 是 SDK 契约的**第一个参考实现**,不是所有语言的规范实现。
+未来的 C# 与 C++ SDK 应当用各自语言的原生运行时模式实现同一份契约。
+
+## 标准基线
+
+选定的 SEMI EDA freeze/version set 记录在 [docs/09-semi-conformance-matrix.md](docs/09-semi-conformance-matrix.md)。
+
+| 标准 | 作用 |
+|---|---|
+| E179 | 通用数据类型 |
+| E120 / E120.2 | 通用设备模型及其 protobuf 映射 |
+| E125 / E125.2 | 设备自描述与元数据服务 |
+| E132 / E132.2 | 认证、授权、会话、Consumer 确认、接口发现 |
+| E134 / E134.2 | 数据采集计划、运行数据流、Consumer 数据采集 |
+| E164 | EDA 通用元数据约定 |
+| E178 | EDA freeze/version set 指南 |
+
+Alpha 版本以生成的 SEMI gRPC 接口作为协议基础。当前的兼容性证据属于**内部验证证据**,
+不等同于 SEMI 认证。
+
+## 仓库结构
 
 ```text
 eda-ai-project/
-├── ALPHA.md                # Current alpha scope, limits, acceptance checks, and roadmap
-├── protos/                 # SEMI EDA proto definitions + generated Python stubs
-├── pdfs/                   # SEMI standard reference PDFs
-├── docs/                   # Current architecture, contracts, and roadmap docs
-│   ├── alpha-user-guide.md # Canonical local alpha demo path
-│   ├── roadmap.md          # Post-alpha roadmap and milestone scope
-│   └── history/            # Historical phase validation plans + archived module phase notes
-├── simulator/              # Python EDA server simulator
-│   ├── services/           # E125/E132/E134 gRPC servicers + gRPC runtime
-│   ├── security/           # Auth/ACL logic
-│   ├── model/              # Equipment definition
-│   ├── persistence/        # PersistencePort interface + SQLite implementation
-│   ├── scenario/           # Scenario engine + state machines + patterns
-│   ├── scenarios/          # YAML scenario definitions
-│   ├── web/                # Diagnostic web UI
-│   └── config/             # Defaults + security profile definitions
+├── ALPHA.md                # 当前 alpha 范围、限制、验收检查与路线图
+├── mcp_service.py          # 共享 MCP 服务(HTTP 传输,多客户端共用)
+├── simulator_demo.py       # 模拟器诊断 Web 演示
+├── sdk_demo.py             # SDK 数据浏览器演示
+├── mcp_demo.py             # MCP HTTP 演练场演示
+├── protos/                 # SEMI EDA proto 定义 + 生成的 Python 桩
+├── pdfs/                   # SEMI 标准参考 PDF
+├── docs/                   # 当前架构、契约与路线图文档
+│   ├── alpha-user-guide.md # 本地 alpha 演示的标准路径
+│   ├── roadmap.md          # Alpha 之后的路线图与里程碑范围
+│   └── history/            # 历史阶段验证计划 + 归档的模块阶段笔记
+├── simulator/              # Python EDA 服务端模拟器
+│   ├── services/           # E125/E132/E134 gRPC servicer + gRPC 运行时
+│   ├── security/           # 认证 / ACL 逻辑
+│   ├── model/              # 设备定义
+│   ├── persistence/        # PersistencePort 接口 + SQLite 实现
+│   ├── scenario/           # 场景引擎 + 状态机 + 信号模式
+│   ├── scenarios/          # YAML 场景定义
+│   ├── web/                # 诊断 Web UI
+│   └── config/             # 默认值 + 安全档位定义
 ├── sdks/
-│   ├── contract/           # Shared language-neutral SDK contract fixtures
-│   └── python/             # Python SDK reference implementation
-├── mcp-server/             # MCP adapter
-├── agent/                  # AI agent exploration path
-└── tests/                  # Unit, integration, and cross-component tests
+│   ├── contract/           # 共享的语言中立 SDK 契约 fixture
+│   └── python/             # Python SDK 参考实现
+├── mcp-server/             # MCP 适配器
+├── agent/                  # AI agent 探索路径(占位,尚无实现)
+└── tests/                  # 单元、集成与跨组件测试
 ```
 
-Per-module phase design notes have been archived under [docs/history/modules/](docs/history/modules/). Treat those files as implementation history and target design context unless a current alpha document links them as active scope.
+各模块的阶段设计笔记已归档到 [docs/history/modules/](docs/history/modules/)。除非当前的 alpha
+文档明确把它们链接为在研范围,否则请当作实现历史与目标设计背景来看。
 
-## Development Quick Start
+## 开发快速上手
 
 ```powershell
 uv sync --dev
@@ -103,91 +112,248 @@ uv run python tools/generate_proto.py
 uv run pytest
 ```
 
-The proto generation command writes Python outputs to `protos/generated/`. These generated files are used by the E125, E132, and E134 gRPC implementation.
+proto 生成命令把 Python 产物写入 `protos/generated/`,E125、E132、E134 的 gRPC 实现都依赖它。
 
-### Run the MCP stdio Server
+---
 
-For local MCP-client validation:
+## 用 AI Agent 演示
+
+这是本项目最直观的演示方式:让 Claude Code / Claude Desktop / Codex 之类的 MCP 客户端,
+用自然语言查询模拟器里的设备数据。
+
+完整的接入说明、演示话术与故障排查见
+[mcp-server/CLAUDE-DESKTOP-接入指南.md](mcp-server/CLAUDE-DESKTOP-接入指南.md)。
+
+### 两种接入方式
+
+| | 共享服务(HTTP) | stdio |
+|---|---|---|
+| 命令 | `python mcp_service.py` | `python -m mcp_server.stdio_server` |
+| 进程数 | 1 个,所有客户端共用 | 每个客户端各起一个 |
+| E132 会话 | 1 个 | 每个客户端 1 个 |
+| 采集计划(DCP) | 1 个 | 每个客户端 1 个 |
+| 启动方式 | 需要先手动起服务 | 客户端自动拉起 |
+| 适用 | 多个客户端 / 多个窗口 | 单客户端自检 |
+
+**多客户端时请用共享服务。** stdio 模式下每个客户端都会自己定义并激活一个 DCP,N 个客户端
+就是设备端生成 N 倍记录、每条再扇出给 N 个 Consumer(投递量 O(N²));共享服务下无论接多少
+客户端,负载都是恒定的。
+
+### 演示步骤
+
+**第一步:启动模拟器**(终端保持打开,它在等一个回车才退出)
 
 ```powershell
-$env:PYTHONPATH=".;sdks/python;mcp-server"
+uv run python simulator_demo.py --config config/local_dev.yaml
+```
+
+打印 `web=http://127.0.0.1:51080, grpc=127.0.0.1:50051` 即成功。演示时建议把
+<http://127.0.0.1:51080> 投屏出来,观众可以对照"Claude 说的数字"和"设备页面上的数字"。
+
+**第二步:启动共享 MCP 服务**(另开一个终端)
+
+```powershell
+$env:EDA_MCP_DEMO_CONFIG = "config/local_dev.yaml"
+$env:EDA_MCP_OPERATOR_PROFILE = "1"
+$env:EDA_MCP_REQUIRE_APPROVAL = "0"
+uv run python mcp_service.py --port 53100
+```
+
+```bash
+EDA_MCP_DEMO_CONFIG=config/local_dev.yaml \
+EDA_MCP_OPERATOR_PROFILE=1 \
+EDA_MCP_REQUIRE_APPROVAL=0 \
+uv run python mcp_service.py --port 53100
+```
+
+看到下面两行说明已挂载到模拟器并激活了采集计划:
+
+```text
+[mcp] attaching to external simulator at 127.0.0.1:50051
+[mcp] activated plan 'McpDemoCollection' (…): 4 parameters, 14 events, 13 exceptions
+[mcp-service] MCP endpoint: http://127.0.0.1:53100/mcp   (health: http://127.0.0.1:53100/health)
+```
+
+自检:
+
+```powershell
+curl http://127.0.0.1:53100/health      # {"status":"ok","transport":"http",...}
+curl http://127.0.0.1:53100/metrics     # 工具数量、调用计数、治理决策统计
+```
+
+**第三步:让客户端连上去**
+
+项目根目录的 `.mcp.json`(Claude Code 项目级配置):
+
+```json
+{
+  "mcpServers": {
+    "eda": {
+      "type": "http",
+      "url": "http://127.0.0.1:53100/mcp"
+    }
+  }
+}
+```
+
+Claude Desktop 主聊天窗口用同样的 `mcpServers` 片段,写进
+`%APPDATA%\Claude\claude_desktop_config.json`。
+
+**配置只在客户端启动时读取一次,改完要重启客户端。** 服务必须在客户端启动前就已经跑起来
+—— HTTP 模式不像 stdio 会自动拉起进程。
+
+**第四步:切场景,然后开始问**
+
+采集数据需要积累,连上后先等 20–30 秒。默认的 `scenario-001` 不产生告警,想演示异常分析
+就切到 `scenario-005`:
+
+```powershell
+Invoke-RestMethod -Uri http://127.0.0.1:51080/api/scenario/start -Method Post `
+  -ContentType application/json -Body '{"scenario_id":"scenario-005","seed":42}'
+```
+
+```bash
+curl -X POST http://127.0.0.1:51080/api/scenario/start \
+  -H 'Content-Type: application/json' -d '{"scenario_id":"scenario-005","seed":42}'
+```
+
+| scenario_id | 名称 | 适合演示 |
+|---|---|---|
+| `scenario-001` | NormalOperation | 正常基线,启动默认 |
+| `scenario-002` | AlignmentDrift | 对准精度缓慢漂移 |
+| `scenario-003` | ParticleEvent | 颗粒污染事件 |
+| `scenario-004` | BondForceAnomaly | 键合力异常 |
+| `scenario-005` | MultipleAlarms | **多重告警,异常分析首选** |
+| `scenario-006` | HighDcpLoad | 高 DCP 负载 |
+| `scenario-007` | FullWaferBonding | 整片晶圆键合完整流程 |
+
+演示话术(按 SEMI 标准分组):
+
+- **设备发现(E125)**:「连上哪台设备了?现在健康状态如何?」「这台设备的结构是什么样的?」
+  「它能采集哪些参数?单位和数据类型是什么?」
+- **数据查询(E134)**:「最近 5 分钟 BondForce 的最大值、最小值和平均值是多少?」
+  「现在 Consumer 收了多少条记录?数据在正常推送吗?」
+- **异常分析**:「刚才有告警吗?严重程度如何?」「把告警发生前后的 BondForce 拉出来,分析原因。」
+- **采集计划管理与治理**:「帮我建一个只采集 BondForce 的计划,周期 1 秒,然后激活。」
+  「现在有哪些计划在跑?」「把刚才那个计划停掉并删除。」
+
+### 用 stdio 模式(单客户端)
+
+只接一个客户端时,stdio 更省事 —— 客户端自己拉起进程,不用先起服务:
+
+```powershell
+$env:PYTHONPATH=".;sdks/python;mcp-server;protos/generated"
 uv run python -m mcp_server.stdio_server
 ```
 
-The stdio server bootstraps an in-process simulator and SDK, then serves MCP query tools for local validation.
+对应的 `.mcp.json` 写法见
+[mcp-server/CLAUDE-DESKTOP-接入指南.md](mcp-server/CLAUDE-DESKTOP-接入指南.md) 第 3 节
+(注意 `uv --directory`、四条绝对 `PYTHONPATH`、`PYTHONIOENCODING=utf-8` 三个坑)。
 
-### Run Demo Web Applications
-
-Three interactive demo servers are available:
+不改客户端配置的前提下做一次快速自检(应打印 31 个工具):
 
 ```powershell
-uv run python simulator_demo.py --config config/local_dev.yaml   # Diagnostics UI        -> http://localhost:51080
-uv run python sdk_demo.py --config config/local_dev.yaml         # SDK explorer UI       -> http://localhost:52080
-uv run python mcp_demo.py --config config/local_dev.yaml         # MCP HTTP playground  -> http://localhost:53080
-uv run python sdk_demo.py --config config/local_dev.yaml --smoke # smoke-only CLI path
-uv run python mcp_demo.py --config config/local_dev.yaml --smoke # smoke-only CLI path
-uv run python simulator_demo.py --config config/simulator_extended.yaml # Alternate port profile
+uv run python tools/mcp_stdio_check.py
 ```
 
-The canonical step-by-step path is [docs/alpha-user-guide.md](docs/alpha-user-guide.md).
+这个脚本读取 `.mcp.json` 并直接拉起 stdio 子进程,**只对 stdio 配置有效**。如果 `.mcp.json`
+当前指向共享 HTTP 服务,它会提示你改用 `curl http://127.0.0.1:53100/health`。
 
-### Demo configuration
+### 常用环境变量
 
-All three demos load configuration from `config/*.yaml`:
+两种模式通用:
 
-- `config/local_dev.yaml` (default)
+| 变量 | 默认值 | 作用 |
+|---|---|---|
+| `EDA_MCP_DEMO_CONFIG` | 未设 | 指向 demo 配置(如 `config/local_dev.yaml`),据此挂载到已在跑的模拟器 |
+| `EDA_MCP_SIMULATOR_ENDPOINT` | 未设 | 直接指定端点如 `127.0.0.1:50051`,优先级高于上一项 |
+| `EDA_MCP_OPERATOR_PROFILE` | `0` | `1` 时启用 `dcp_write` 工具组(27 → 31 个工具) |
+| `EDA_MCP_REQUIRE_APPROVAL` | 跟随 profile | `0` 关闭 DCP 写操作的审批门控;`1` 保留门控(用于演示"治理层拦住了写操作") |
+| `EDA_MCP_PRINCIPAL_ID` | SDK 默认账号 | 客户端身份;账号必须已存在于模拟器 ACL 中 |
+| `EDA_MCP_EQUIPMENT_NAME` | `HB-C2W-9000-A` | 目标设备名 |
+| `EDA_MCP_SAMPLING_INTERVAL` | `1.0` | 采集周期(秒) |
+| `EDA_MCP_PLAN_PARAMETERS` | 四个默认参数 | 启动时采集的参数,逗号分隔 |
+| `EDA_MCP_PLAN_EVENTS` | 设备声明的全部事件 | 订阅的事件,逗号分隔 |
+| `EDA_MCP_PLAN_EXCEPTIONS` | 设备声明的全部异常 | 订阅的异常(告警),逗号分隔 |
+
+两个环境变量都不设时,MCP 会在自己进程内起一个模拟器(端口随机)。这适合零依赖自检,
+但模拟器 Web UI 看不到这份数据,所以**演示请用挂载模式**。
+
+---
+
+## Web 演示应用
+
+```powershell
+uv run python simulator_demo.py --config config/local_dev.yaml   # 诊断 UI          -> http://localhost:51080
+uv run python sdk_demo.py --config config/local_dev.yaml         # SDK 数据浏览器    -> http://localhost:52080
+uv run python mcp_demo.py --config config/local_dev.yaml         # MCP HTTP 演练场   -> http://localhost:53080
+uv run python sdk_demo.py --config config/local_dev.yaml --smoke # 仅跑冒烟检查
+uv run python mcp_demo.py --config config/local_dev.yaml --smoke # 仅跑冒烟检查
+uv run python sdk_demo.py --reset-db                             # 清空 SDK 演示历史库后再启动
+uv run python simulator_demo.py --config config/simulator_extended.yaml # 另一套端口档位
+```
+
+标准的分步路径见 [docs/alpha-user-guide.md](docs/alpha-user-guide.md)。
+
+### 演示配置
+
+所有演示都从 `config/*.yaml` 读取配置:
+
+- `config/local_dev.yaml`(默认)
 - `config/simulator_extended.yaml`
-- `config/simulator_tls_demo.yaml` (experimental TLS profile; requires certificate files; one-way TLS enabled by default, mTLS remains configurable)
+- `config/simulator_tls_demo.yaml`(实验性 TLS 档位;需要证书文件,默认启用单向 TLS,mTLS 可配置)
 
-Each demo bootstraps an in-process simulator and exposes a web frontend for live exploration.
+`mcp_demo.py` 会自带一个进程内模拟器;`sdk_demo.py` 不自带,它在页面的 Connection 标签里
+填 gRPC 端点连到已经在跑的模拟器上。
 
-## Release Status
+## 发布状态
 
-The current alpha release metadata is sourced from `release-manifest.json`:
-`project_version=0.1.1`, `release_tag=v0.1.1-alpha.1`,
-`smoke_schema_version=alpha-smoke-v1`, and `sdk_contract_version=alpha-api-v1`.
-The alpha gate checks README, ALPHA, `pyproject.toml`, SDK contract constants,
-smoke schema metadata, and tag builds against that manifest.
+当前 alpha 发布元数据来自 `release-manifest.json`:
+`project_version=0.1.1`、`release_tag=v0.1.1-alpha.1`、
+`smoke_schema_version=alpha-smoke-v1`、`sdk_contract_version=alpha-api-v1`。
+Alpha 发布闸会用这份 manifest 校验 README、ALPHA、`pyproject.toml`、SDK 契约常量、
+冒烟 schema 元数据与 tag 构建是否一致。
 
-| Priority | Work | Success standard |
+| 优先级 | 工作项 | 达成标准 |
 |---|---|---|
-| P1 | Manifest-aligned alpha gate | CI rejects version, contract, smoke schema, or tag/ref drift. |
-| P1 | User-path smoke evidence | CI runs alpha smoke, examples smoke, and web demo HTTP smoke. |
-| P2 | Internal user dry-run | Two or three internal users walk through the user guide from cold and report failures. |
+| P1 | 与 manifest 对齐的 alpha 发布闸 | CI 能拒绝版本号、契约、冒烟 schema 或 tag/ref 漂移。 |
+| P1 | 用户路径冒烟证据 | CI 跑 alpha 冒烟、示例冒烟与 Web 演示 HTTP 冒烟。 |
+| P2 | 内部用户实跑 | 两到三位内部用户从零按用户指南走一遍并反馈失败点。 |
 
-### Milestone roadmap (post-alpha)
+### 里程碑路线图(alpha 之后)
 
-Full detail in [docs/roadmap.md](docs/roadmap.md):
+完整内容见 [docs/roadmap.md](docs/roadmap.md):
 
-| Milestone | Target | Theme |
+| 里程碑 | 目标版本 | 主题 |
 |---|---|---|
-| Stabilization | `v0.1.1-alpha.1` / `v0.1.2-alpha` | Release metadata consistency, examples/web smoke, approval-gated demo writes, alpha user guide. |
-| Architecture | `v0.2.0-alpha` | SDK manager boundaries, public/internal API classification, observable fallback signals. |
-| Beta candidate | `v0.3.0-beta-candidate` | Real-equipment compatibility profile, SDK packaging, governance operational boundary, data durability contract. |
-| E | Agent layer | Read-only RCA, alarm summarisation, parameter trend explanation, approval-gated DCP adjustment — not before Milestone D. |
+| 稳定化 | `v0.1.1-alpha.1` / `v0.1.2-alpha` | 发布元数据一致性、示例与 Web 冒烟、审批门控的演示写操作、alpha 用户指南。 |
+| 架构 | `v0.2.0-alpha` | SDK 管理器边界、公开/内部 API 分级、可观测的降级信号。 |
+| Beta 候选 | `v0.3.0-beta-candidate` | 真实设备兼容档位、SDK 打包、治理运行边界、数据持久性契约。 |
+| E | Agent 层 | 只读根因分析、告警摘要、参数趋势解释、审批门控的 DCP 调整 —— 不早于里程碑 D。 |
 
-## Documentation Map
+## 文档地图
 
-| Document | Purpose |
+| 文档 | 用途 |
 |---|---|
-| [docs/alpha-user-guide.md](docs/alpha-user-guide.md) | Canonical local alpha install, demo, smoke, and governance path |
-| [ALPHA.md](ALPHA.md) | Current alpha scope, non-scope, quickstart, acceptance checks, known limitations, and hardening roadmap |
-| [docs/sdk-api-surface.md](docs/sdk-api-surface.md) | Public, experimental, and internal SDK API boundaries |
-| [docs/roadmap.md](docs/roadmap.md) | Post-alpha roadmap: release-freeze flow, `v0.1.1-alpha` patch scope, beta candidate, agent layer |
-| [docs/00-overview.md](docs/00-overview.md) | Current positioning, standards overview, project structure, and roadmap |
-| [docs/01-eda-server-simulator.md](docs/01-eda-server-simulator.md) | Simulator target design |
-| [docs/02-eda-sdk.md](docs/02-eda-sdk.md) | Python SDK reference design |
-| [docs/03-mcp-adapter.md](docs/03-mcp-adapter.md) | MCP adapter design |
-| [docs/04-ai-agent-framework.md](docs/04-ai-agent-framework.md) | AI agent concept |
-| [docs/05-runtime-contracts.md](docs/05-runtime-contracts.md) | Session, DCP projection, reconnect, ack, replay |
-| [docs/06-data-contract.md](docs/06-data-contract.md) | Domain records, identity keys, timestamps, quality, query semantics |
-| [docs/07-governance-contract.md](docs/07-governance-contract.md) | Shared policy, approval, rate limit, audit |
-| [docs/08-compatibility-profile.md](docs/08-compatibility-profile.md) | Strict, simulator, vendor, and local-dev profiles |
-| [docs/09-semi-conformance-matrix.md](docs/09-semi-conformance-matrix.md) | SEMI conformance checklist and evidence targets |
-| [docs/10-sdk-contract.md](docs/10-sdk-contract.md) | Language-neutral SDK contract direction |
-| [docs/11-web-demo-apps.md](docs/11-web-demo-apps.md) | Simulator, SDK, and MCP demo application design |
-| [docs/history/](docs/history/) | Historical phase validation plans retained for traceability |
+| [mcp-server/CLAUDE-DESKTOP-接入指南.md](mcp-server/CLAUDE-DESKTOP-接入指南.md) | AI Agent 接入、演示话术与故障排查 |
+| [docs/alpha-user-guide.md](docs/alpha-user-guide.md) | 本地 alpha 安装、演示、冒烟与治理的标准路径 |
+| [ALPHA.md](ALPHA.md) | 当前 alpha 范围、非范围、快速上手、验收检查、已知限制与加固路线图 |
+| [docs/sdk-api-surface.md](docs/sdk-api-surface.md) | SDK 公开 / 实验 / 内部 API 边界 |
+| [docs/roadmap.md](docs/roadmap.md) | Alpha 之后的路线图:发布冻结流程、`v0.1.1-alpha` 补丁范围、beta 候选、agent 层 |
+| [docs/00-overview.md](docs/00-overview.md) | 当前定位、标准概览、项目结构与路线图 |
+| [docs/01-eda-server-simulator.md](docs/01-eda-server-simulator.md) | 模拟器目标设计 |
+| [docs/02-eda-sdk.md](docs/02-eda-sdk.md) | Python SDK 参考设计 |
+| [docs/03-mcp-adapter.md](docs/03-mcp-adapter.md) | MCP 适配器设计(含 stdio 与共享 HTTP 服务的部署形态对比) |
+| [docs/04-ai-agent-framework.md](docs/04-ai-agent-framework.md) | AI agent 概念 |
+| [docs/05-runtime-contracts.md](docs/05-runtime-contracts.md) | 会话、DCP 投影、重连、确认、重放 |
+| [docs/06-data-contract.md](docs/06-data-contract.md) | 领域记录、身份键、时间戳、质量标记、查询语义 |
+| [docs/07-governance-contract.md](docs/07-governance-contract.md) | 共享的策略、审批、限流与审计 |
+| [docs/08-compatibility-profile.md](docs/08-compatibility-profile.md) | strict / simulator / vendor / local-dev 四种档位 |
+| [docs/09-semi-conformance-matrix.md](docs/09-semi-conformance-matrix.md) | SEMI 符合性检查表与证据目标 |
+| [docs/10-sdk-contract.md](docs/10-sdk-contract.md) | 语言中立的 SDK 契约方向 |
+| [docs/11-web-demo-apps.md](docs/11-web-demo-apps.md) | 模拟器、SDK 与 MCP 演示应用设计 |
+| [docs/history/](docs/history/) | 为可追溯性保留的历史阶段验证计划 |
 
-## License
+## 许可
 
-TBD
+待定

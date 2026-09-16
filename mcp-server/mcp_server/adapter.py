@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextvars
 import inspect
 import secrets
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
 from datetime import UTC, datetime, timezone
 from enum import Enum
 from typing import Any
@@ -33,6 +33,7 @@ from eda_sdk.models.records import (
     TimeRange,
     record_to_dict,
 )
+from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME
 from eda_sdk.service import EdaService
 
 from mcp_server.config import DEFAULT_CONFIG, McpServerConfig
@@ -57,6 +58,40 @@ except ImportError:
 # Per-call CallerIdentity propagated via async context so tool methods can read it
 # without needing it threaded through every argument.
 _caller_context: contextvars.ContextVar[Any] = contextvars.ContextVar("_eda_mcp_caller", default=None)
+
+
+def _resolve_equipment_name(equipment_name: str | None) -> str:
+    """Fall back to the default equipment when the caller omits the name.
+
+    SDK methods such as ``health_check`` declare a non-None default, so passing
+    an explicit ``None`` through silently looks up an equipment that is not in
+    the connection table and reports "not connected".
+    """
+    return equipment_name or DEFAULT_EQUIPMENT_NAME
+
+
+def _jsonable(value: Any) -> Any:
+    """Recursively convert SDK domain objects into JSON-serializable values.
+
+    ``record_to_dict`` only flattens the top level of a dataclass, so nested
+    enums and datetimes survive and break ``json.dumps`` in the stdio/HTTP
+    transports. Tool results must always be JSON-encodable.
+    """
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if is_dataclass(value) and not isinstance(value, type):
+        return {k: _jsonable(v) for k, v in asdict(value).items()}
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_jsonable(v) for v in value]
+    if hasattr(value, "__dict__"):
+        return {k: _jsonable(v) for k, v in vars(value).items() if not k.startswith("_")}
+    return str(value)
 
 
 def _identity_to_caller(identity: Any) -> Any:
@@ -564,7 +599,8 @@ class EdaMcpAdapter:
     async def eda_list_connections(self) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            return {"connections": await self._sdk.list_connections(**self._caller_kwargs()), "correlation_id": cid}
+            connections = await self._sdk.list_connections(**self._caller_kwargs())
+            return {"connections": _jsonable(connections), "correlation_id": cid}
         except RuntimeError as exc:
             raise McpAdapterError(str(exc), "sdk_unavailable") from exc
         except _GOVERNANCE_EXCEPTIONS:
@@ -807,8 +843,9 @@ class EdaMcpAdapter:
     async def eda_health_check(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            result = await self._sdk.health_check(equipment_name, **self._caller_kwargs())# type: ignore
-            return {"health": result, "equipment_name": equipment_name, "correlation_id": cid}
+            resolved = _resolve_equipment_name(equipment_name)
+            result = await self._sdk.health_check(resolved, **self._caller_kwargs())# type: ignore
+            return {"health": _jsonable(result), "equipment_name": resolved, "correlation_id": cid}
         except McpAdapterError:
             raise
         except RuntimeError as exc:
@@ -821,12 +858,13 @@ class EdaMcpAdapter:
     async def eda_get_equipment_info(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
+            resolved = _resolve_equipment_name(equipment_name)
             connections = await self._sdk.list_connections(**self._caller_kwargs())
-            health = await self._sdk.health_check(equipment_name, **self._caller_kwargs())# type: ignore
+            health = await self._sdk.health_check(resolved, **self._caller_kwargs())# type: ignore
             return {
-                "connections": connections,
-                "health": health,
-                "equipment_name": equipment_name,
+                "connections": _jsonable(connections),
+                "health": _jsonable(health),
+                "equipment_name": resolved,
                 "correlation_id": cid,
             }
         except McpAdapterError:
@@ -841,8 +879,9 @@ class EdaMcpAdapter:
     async def eda_discover_interfaces(self, equipment_name: str | None = None) -> dict[str, Any]:
         cid = _new_correlation_id()
         try:
-            interfaces = await self._sdk.discover_interfaces(equipment_name, **self._caller_kwargs())# type: ignore
-            return {"interfaces": interfaces, "equipment_name": equipment_name, "correlation_id": cid}
+            resolved = _resolve_equipment_name(equipment_name)
+            interfaces = await self._sdk.discover_interfaces(resolved, **self._caller_kwargs())# type: ignore
+            return {"interfaces": _jsonable(interfaces), "equipment_name": resolved, "correlation_id": cid}
         except McpAdapterError:
             raise
         except RuntimeError as exc:

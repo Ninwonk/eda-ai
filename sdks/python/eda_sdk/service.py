@@ -16,7 +16,11 @@ from eda_sdk.config.defaults import (
 )
 from eda_sdk.consumer.e134_grpc_receiver import E134ConsumerGrpcServer
 from eda_sdk.consumer.receiver import EdaConsumer
-from eda_sdk.errors import EdaAmbiguousEquipmentError, EdaRecoveryInProgressError
+from eda_sdk.errors import (
+    EdaAmbiguousEquipmentError,
+    EdaRecoveryInProgressError,
+    EdaSessionClosedByEquipmentError,
+)
 from eda_sdk.models.connection import (
     ClockDriftInfo,
     ConnectionStatus,
@@ -217,6 +221,14 @@ class EdaService:
         self._plan_projections = self.dcp_manager.plan_projections
         self._stream_statuses = self.consumer_manager.stream_statuses
         self._clock_drift_data = self.consumer_manager.clock_drift_data
+        # equipment_name -> the error recorded when the equipment closed our
+        # session on purpose. Blocks auto-reconnect until connect() is called
+        # explicitly, so two clients sharing a principal cannot ping-pong.
+        self._session_closed_by_equipment: dict[str, EdaSessionClosedByEquipmentError] = {}
+        # equipment_name -> plan ids this SDK activated and still wants active.
+        # Used to restore collection after a reconnect; reconciliation alone
+        # only records what the equipment reports, it does not resume anything.
+        self._desired_active_plans: dict[str, set[str]] = {}
 
     # ------------------------------------------------------------------
     # Internal helpers — per-equipment client resolution
@@ -309,6 +321,9 @@ class EdaService:
         password: str | None = None,
     ) -> SessionInfo:
         self._registry.register(equipment_name)
+        # An explicit connect() is the caller's decision to take the session
+        # back, so clear any recorded equipment-side close.
+        self._session_closed_by_equipment.pop(equipment_name, None)
         self._stream_statuses[equipment_name] = StreamStatus(
             equipment_name=equipment_name,
             stream_state="starting",
@@ -418,6 +433,7 @@ class EdaService:
                 resolved_principal_id,
                 ping_interval_seconds=ping_interval,
                 on_failure=self._on_session_keepalive_failure,
+                on_session_closed=self._on_session_closed_by_equipment,
             )
 
             logger.info("Connected to equipment %s, session_id=%s", equipment_name, session.session_id)
@@ -473,6 +489,8 @@ class EdaService:
         if e134_client is not None:
             e134_client.close()
         self._active_plans.pop(equipment_name, None)
+        self._desired_active_plans.pop(equipment_name, None)
+        self._session_closed_by_equipment.pop(equipment_name, None)
         self._registry.update_state(equipment_name, ConnectionState.CLOSED)
         if equipment_name in self._stream_statuses:
             ss = self._stream_statuses[equipment_name]
@@ -814,6 +832,111 @@ class EdaService:
         self._reconnect_threads[equipment_name] = t
         t.start()
 
+    def _restore_desired_plans(self, equipment_name: str) -> str | None:
+        """Re-activate the plans this SDK had active before the session dropped.
+
+        Reconciliation records what the equipment reports; it does not resume
+        anything. Without this step a reconnect leaves every plan DEFINED and
+        no records ever arrive again. Returns a message when some plan could
+        not be restored, else ``None``.
+        """
+        desired = set(self._desired_active_plans.get(equipment_name, ()))
+        if not desired:
+            return None
+        client = self._e134_clients.get(equipment_name)
+        if client is None:
+            return "no E134 client available to restore data collection"
+
+        try:
+            # Ask the equipment rather than trusting the local projection: the
+            # projection may predate the drop.
+            already_active = set(client.list_active_plans())
+        except Exception as exc:
+            return f"could not list active plans to restore data collection: {exc}"
+
+        failures: list[str] = []
+        for plan_id in sorted(desired):
+            if plan_id in already_active:
+                continue  # equipment kept it active across the drop
+            try:
+                plan = client.get_plan_definition(plan_id, equipment_name)
+                activated = client.activate_plan(
+                    plan_id,
+                    equipment_name,
+                    plan.plan_name,
+                    plan.parameters,
+                    events=plan.events,
+                    exceptions=plan.exceptions,
+                )
+                self._update_plan_projection(equipment_name, activated, "ACTIVE")
+                self._consumer.remember_plan_parameters(
+                    equipment_name, activated.plan_id, activated.parameters
+                )
+                logger.info(
+                    "Restored data collection for plan %s on '%s' after reconnect",
+                    plan_id, equipment_name,
+                )
+            except Exception as exc:
+                # The plan may have been deleted, or taken over by another
+                # client, while we were disconnected. Stop asking for it.
+                self._desired_active_plans.get(equipment_name, set()).discard(plan_id)
+                failures.append(f"{plan_id}: {exc}")
+                logger.warning(
+                    "Could not restore plan %s on '%s' after reconnect: %s",
+                    plan_id, equipment_name, exc,
+                )
+        if failures:
+            return "data collection not restored for " + "; ".join(failures)
+        return None
+
+    def _on_session_closed_by_equipment(self, session_id: str) -> None:
+        """Callback invoked when the equipment sends a SessionClosedNotification.
+
+        This is a deliberate server-side close — typically another client
+        established a session for the same principal and superseded this one.
+        Reconnecting would just supersede *them* and start a ping-pong, so the
+        connection goes to a terminal state and the reason is recorded for the
+        caller instead.
+        """
+        if self._closing or self._reconnect_stop.is_set():
+            return
+        equipment_name: str | None = None
+        for eq_name, sid in self._sessions.items():
+            if sid == session_id:
+                equipment_name = eq_name
+                break
+        if equipment_name is None:
+            return
+
+        error = EdaSessionClosedByEquipmentError(equipment_name, session_id)
+        logger.error(
+            "Equipment '%s' closed session %s (superseded or closed administratively). "
+            "Not reconnecting automatically — call connect() again, or give this "
+            "client its own principal.",
+            equipment_name, session_id,
+        )
+        self._registry.update_state(
+            equipment_name,
+            ConnectionState.DISCONNECTED,
+            error=str(error),
+        )
+        self._session_closed_by_equipment[equipment_name] = error
+        self._sessions.pop(equipment_name, None)
+        connection = self._connections.get(equipment_name)
+        if connection is not None:
+            connection["connected"] = False
+            connection["session_id"] = None
+        existing = self._stream_statuses.get(equipment_name)
+        self._stream_statuses[equipment_name] = StreamStatus(
+            equipment_name=equipment_name,
+            stream_state="closed",
+            last_message_at=existing.last_message_at if existing else None,
+            last_sequence_number=existing.last_sequence_number if existing else None,
+            gap_detected=False,
+            replay_count=0,
+            dropped_count=0,
+        )
+
     def _reconnect_with_backoff(self, equipment_name: str) -> None:
         """Attempt to re-establish a session with exponential backoff.
 
@@ -832,6 +955,13 @@ class EdaService:
                 state = self._registry.get_state(equipment_name)
                 if self._closing or state in (ConnectionState.CLOSED, ConnectionState.CLOSING):
                     logger.info("Reconnection aborted for '%s': state is %s", equipment_name, state)
+                    return
+                if equipment_name in self._session_closed_by_equipment:
+                    logger.info(
+                        "Reconnection aborted for '%s': the equipment closed the session "
+                        "deliberately; reconnecting would supersede the client that took over.",
+                        equipment_name,
+                    )
                     return
 
                 logger.info(
@@ -904,6 +1034,7 @@ class EdaService:
                         principal_id,
                         ping_interval_seconds=ping_interval,
                         on_failure=self._on_session_keepalive_failure,
+                        on_session_closed=self._on_session_closed_by_equipment,
                     )
 
                     self._registry.update_state(equipment_name, ConnectionState.RECONCILING)
@@ -953,6 +1084,8 @@ class EdaService:
                         )
                         return
 
+                    restore_error = self._restore_desired_plans(equipment_name)
+
                     self._registry.update_state(equipment_name, ConnectionState.ESTABLISHED)
                     self._connections[equipment_name]["session_id"] = session.session_id
                     self._connections[equipment_name]["connected"] = True
@@ -965,9 +1098,19 @@ class EdaService:
                         replay_count=0,
                         dropped_count=0,
                     )
+                    if restore_error is not None:
+                        # Reconnected, but collection is not what the caller
+                        # asked for — surface it instead of looking healthy.
+                        self._registry.update_state(
+                            equipment_name,
+                            ConnectionState.ESTABLISHED,
+                            error=restore_error,
+                        )
                     logger.info(
-                        "Successfully reconnected to equipment '%s', session=%s",
-                        equipment_name, session.session_id,
+                        "Successfully reconnected to equipment '%s', session=%s%s",
+                        equipment_name,
+                        session.session_id,
+                        f" ({restore_error})" if restore_error else "",
                     )
                     return
 
@@ -995,6 +1138,12 @@ class EdaService:
         """
         if equipment_name in self._sessions:
             return  # already connected
+
+        closed_by_equipment = self._session_closed_by_equipment.get(equipment_name)
+        if closed_by_equipment is not None:
+            # Auto-connecting here would supersede whoever took the session
+            # over, which is how the ping-pong starts. Make the caller decide.
+            raise closed_by_equipment
 
         eq_conn = self._equipment_connections.get(equipment_name)
         if eq_conn is not None and eq_conn.auto_connect:
@@ -1195,6 +1344,8 @@ class EdaService:
             exceptions=plan.exceptions,
         )
         self._active_plans[equipment_name] = active
+        if active.plan_id:
+            self._desired_active_plans.setdefault(equipment_name, set()).add(active.plan_id)
         self._consumer.remember_plan_parameters(
             equipment_name,
             active.plan_id,
@@ -1223,6 +1374,7 @@ class EdaService:
         if active and active.plan_id:
             self._require_e134_client(equipment_name).deactivate_plan(active.plan_id)
             self._update_plan_projection(equipment_name, active, "DEACTIVATED")
+            self._desired_active_plans.get(equipment_name, set()).discard(active.plan_id)
             self._active_plans[equipment_name] = None
 
     # ------------------------------------------------------------------
@@ -1323,6 +1475,7 @@ class EdaService:
         )
         self._update_plan_projection(eq, activated, "ACTIVE")
         self._consumer.remember_plan_parameters(eq, activated.plan_id, activated.parameters)
+        self._desired_active_plans.setdefault(eq, set()).add(plan_id)
         return PlanStatus(eq, plan_id, "ACTIVE", datetime.now(UTC))
 
     async def deactivate_plan(self, equipment_name: str, plan_id: str | None = None) -> PlanStatus:
@@ -1333,6 +1486,7 @@ class EdaService:
         await self._ensure_connected(eq)
         self._assert_not_degraded(eq, "deactivate_plan")
         self._require_e134_client(eq).deactivate_plan(plan_id)
+        self._desired_active_plans.get(eq, set()).discard(plan_id)
         projections = self._plan_projections.setdefault(eq, {})
         if plan_id in projections:
             existing = projections[plan_id]
@@ -1357,6 +1511,7 @@ class EdaService:
         await self._ensure_connected(eq)
         self._assert_not_degraded(eq, "delete_plan")
         self._require_e134_client(eq).delete_plan(plan_id)
+        self._desired_active_plans.get(eq, set()).discard(plan_id)
         projections = self._plan_projections.get(eq, {})
         projections.pop(plan_id, None)
 

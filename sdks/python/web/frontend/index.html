@@ -1544,6 +1544,9 @@
       if (name === 'runtime' && state.connected) refreshRuntime();
       if (name === 'governance') loadGovernance();
       if (name === 'alpha') loadAlphaReadiness();
+      // The live poll hits three history endpoints every 2s; only run it while
+      // the Live Stream tab is actually visible.
+      if (name === 'live') startLivePoll(); else stopLivePoll();
     }
 
     // ============================================================
@@ -2492,7 +2495,12 @@
         const evtRows = [];
         if (evtResp.status === 'ok') evtRows.push(...(evtResp.data.records || []).map(r => ({ ...r, _type: 'event' })));
         if (excResp.status === 'ok') evtRows.push(...(excResp.data.records || []).map(r => ({ ...r, _type: 'exception' })));
-        evtRows.sort((a, b) => (b.sequence || 0) - (a.sequence || 0));
+        evtRows.sort((a, b) => {
+          const ta = Date.parse(a.equipment_time) || 0;
+          const tb = Date.parse(b.equipment_time) || 0;
+          if (tb !== ta) return tb - ta;
+          return (b.sequence || 0) - (a.sequence || 0);
+        });
         state.liveEvtRows = evtRows.slice(0, state.LIVE_MAX);
         renderLiveEvtTable();
       } catch (e) { }
@@ -2816,7 +2824,6 @@
     document.addEventListener('DOMContentLoaded', () => {
       initWebSocket();
       bindDcpListActions();
-      startLivePoll();
 
       // Try to restore connections on load
       apiFetch('/api/connections').then(resp => {

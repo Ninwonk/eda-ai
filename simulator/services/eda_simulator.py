@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import math
 import os
+import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -40,6 +41,17 @@ from eda_sdk.security.hashing import (
 
 
 RecordConsumer = Callable[[GeneratedRecord], Awaitable[None]]
+
+
+# Closed sessions remembered for plan adoption on reconnect (see
+# ``_adopt_orphaned_plans``). Bounded so a long-running simulator does not
+# accumulate one entry per session forever.
+_MAX_REMEMBERED_CLOSED_SESSIONS = 256
+
+# Floor between two event-triggered ticks. A plan can subscribe to an event its
+# own generator emits, which would otherwise let the trigger re-fire the instant
+# the tick publishes it and spin the loop at CPU speed.
+_MIN_EVENT_TRIGGER_INTERVAL_SECONDS = 0.05
 
 
 async def _write_audit(
@@ -120,6 +132,14 @@ class Phase1Simulator:
         # challenges: principal_id → (challenge_bytes, monotonic_timestamp)
         self._challenges: dict[str, tuple[bytes, float]] = {}
         self._pending_disconnects: dict[str, asyncio.Task[None]] = {}
+        # session_id -> principal_id for sessions that have been closed, so a
+        # reconnecting client can be recognised as the owner of its old plans.
+        self._closed_session_principals: dict[str, str] = {}
+        # session_id -> event signalled when the equipment closes that session.
+        # Watched by the E132 SessionUsageStream so it can push a
+        # SessionClosedNotification instead of letting the client's next call
+        # fail with an opaque UNAUTHENTICATED.
+        self._session_close_signals: dict[str, threading.Event] = {}
         self._sequence = 0
         self._delivery_buffers: dict[str, list[GeneratedRecord]] = {}
         self._buffering_consumers: set[str] = set()
@@ -487,7 +507,10 @@ class Phase1Simulator:
         return None
 
     async def _create_session(self, principal: PrincipalRecord, consumer_endpoint: str | None = None) -> SessionRecord:
-        await self._close_existing_sessions_for_principal(principal.principal_id, self.model.equipment_name)
+        if not self.security_profile.concurrent_sessions_per_principal:
+            await self._close_existing_sessions_for_principal(
+                principal.principal_id, self.model.equipment_name
+            )
         established_count = sum(1 for session in self._sessions.values() if session.status == "established")
         if established_count >= self._max_sessions:
             raise PermissionError("maximum session count reached")
@@ -500,6 +523,7 @@ class Phase1Simulator:
             status="established",
         )
         self._sessions[session.session_id] = session
+        self._adopt_orphaned_plans(session)
         await self.persistence.save_session_snapshot(
             SessionSnapshot(
                 session_id=session.session_id,
@@ -512,6 +536,51 @@ class Phase1Simulator:
         )
         await self._audit("session", "established", principal.principal_id, {"session_id_redacted": _redact(session.session_id)})
         return session
+
+    def _adopt_orphaned_plans(self, session: SessionRecord) -> list[str]:
+        """Re-point plans left behind by a closed session of the same principal.
+
+        A DCP belongs to the client, not to the transport session that happened
+        to create it. Without this a client that reconnects can never touch its
+        own plans again (``_require_plan`` rejects them as owned by another
+        session), so collection can never be restored after a session drop.
+        Only plans whose owning session is gone are adopted; plans held by a
+        live session of the same principal are left alone.
+        """
+        adopted: list[str] = []
+        for plan_id, plan in list(self._plans.items()):
+            if plan.equipment_name != session.equipment_name:
+                continue
+            owner = self._sessions.get(plan.owner_session_id)
+            if owner is not None:
+                continue  # still owned by a live session
+            previous_principal = self._closed_session_principals.get(plan.owner_session_id)
+            if previous_principal != session.principal_id:
+                continue
+            self._plans[plan_id] = PlanRecord(
+                **{**plan.__dict__, "owner_session_id": session.session_id}
+            )
+            adopted.append(plan_id)
+        return adopted
+
+    def watch_session_closed(self, session_id: str) -> threading.Event:
+        """Return an event that is set when *session_id* is closed by the equipment."""
+        return self._session_close_signals.setdefault(session_id, threading.Event())
+
+    def unwatch_session_closed(self, session_id: str) -> None:
+        self._session_close_signals.pop(session_id, None)
+
+    def _signal_session_closed(self, session_id: str, principal_id: str | None = None) -> None:
+        """Record the close and wake any SessionUsageStream watching *session_id*."""
+        if principal_id is not None:
+            self._closed_session_principals[session_id] = principal_id
+            # Keep the map bounded; only recent closes matter for plan adoption.
+            while len(self._closed_session_principals) > _MAX_REMEMBERED_CLOSED_SESSIONS:
+                oldest = next(iter(self._closed_session_principals))
+                self._closed_session_principals.pop(oldest, None)
+        event = self._session_close_signals.get(session_id)
+        if event is not None:
+            event.set()
 
     async def _close_existing_sessions_for_principal(self, principal_id: str, equipment_name: str) -> None:
         existing_sessions = [
@@ -538,6 +607,7 @@ class Phase1Simulator:
                     )
                 )
             self._sessions.pop(session.session_id, None)
+            self._signal_session_closed(session.session_id, session.principal_id)
             await self._audit(
                 "session",
                 "closed",
@@ -594,6 +664,7 @@ class Phase1Simulator:
             )
         )
         self._sessions.pop(session.session_id, None)
+        self._signal_session_closed(session.session_id, session.principal_id)
         await self._audit("session", "closed", session.principal_id, {"session_id_redacted": _redact(session.session_id)})
 
     async def get_parameters(self, session_id: str) -> list[dict[str, object]]:
@@ -971,6 +1042,7 @@ class Phase1Simulator:
         session = self._sessions.pop(session_id, None)
         if session is None:
             return
+        self._signal_session_closed(session_id, session.principal_id)
         owned_active = [p for p in self._plans.values() if p.owner_session_id == session_id and p.active]
         for plan in owned_active:
             task = self._generator_tasks.pop(plan.plan_id, None)
@@ -1194,13 +1266,15 @@ class Phase1Simulator:
 
     async def _generate_for_plan(self, plan: PlanRecord) -> None:
         tick = 0
+        last_tick_at = float("-inf")
         trigger_event: asyncio.Event | None = None
         if plan.trigger_type in {"event_based", "composite"} and plan.trigger_event_name:
             trigger_event = self._trigger_events.get(plan.trigger_event_name)
 
         async def _do_tick() -> None:
-            nonlocal tick
+            nonlocal tick, last_tick_at
             tick += 1
+            last_tick_at = asyncio.get_running_loop().time()
 
             # Collect scenario-emitted events/exceptions (advance once per tick).
             # Scenario advancement must not depend on plan.parameters: an
@@ -1318,6 +1392,12 @@ class Phase1Simulator:
 
                 elif plan.trigger_type == "composite" and trigger_event is not None:
                     # Race: fire on interval OR on trigger event (whichever comes first)
+                    loop = asyncio.get_running_loop()
+                    since_last_tick = loop.time() - last_tick_at
+                    if since_last_tick < _MIN_EVENT_TRIGGER_INTERVAL_SECONDS:
+                        await asyncio.sleep(
+                            _MIN_EVENT_TRIGGER_INTERVAL_SECONDS - since_last_tick
+                        )
                     sleep_task: asyncio.Task[None] | None = None
                     trigger_task: asyncio.Task[None] | None = None
                     try:

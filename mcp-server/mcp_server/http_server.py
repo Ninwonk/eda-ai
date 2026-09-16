@@ -2,17 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import uuid
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from mcp_server.adapter import EdaMcpAdapter, McpAdapterError
 from mcp_server.config import McpServerConfig
 from mcp_server.identity import extract_identity_from_headers
+from mcp_server.jsonrpc import McpJsonRpcHandler
 from mcp_server.notification_manager import NotificationPayload
 from mcp_server.rate_limiter import RateLimiter
+
+# Header carrying the MCP session id (Streamable HTTP transport).
+MCP_SESSION_HEADER = "mcp-session-id"
 
 
 def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
@@ -56,6 +61,87 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
         if access_error is not None:
             return access_error
         return JSONResponse(adapter.tool_schema_snapshot())
+
+    # ------------------------------------------------------------------
+    # MCP Streamable HTTP transport
+    #
+    # This is the endpoint MCP clients (Claude Code, Claude Desktop, Codex)
+    # attach to: JSON-RPC 2.0 over POST, sharing one adapter — and therefore
+    # one E132 session and one DCP — across every connected client. The
+    # ``/mcp/call`` REST endpoint below is the project's own diagnostic API and
+    # is unrelated to the MCP wire protocol.
+    # ------------------------------------------------------------------
+
+    jsonrpc = McpJsonRpcHandler(adapter)
+    mcp_sessions: set[str] = set()
+
+    @app.post("/mcp")
+    async def mcp_streamable_http(request: Request) -> Response:
+        headers = dict(request.headers)
+        identity = extract_identity_from_headers(
+            headers, trusted_proxy=config.transport.trusted_proxy
+        )
+        auth_error = _check_auth(headers, config)
+        if auth_error is not None:
+            adapter._record_audit("mcp", "denied", identity, {"error": auth_error})
+            adapter._increment_metric("governance_decisions", "denied")
+            return JSONResponse({"error": "unauthorized", "message": auth_error}, status_code=401)
+        if not rate_limiter.check(identity.client_id):
+            adapter._record_audit("mcp", "rate_limited", identity)
+            adapter._increment_metric("governance_decisions", "rate_limited")
+            return JSONResponse(
+                {"error": "rate_limited", "retry_after_seconds": 1}, status_code=429
+            )
+
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse(
+                _jsonrpc_error(None, -32700, "parse error"), status_code=400
+            )
+
+        # A batch is a JSON array; a single request is an object.
+        batch = body if isinstance(body, list) else [body]
+        if not batch:
+            return JSONResponse(
+                _jsonrpc_error(None, -32600, "invalid request"), status_code=400
+            )
+
+        responses: list[dict[str, Any]] = []
+        new_session_id: str | None = None
+        for item in batch:
+            if not isinstance(item, dict):
+                responses.append(_jsonrpc_error(None, -32600, "invalid request"))
+                continue
+            if item.get("method") == "initialize":
+                new_session_id = uuid.uuid4().hex
+                mcp_sessions.add(new_session_id)
+            response = await jsonrpc.handle(item, identity=identity)
+            if response is not None:
+                responses.append(response)
+
+        # Notifications only: the spec wants 202 with no body.
+        if not responses:
+            return Response(status_code=202)
+
+        payload: Any = responses if isinstance(body, list) else responses[0]
+        response_headers = {}
+        if new_session_id is not None:
+            response_headers[MCP_SESSION_HEADER] = new_session_id
+        return JSONResponse(payload, headers=response_headers)
+
+    @app.get("/mcp")
+    async def mcp_streamable_http_get() -> Response:
+        # Server-initiated SSE is optional; this server never pushes on its own
+        # (notifications are polled through /mcp/notifications).
+        return Response(status_code=405, headers={"Allow": "POST, DELETE"})
+
+    @app.delete("/mcp")
+    async def mcp_streamable_http_delete(request: Request) -> Response:
+        session_id = request.headers.get(MCP_SESSION_HEADER)
+        if session_id:
+            mcp_sessions.discard(session_id)
+        return Response(status_code=204)
 
     @app.post("/mcp/call")
     async def mcp_call(request: Request) -> JSONResponse:
@@ -193,6 +279,10 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
     return app
 
 
+def _jsonrpc_error(request_id: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+
+
 def _check_auth(headers: dict[str, str], config: McpServerConfig) -> str | None:
     if not config.auth.required:
         return None
@@ -233,6 +323,16 @@ def _check_http_access(
         adapter._increment_metric("governance_decisions", "rate_limited")
         return JSONResponse({"error": "rate_limited", "retry_after_seconds": 1}, status_code=429)
     return None
+
+
+def build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
+    """Public builder, for hosts that run uvicorn themselves.
+
+    ``McpHttpServer`` below serves the app on its own background thread, which
+    suits a demo embedded in another process. A standalone service should serve
+    the app on the same event loop the SDK was connected on.
+    """
+    return _build_http_app(adapter, config)
 
 
 class McpHttpServer:

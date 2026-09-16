@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import os
 import sys
 import threading
-import os
+import time
 from pathlib import Path
 from collections.abc import Callable
 
@@ -13,6 +14,7 @@ from eda_sdk.security.hashing import (
     CLIENT_ID_METADATA_KEY,
     LEGACY_SESSION_ID_METADATA_KEY,
     SESSION_ID_METADATA_KEY,
+    hash_identifier,
 )
 
 
@@ -190,6 +192,9 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
 
         pong_received = threading.Event()
         done = threading.Event()
+        # Set when the equipment closes this session (superseded by another
+        # session for the same principal, or closed administratively).
+        session_closed = self._simulator.watch_session_closed(session_id)
 
         def _drain_requests():
             try:
@@ -208,13 +213,14 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
 
         consecutive_failures = 0
         try:
-            while not done.wait(timeout=ping_interval):
+            while not _wait_any((done, session_closed), ping_interval):
                 if not context.is_active():
                     return
                 try:
                     self._simulator.get_session(session_id)
                 except PermissionError:
-                    return
+                    session_closed.set()
+                    break
                 pong_received.clear()
                 yield e132_pb2.SessionUsageStreamResponse(
                     session_ping_query_to_receiver=e132_pb2.SessionPingQueryType()
@@ -225,7 +231,20 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
                         return  # Max failures reached — close stream; grace period applies
                 else:
                     consecutive_failures = 0
+
+            if session_closed.is_set():
+                # E132.2 §6.5: tell the client its session is gone instead of
+                # letting the next call fail with an opaque UNAUTHENTICATED.
+                # The client uses this to distinguish a deliberate server-side
+                # close from a transport failure it should retry.
+                yield e132_pb2.SessionUsageStreamResponse(
+                    session_closed_notification=e132_pb2.SessionClosedNotificationType(
+                        session_id_hash=hash_identifier(session_id)
+                    )
+                )
+                return
         finally:
+            self._simulator.unwatch_session_closed(session_id)
             # Grace period = 3 × ping_interval + 60 s (design doc §session-recovery).
             # Client reconnecting within this window cancels the deferred close.
             grace_seconds = 3.0 * ping_interval + 60.0
@@ -237,6 +256,22 @@ class E132SessionManagementServicer(e132_grpc.E132SessionManagementServicer):
                     coro.close()
             except Exception:
                 pass
+
+
+def _wait_any(events, timeout: float, poll_interval: float = 0.05) -> bool:
+    """Wait until any of *events* is set or *timeout* elapses.
+
+    ``threading.Event.wait`` only takes one event, and the session stream must
+    react to both "client hung up" and "equipment closed the session".
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        if any(event.is_set() for event in events):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(poll_interval, remaining))
 
 
 class E132SecurityAdminServicer(e132_grpc.E132SecurityAdminServicer):

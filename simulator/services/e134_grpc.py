@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import queue
 import sys
 import threading
@@ -32,6 +33,17 @@ import semi_e132_02_1225_pb2_grpc as e132_session_grpc  # noqa: E402
 import semi_e134_02_1225_pb2 as e134_pb2  # noqa: E402
 import semi_e134_02_1225_pb2_grpc as e134_grpc  # noqa: E402
 import semi_e179_1225_pb2 as e179_pb2  # noqa: E402
+
+logger = logging.getLogger(__name__)
+
+# Depth of the per-consumer push queue. It absorbs bursts where the equipment
+# generates records faster than the Consumer stream drains them; once it is full
+# records are dropped outright, and a dropped exception record is lost for good
+# because exceptions are edge-triggered (one record per set/clear transition).
+# A queued record costs ~2 KB, so this bounds the buffer at roughly 40 MB. Long
+# consumer outages are covered by the simulator's delivery buffer and replay,
+# not by this queue.
+DEFAULT_PUSH_QUEUE_SIZE = 20_000
 
 
 class E134DataCollectionManagementServicer(e134_grpc.E134DataCollectionManagementServicer):
@@ -509,6 +521,7 @@ class E134ConsumerPushClient:
         on_resumed: Callable[[], None] | None = None,
         channel_credentials=None,
         reconnect_window_seconds: float = 300.0,
+        queue_size: int = DEFAULT_PUSH_QUEUE_SIZE,
     ) -> None:
         self._endpoint = endpoint
         if channel_credentials is not None:
@@ -516,7 +529,8 @@ class E134ConsumerPushClient:
         else:
             self._channel = grpc.insecure_channel(endpoint)
         self._stub = e134_grpc.E134DataCollectionConsumerStub(self._channel)
-        self._queue: queue.Queue = queue.Queue(maxsize=500)
+        self._queue: queue.Queue = queue.Queue(maxsize=queue_size)
+        self._dropped_records = 0
         self._closed = False
         self._on_failed = on_failed
         self._on_suspended = on_suspended
@@ -616,13 +630,30 @@ class E134ConsumerPushClient:
                 time.sleep(min(backoff, max_backoff))
                 backoff = min(backoff * 2, max_backoff)
 
+    @property
+    def dropped_records(self) -> int:
+        """Records discarded because the push queue was full."""
+        return self._dropped_records
+
     async def push(self, record: GeneratedRecord) -> None:
         if self._closed:
             return
         try:
             self._queue.put_nowait(record)
         except queue.Full:
-            pass  # drop on overflow; buffered replay handles reconnect scenarios
+            # Drop on overflow; buffered replay handles reconnect scenarios.
+            # Log the first drop and then every 1000th so a saturated consumer
+            # is visible instead of silently losing records.
+            self._dropped_records += 1
+            if self._dropped_records == 1 or self._dropped_records % 1000 == 0:
+                logger.warning(
+                    "Consumer push queue full for %s; dropped %d record(s) so far "
+                    "(latest: kind=%s name=%s)",
+                    self._endpoint,
+                    self._dropped_records,
+                    record.kind,
+                    record.name,
+                )
 
     def close(self) -> None:
         self._closed = True
@@ -698,6 +729,12 @@ def _trigger_spec_from_plan(plan) -> tuple[str, str, float]:
 
     Returns (trigger_type, trigger_event_name, trigger_window_seconds).
     trigger_type is one of: "time_frequency", "event_based", "composite".
+
+    Only ``trace_request.start_on.event_triggers`` makes a plan event-driven.
+    A bare ``event_request`` is a *subscription* — "report this event to me" —
+    not a trigger. Treating it as one made every plan that subscribed to events
+    fire on each of them, including the ones the plan's own generator emits,
+    which turns the generator loop into an unbounded self-retriggering spin.
     """
     event_triggers: list[str] = []
     has_time_component = False
@@ -711,9 +748,6 @@ def _trigger_spec_from_plan(plan) -> tuple[str, str, float]:
             for sel in tr.start_on:
                 if sel.HasField("event_triggers") and sel.event_triggers.event_name:
                     event_triggers.append(sel.event_triggers.event_name)
-        elif request.HasField("event_request"):
-            if request.event_request.event_name:
-                event_triggers.append(request.event_request.event_name)
 
     if event_triggers and has_time_component:
         return "composite", event_triggers[0], 0.0

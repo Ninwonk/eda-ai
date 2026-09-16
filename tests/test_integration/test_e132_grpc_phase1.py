@@ -12,6 +12,7 @@ from eda_sdk.security.hashing import (
 )
 from eda_sdk.service import EdaService
 from simulator.config.defaults import SDK_PRIVILEGES
+from simulator.config.profiles import SecurityProfileConfig
 from simulator import Phase1Simulator
 from simulator.security.auth import PrincipalRecord
 from simulator.services.e132_grpc import E132InterfaceDiscoveryServicer
@@ -332,7 +333,12 @@ def test_interface_discovery_reports_secure_connection_flag_from_runtime_profile
 
 @pytest.mark.asyncio
 async def test_reconnect_with_same_principal_replaces_stale_session() -> None:
-    simulator = Phase1Simulator()
+    # One-session-per-principal is the strict policy: a second EstablishSession
+    # for the same principal supersedes the first. Requested explicitly here
+    # because local_dev defaults to allowing concurrent sessions.
+    simulator = Phase1Simulator(
+        security_profile=SecurityProfileConfig(allow_concurrent_sessions_per_principal=False)
+    )
     grpc_server = Phase1GrpcServer(simulator)
     grpc_server.start()
     first_sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
@@ -346,6 +352,32 @@ async def test_reconnect_with_same_principal_replaces_stale_session() -> None:
         active_sessions = simulator.list_active_sessions()
         assert len(active_sessions) == 1
         assert active_sessions[0].session_id != first_session_id
+    finally:
+        second_sdk.close()
+        first_sdk.close()
+        await simulator.shutdown()
+        grpc_server.stop()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_sessions_for_same_principal_allowed_in_local_dev() -> None:
+    # Several local demo clients share the seeded account; superseding each
+    # other would make them evict one another in a loop.
+    simulator = Phase1Simulator()
+    assert simulator.security_profile.concurrent_sessions_per_principal is True
+    grpc_server = Phase1GrpcServer(simulator)
+    grpc_server.start()
+    first_sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    second_sdk = EdaService(e132_endpoint=grpc_server.endpoint, e134_endpoint=grpc_server.endpoint)
+    try:
+        await first_sdk.connect()
+        first_session_id = simulator.list_active_sessions()[0].session_id
+
+        await second_sdk.connect()
+
+        session_ids = {s.session_id for s in simulator.list_active_sessions()}
+        assert len(session_ids) == 2
+        assert first_session_id in session_ids
     finally:
         second_sdk.close()
         first_sdk.close()

@@ -56,7 +56,10 @@ class _SdkRegistry:
                         pass
                 self._sdk = EdaService(
                     e132_endpoint=endpoint,
-                    store=SqliteSdkPersistence(db_path=str(_sdk_demo_db_path())),
+                    store=SqliteSdkPersistence(
+                        db_path=str(_sdk_demo_db_path()),
+                        max_rows_per_table=_sdk_demo_max_rows(),
+                    ),
                 )
                 self._governed = GovernedEdaService(
                     self._sdk,
@@ -101,6 +104,27 @@ class _SdkRegistry:
 
 
 _sdk_registry = _SdkRegistry()
+
+
+# The demo store is a scratch database, not an archive: cap it so it stays a
+# few MB instead of accumulating every record of every past run.
+_DEFAULT_DEMO_MAX_ROWS_PER_TABLE = 50_000
+
+
+def _sdk_demo_max_rows() -> int | None:
+    """Row cap per table for the demo store.
+
+    ``EDA_AI_SDK_DEMO_MAX_ROWS=0`` disables pruning and keeps everything.
+    """
+    raw = os.environ.get("EDA_AI_SDK_DEMO_MAX_ROWS")
+    if raw is None:
+        return _DEFAULT_DEMO_MAX_ROWS_PER_TABLE
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning("Ignoring invalid EDA_AI_SDK_DEMO_MAX_ROWS=%r", raw)
+        return _DEFAULT_DEMO_MAX_ROWS_PER_TABLE
+    return value if value > 0 else None
 
 
 def _sdk_demo_db_path() -> Path:

@@ -823,9 +823,9 @@ class HistoryController:
                 plan_id=plan_id,
                 parameter_names=param_tuple,
                 time_range=TimeRange(),
+                limit=limit,
             )
             records = await sdk.query_collected_data(query)
-            records = records[-limit:] if len(records) > limit else records
             return make_ok(
                 {"records": [record_to_dict(r) for r in records], "count": len(records)},
                 request_id,
@@ -846,9 +846,13 @@ class HistoryController:
             return err
         assert sdk is not None
         try:
-            query = EventQuery(equipment_name=equipment_name, event_name=event_name, time_range=TimeRange())
+            query = EventQuery(
+                equipment_name=equipment_name,
+                event_name=event_name,
+                time_range=TimeRange(),
+                limit=limit,
+            )
             records = await sdk.query_events(query)
-            records = records[-limit:] if len(records) > limit else records
             return make_ok(
                 {"records": [record_to_dict(r) for r in records], "count": len(records)},
                 request_id,
@@ -869,9 +873,13 @@ class HistoryController:
             return err
         assert sdk is not None
         try:
-            query = ExceptionQuery(equipment_name=equipment_name, severity=severity, time_range=TimeRange())
+            query = ExceptionQuery(
+                equipment_name=equipment_name,
+                severity=severity,
+                time_range=TimeRange(),
+                limit=limit,
+            )
             records = await sdk.query_exceptions(query)
-            records = records[-limit:] if len(records) > limit else records
             return make_ok(
                 {"records": [record_to_dict(r) for r in records], "count": len(records)},
                 request_id,
@@ -896,9 +904,9 @@ class HistoryController:
                 equipment_name=equipment_name,
                 notification_type=notification_type,
                 time_range=TimeRange(),
+                limit=limit,
             )
             records = await sdk.query_notifications(query)
-            records = records[-limit:] if len(records) > limit else records
             return make_ok(
                 {"records": [record_to_dict(r) for r in records], "count": len(records)},
                 request_id,

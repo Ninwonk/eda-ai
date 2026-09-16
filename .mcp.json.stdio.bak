@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "eda": {
+      "command": "uv",
+      "args": [
+        "--directory",
+        "D:\\Projects\\SEMI\\eda&ai-proejct",
+        "run",
+        "python",
+        "-m",
+        "mcp_server.stdio_server"
+      ],
+      "env": {
+        "PYTHONPATH": "D:\\Projects\\SEMI\\eda&ai-proejct;D:\\Projects\\SEMI\\eda&ai-proejct\\sdks\\python;D:\\Projects\\SEMI\\eda&ai-proejct\\mcp-server;D:\\Projects\\SEMI\\eda&ai-proejct\\protos\\generated",
+        "PYTHONIOENCODING": "utf-8",
+        "EDA_MCP_DEMO_CONFIG": "D:\\Projects\\SEMI\\eda&ai-proejct\\config\\local_dev.yaml",
+        "EDA_MCP_OPERATOR_PROFILE": "1",
+        "EDA_MCP_REQUIRE_APPROVAL": "0"
+      }
+    }
+  }
+}

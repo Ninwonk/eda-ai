@@ -194,6 +194,52 @@ async def eda_get_equipment_structure(equipment_name: str):
 # ... (remaining tools follow the same pattern)
 ```
 
+## 5.7.1 Deployment Shapes: stdio vs shared HTTP service
+
+The JSON-RPC layer (`mcp_server/jsonrpc.py`) and the bootstrap
+(`mcp_server/bootstrap.py`) are transport-neutral. Two entrypoints use them:
+
+| | `python -m mcp_server.stdio_server` | `python mcp_service.py` |
+|---|---|---|
+| Transport | stdio (JSON-RPC over stdin/stdout) | Streamable HTTP (`POST /mcp`) |
+| Processes | one per MCP client | one, shared by all clients |
+| E132 sessions | one per client | one, total |
+| Collection plans | one per client | one, total |
+| Identity | anonymous (single implicit caller) | per-request, from headers |
+| Auth / rate limit | n/a | bearer or trusted-header; per-caller token bucket |
+
+Load is the reason the shared service exists. Each stdio server defines and
+activates its own DCP, so with *N* clients the equipment generates *N* times the
+records and fans each one out to *N* Consumers — **O(N²) delivery**. Against the
+shared service that is constant regardless of how many clients attach.
+
+Start it:
+
+```powershell
+uv run python mcp_service.py                 # in-process simulator
+# or attach to a running simulator_demo.py:
+$env:EDA_MCP_DEMO_CONFIG = "config/local_dev.yaml"
+uv run python mcp_service.py --port 53100
+```
+
+Point clients at it (Claude Code / Claude Desktop `.mcp.json`):
+
+```json
+{ "mcpServers": { "eda": { "type": "http", "url": "http://127.0.0.1:53100/mcp" } } }
+```
+
+The service must be running before a client starts; there is no auto-spawn as
+with stdio. `GET /health` reports readiness.
+
+Shared state is the trade-off: a write tool invoked by one client (defining or
+activating a plan) is visible to all of them. Write operations stay behind the
+governance approval gate, and the audit log records the calling identity —
+which, unlike stdio, is now distinguishable per client.
+
+`POST /mcp/call` on the same server is the project's own diagnostic REST API
+(`{"tool_name": ..., "arguments": ...}`), not part of the MCP wire protocol.
+MCP clients use `POST /mcp`.
+
 ## 5.8 Implementation Phases
 
 **Phase 1 — Read-Only Query MVP:**

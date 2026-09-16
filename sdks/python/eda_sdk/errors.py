@@ -48,6 +48,30 @@ class EdaAuthorizationError(EdaSdkError, PermissionError):
         )
 
 
+class EdaSessionClosedByEquipmentError(EdaSdkError):
+    """Raised when the equipment deliberately closed the SDK's E132 session.
+
+    Signalled by an E132 ``SessionClosedNotification`` on the session stream —
+    most often because another client established a session for the same
+    principal and superseded this one, or because an administrator closed it.
+    Unlike a transport failure this is *not* retryable: reconnecting would only
+    supersede the client that took over, so the SDK stops and surfaces this
+    instead of looping.
+    """
+
+    error_code = "session_closed_by_equipment"
+
+    def __init__(self, equipment_name: str, session_id: str | None = None) -> None:
+        self.equipment_name = equipment_name
+        self.session_id = session_id
+        super().__init__(
+            f"Equipment '{equipment_name}' closed the E132 session"
+            + (f" (session={session_id})" if session_id else "")
+            + "; another client may have connected with the same principal. "
+            "Reconnect explicitly, or use a distinct principal per client."
+        )
+
+
 class EdaSessionError(EdaSdkError):
     """Session-level failure (session expired, closed, or invalid)."""
 

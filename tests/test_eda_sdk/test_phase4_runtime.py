@@ -119,6 +119,8 @@ def _make_service_with_mock_clients() -> EdaService:
     svc._closing = False
     svc._reconnect_stop = threading.Event()
     svc._reconnect_threads = {}
+    svc._session_closed_by_equipment = {}
+    svc._desired_active_plans = {}
     return svc
 
 

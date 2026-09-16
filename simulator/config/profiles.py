@@ -34,7 +34,20 @@ class SecurityProfileConfig:
     client_ca_path: str | None = None
     certificate_identity_policy: dict[str, str] = field(default_factory=dict)
     allow_nonlocal_local_dev: bool = False
+    # Whether one principal may hold several E132 sessions at once. When False
+    # a new session supersedes the principal's existing one (and deactivates the
+    # DCPs it owned). ``None`` resolves per profile: strict_standard keeps the
+    # one-session-per-principal rule, the looser profiles allow concurrency so
+    # that several local demo clients can share the seeded account.
+    allow_concurrent_sessions_per_principal: bool | None = None
     generated_proto_freeze_set: str = "SEMI E125/E132/E134 02-1225 generated protos"
+
+    @property
+    def concurrent_sessions_per_principal(self) -> bool:
+        """Resolved value of ``allow_concurrent_sessions_per_principal``."""
+        if self.allow_concurrent_sessions_per_principal is not None:
+            return self.allow_concurrent_sessions_per_principal
+        return self.profile != "strict_standard"
 
     def validate(self) -> ProfileValidationResult:
         errors: list[str] = []
@@ -85,6 +98,10 @@ class SecurityProfileConfig:
                 "server_private_key_configured": self.server_private_key_path is not None,
                 "client_ca_configured": self.client_ca_path is not None,
                 "certificate_identity_policy_configured": bool(self.certificate_identity_policy),
+            },
+            "sessions": {
+                "concurrent_sessions_per_principal": self.concurrent_sessions_per_principal,
+                "explicitly_configured": self.allow_concurrent_sessions_per_principal is not None,
             },
             "local_dev_guardrail": {
                 "bind_host": self.bind_host,

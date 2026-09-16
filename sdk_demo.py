@@ -12,7 +12,7 @@ for _p in (_ROOT / "sdks" / "python",):
 from tools.smoke_dependency_check import MissingSmokeDependenciesError, require_smoke_dependencies
 from tools.demo_config import DEFAULT_DEMO_CONFIG_PATH, load_demo_config
 from tools.port_check import PortBinding, ensure_ports_available
-from web.server import SdkWebServer
+from web.server import SdkWebServer, _sdk_demo_db_path, _sdk_demo_max_rows
 
 
 def _sdk_demo_config_value(cfg: dict, *parts):
@@ -53,6 +53,21 @@ def _run_smoke(config_path: str) -> None:
         raise SystemExit(1)
 
 
+def _reset_demo_db() -> None:
+    """Delete the demo history database (plus its WAL sidecars)."""
+    db_path = _sdk_demo_db_path()
+    removed = []
+    for suffix in ("", "-wal", "-shm"):
+        candidate = Path(str(db_path) + suffix)
+        if candidate.exists():
+            candidate.unlink()
+            removed.append(candidate.name)
+    if removed:
+        print(f"[sdk_demo] reset history database: removed {', '.join(removed)}")
+    else:
+        print(f"[sdk_demo] no history database to reset at {db_path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the SDK explorer demo.")
     parser.add_argument(
@@ -64,6 +79,11 @@ def main() -> None:
         "--smoke",
         action="store_true",
         help="Run smoke check and exit.",
+    )
+    parser.add_argument(
+        "--reset-db",
+        action="store_true",
+        help="Delete the demo history database before starting (fresh run).",
     )
     args = parser.parse_args()
 
@@ -80,6 +100,9 @@ def main() -> None:
         _run_smoke(args.config)
         return
 
+    if args.reset_db:
+        _reset_demo_db()
+
     ensure_ports_available(
         (
             PortBinding("SDK web", host, port),
@@ -89,10 +112,12 @@ def main() -> None:
         config_path=args.config,
     )
 
+    max_rows = _sdk_demo_max_rows()
+    retention = f"{max_rows} rows/table" if max_rows else "unbounded"
     print(
         "[sdk_demo] configuration: "
         f"host={host}, web_port={port}, grpc={grpc_host}:{grpc_port}, "
-        f"profile={compatibility_profile}"
+        f"profile={compatibility_profile}, history={retention}"
     )
     SdkWebServer(host=host, port=port).start()
     input(f"SDK data explorer is running. Open http://{host}:{port}")
