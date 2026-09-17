@@ -14,6 +14,14 @@ Then register it with a client, e.g. in .mcp.json:
 
     { "mcpServers": { "eda": { "type": "http",
                                "url": "http://127.0.0.1:53100/mcp" } } }
+
+To share the service with colleagues on the same network, bind every interface
+and set a token — the local_dev profile refuses a non-loopback bind without one:
+
+    $env:EDA_MCP_BEARER_TOKEN = "some-shared-secret"
+    uv run python mcp_service.py --host 0.0.0.0
+
+See docs/12-sharing-demos.md for the client-side configuration.
 """
 
 from __future__ import annotations
@@ -33,6 +41,7 @@ import uvicorn  # noqa: E402
 
 from mcp_server.bootstrap import bootstrap_runtime, build_config  # noqa: E402
 from mcp_server.http_server import build_http_app  # noqa: E402
+from tools.lan_address import is_wildcard, reachable_host  # noqa: E402
 from tools.port_check import PortBinding, ensure_ports_available  # noqa: E402
 
 DEFAULT_PORT = 53100
@@ -44,6 +53,11 @@ async def _serve(host: str, port: int) -> None:
         base,
         transport=replace(base.transport, mode="http", http_host=host, http_port=port),
     )
+
+    # validate_startup also runs inside build_http_app, but only after the
+    # simulator, session and plan are up; checking here means a missing token
+    # fails immediately instead of after a visible-but-doomed bootstrap.
+    config.validate_startup()
 
     runtime = await bootstrap_runtime(config)
     tz = config.query_defaults.display_timezone
@@ -61,12 +75,21 @@ async def _serve(host: str, port: int) -> None:
     server = uvicorn.Server(
         uvicorn.Config(app, host=host, port=port, log_level="warning", access_log=False)
     )
+    advertised = reachable_host(host)
     print(
-        f"[mcp-service] MCP endpoint: http://{host}:{port}/mcp   "
-        f"(health: http://{host}:{port}/health)",
+        f"[mcp-service] MCP endpoint: http://{advertised}:{port}/mcp   "
+        f"(health: http://{advertised}:{port}/health)",
         file=sys.stderr,
         flush=True,
     )
+    if is_wildcard(host):
+        print(
+            f"[mcp-service] reachable from the network; clients register "
+            f'"url": "http://{advertised}:{port}/mcp" and send '
+            f"'Authorization: Bearer <EDA_MCP_BEARER_TOKEN>'",
+            file=sys.stderr,
+            flush=True,
+        )
     try:
         await server.serve()
     finally:

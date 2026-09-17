@@ -11,6 +11,7 @@ for _p in (_ROOT / "sdks" / "python",):
 
 from tools.smoke_dependency_check import MissingSmokeDependenciesError, require_smoke_dependencies
 from tools.demo_config import DEFAULT_DEMO_CONFIG_PATH, load_demo_config
+from tools.lan_address import describe_binding
 from tools.port_check import PortBinding, ensure_ports_available
 from web.server import SdkWebServer, _sdk_demo_db_path, _sdk_demo_max_rows
 
@@ -120,7 +121,7 @@ def main() -> None:
         f"profile={compatibility_profile}, history={retention}"
     )
     SdkWebServer(host=host, port=port).start()
-    input(f"SDK data explorer is running. Open http://{host}:{port}")
+    input(f"SDK data explorer is running. Open {describe_binding(host, port)}")
 
 
 if __name__ == "__main__":

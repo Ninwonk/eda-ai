@@ -75,6 +75,32 @@ def test_local_dev_http_rejects_remote_bind() -> None:
     assert "local host" in str(exc_info.value)
 
 
+def test_local_dev_http_allows_remote_bind_with_authentication() -> None:
+    """Sharing the demo on a LAN is allowed exactly when callers need a token."""
+    config = McpServerConfig(
+        compatibility_profile="local_dev",
+        transport=TransportConfig(mode="http", http_host="0.0.0.0"),
+        auth=AuthConfig(required=True, mode="static_bearer", bearer_token="shared-secret"),
+    )
+    config.validate_startup()
+
+
+def test_local_dev_lan_bind_enforces_the_token_on_every_request() -> None:
+    config = McpServerConfig(
+        compatibility_profile="local_dev",
+        transport=TransportConfig(mode="http", http_host="0.0.0.0"),
+        auth=AuthConfig(required=True, mode="static_bearer", bearer_token="shared-secret"),
+    )
+    client = TestClient(_build_http_app(EdaMcpAdapter(_mock_sdk(), config=config), config))
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+
+    assert client.post("/mcp", json=call).status_code == 401
+    assert client.post("/mcp", json=call, headers={"authorization": "Bearer wrong"}).status_code == 401
+    ok = client.post("/mcp", json=call, headers={"authorization": "Bearer shared-secret"})
+    assert ok.status_code == 200
+    assert ok.json()["result"]["tools"]
+
+
 def test_readiness_metrics_and_schema_endpoints() -> None:
     config = _production_config()
     adapter = EdaMcpAdapter(_mock_sdk(), config=config)

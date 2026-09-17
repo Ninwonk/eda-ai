@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +62,9 @@ class ScenarioDefinition:
     timeline: list[TimelineAction]
     tags: list[str]
     profile: str
+    # When true the scenario restarts its timeline instead of stopping once
+    # duration_seconds elapses, so a demo left running keeps producing data.
+    loop: bool = False
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ScenarioDefinition":
@@ -77,6 +80,7 @@ class ScenarioDefinition:
             timeline=timeline,
             tags=list(data.get("tags", [])),
             profile=str(data.get("profile", "simulator_extended")),
+            loop=bool(data.get("loop", False)),
         )
 
     @classmethod
@@ -135,6 +139,7 @@ class ScenarioRuntime:
     mfg_context: ManufacturingContext = field(default_factory=ManufacturingContext)
     active: bool = False
     pending_events: list[dict[str, Any]] = field(default_factory=list)
+    loops_completed: int = 0
     _processed_timeline_indices: set[int] = field(default_factory=set)
 
     def advance(self, sampling_interval_seconds: float) -> list[dict[str, Any]]:
@@ -157,11 +162,27 @@ class ScenarioRuntime:
                 if result:
                     emitted.append(result)
 
-        # Auto-stop when the scenario has run its full duration
+        # Replay or stop once the scenario has run its full duration.
         if self.elapsed_seconds >= self.definition.duration_seconds:
-            self.active = False
+            if self.definition.loop:
+                self._restart_timeline()
+            else:
+                self.active = False
 
         return emitted
+
+    def _restart_timeline(self) -> None:
+        """Rewind the timeline so its actions fire again on the next pass.
+
+        ``tick`` deliberately keeps counting. The parameter patterns are
+        functions of it, so leaving it monotonic means a sinusoid continues
+        through the seam and a random walk keeps its accumulated position,
+        instead of every signal snapping back to its starting value once a
+        cycle. Only the timeline clock rewinds.
+        """
+        self.elapsed_seconds = 0.0
+        self._processed_timeline_indices.clear()
+        self.loops_completed += 1
 
     def _execute_action(self, action: TimelineAction) -> dict[str, Any] | None:
         """Execute a timeline action and return an event dict if applicable."""
@@ -293,11 +314,24 @@ class ScenarioEngine:
     # Lifecycle
     # ------------------------------------------------------------------
 
-    def start_scenario(self, scenario_id: str, seed: int | None = None) -> ScenarioRuntime:
-        """Start a scenario, replacing any currently active scenario."""
+    def start_scenario(
+        self,
+        scenario_id: str,
+        seed: int | None = None,
+        loop: bool | None = None,
+    ) -> ScenarioRuntime:
+        """Start a scenario, replacing any currently active scenario.
+
+        ``loop`` overrides the definition's own ``loop`` flag, which lets a demo
+        config keep a short reference scenario running all day without editing
+        the scenario file that the tests pin.
+        """
         defn = self._definitions.get(scenario_id)
         if defn is None:
             raise KeyError(f"Unknown scenario: {scenario_id!r}")
+
+        if loop is not None and loop != defn.loop:
+            defn = replace(defn, loop=loop)
 
         effective_seed = seed if seed is not None else defn.seed
         rng = random.Random(effective_seed)
@@ -414,6 +448,8 @@ class ScenarioEngine:
             "tick": runtime.tick,
             "elapsed_seconds": runtime.elapsed_seconds,
             "duration_seconds": runtime.definition.duration_seconds,
+            "loop": runtime.definition.loop,
+            "loops_completed": runtime.loops_completed,
             "profile": runtime.definition.profile,
             "state_machines": runtime.state_machines.all_states(),
             "current_exceptions": runtime.exceptions.get_current_set(),

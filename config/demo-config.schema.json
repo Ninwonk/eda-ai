@@ -17,6 +17,7 @@
       "additionalProperties": true,
       "properties": {
         "host": { "type": "string" },
+        "web_host": { "type": ["string", "null"] },
         "grpc_port": { "type": "integer", "minimum": 0, "maximum": 65535 },
         "web_port": { "type": "integer", "minimum": 0, "maximum": 65535 },
         "security_profile": { "type": "string" },
@@ -30,7 +31,8 @@
         "scenario_library": { "type": "string" },
         "scenario_id": { "type": "string" },
         "scenario_seed": { "type": "integer" },
-        "auto_start_scenario": { "type": "boolean" }
+        "auto_start_scenario": { "type": "boolean" },
+        "scenario_loop": { "type": "boolean" }
       }
     },
     "sdk_demo": {

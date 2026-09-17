@@ -70,6 +70,7 @@ from tools.demo_config import (
     resolve_demo_seed,
     resolve_simulator_profile,
 )
+from tools.lan_address import describe_binding
 from tools.port_check import PortBinding, ensure_ports_available
 from tools.alpha_smoke import run_smoke
 
@@ -1181,6 +1182,7 @@ def main() -> None:
     )
 
     _bootstrap(args.config)
+    print(f"[mcp_demo] MCP playground is running. Open {describe_binding(host, port)}")
     uvicorn.run(app, host=host, port=port, log_level="warning")
 
 

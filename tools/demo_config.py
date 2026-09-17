@@ -27,6 +27,9 @@ DEFAULT_DEMO_CONFIG: dict[str, Any] = {
     },
     "simulator": {
         "host": "127.0.0.1",
+        # Bind address for the diagnostics web UI. None follows "host"; set it
+        # to 0.0.0.0 to publish the UI on the LAN while gRPC stays on loopback.
+        "web_host": None,
         "grpc_port": 50051,
         "web_port": 51080,
         "security_profile": "local_dev",
@@ -41,6 +44,10 @@ DEFAULT_DEMO_CONFIG: dict[str, Any] = {
         "scenario_id": DEFAULT_SCENARIO_ID,
         "scenario_seed": DEFAULT_SCENARIO_SEED,
         "auto_start_scenario": True,
+        # Replay the scenario timeline instead of stopping at duration_seconds.
+        # The reference scenarios are minutes long; a demo left running for a day
+        # needs this on or it goes quiet after the first pass.
+        "scenario_loop": False,
     },
     "sdk_demo": {
         "host": "127.0.0.1",

@@ -28,6 +28,35 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
         burst_size=config.rate_limit.burst_size,
     )
 
+    # ------------------------------------------------------------------
+    # OAuth discovery decoys
+    #
+    # A client that gets a 401 with no Authorization header configured assumes
+    # OAuth and probes these paths. FastAPI's default 404 body is
+    # {"detail":"Not Found"}, which the client echoes verbatim — so the
+    # operator reads "Dynamic Client Registration rejected (HTTP 404):
+    # {detail: Not Found}" and learns nothing about the static token they were
+    # supposed to configure. These handlers keep the 404 (there really is no
+    # authorization server) but replace the body with the instruction that
+    # actually resolves it.
+    # ------------------------------------------------------------------
+    _NO_OAUTH = {
+        "error": "no_authorization_server",
+        "detail": (
+            "This MCP server authenticates with a static bearer token, not OAuth. "
+            "Configure the token as an Authorization header on the client: "
+            '"headers": {"Authorization": "Bearer <token>"} in .mcp.json, or '
+            '--header "Authorization: Bearer <token>" with `claude mcp add`. '
+            "Ask whoever runs this service for the token."
+        ),
+    }
+
+    @app.api_route("/.well-known/oauth-authorization-server", methods=["GET", "POST"])
+    @app.api_route("/.well-known/oauth-protected-resource", methods=["GET", "POST"])
+    @app.api_route("/register", methods=["GET", "POST"])
+    async def _oauth_discovery_unavailable() -> JSONResponse:
+        return JSONResponse(_NO_OAUTH, status_code=404)
+
     @app.get("/health")
     async def health() -> JSONResponse:
         return JSONResponse(
@@ -85,7 +114,7 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
         if auth_error is not None:
             adapter._record_audit("mcp", "denied", identity, {"error": auth_error})
             adapter._increment_metric("governance_decisions", "denied")
-            return JSONResponse({"error": "unauthorized", "message": auth_error}, status_code=401)
+            return _unauthorized_response(auth_error, headers)
         if not rate_limiter.check(identity.client_id):
             adapter._record_audit("mcp", "rate_limited", identity)
             adapter._increment_metric("governance_decisions", "rate_limited")
@@ -151,7 +180,7 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
         if auth_error is not None:
             adapter._record_audit("unknown", "denied", identity, {"error": auth_error})
             adapter._increment_metric("governance_decisions", "denied")
-            return JSONResponse({"error": "unauthorized", "message": auth_error}, status_code=401)
+            return _unauthorized_response(auth_error, headers)
 
         # Rate limit check
         if not rate_limiter.check(identity.client_id):
@@ -195,7 +224,7 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
         if auth_error is not None:
             adapter._record_audit("eda_subscribe_notifications", "denied", identity, {"error": auth_error})
             adapter._increment_metric("governance_decisions", "denied")
-            return JSONResponse({"error": "unauthorized", "message": auth_error}, status_code=401)
+            return _unauthorized_response(auth_error, headers)
 
         if not rate_limiter.check(identity.client_id):
             adapter._record_audit("eda_subscribe_notifications", "rate_limited", identity)
@@ -231,7 +260,7 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
         if auth_error is not None:
             adapter._record_audit("eda_get_notifications", "denied", identity, {"error": auth_error})
             adapter._increment_metric("governance_decisions", "denied")
-            return JSONResponse({"error": "unauthorized", "message": auth_error}, status_code=401)
+            return _unauthorized_response(auth_error, headers)
 
         if not rate_limiter.check(identity.client_id):
             adapter._record_audit("eda_get_notifications", "rate_limited", identity)
@@ -258,7 +287,7 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
         if auth_error is not None:
             adapter._record_audit("eda_unsubscribe_notifications", "denied", identity, {"error": auth_error})
             adapter._increment_metric("governance_decisions", "denied")
-            return JSONResponse({"error": "unauthorized", "message": auth_error}, status_code=401)
+            return _unauthorized_response(auth_error, headers)
 
         if not rate_limiter.check(identity.client_id):
             adapter._record_audit("eda_unsubscribe_notifications", "rate_limited", identity)
@@ -281,6 +310,34 @@ def _build_http_app(adapter: EdaMcpAdapter, config: McpServerConfig) -> FastAPI:
 
 def _jsonrpc_error(request_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+
+
+_AUTH_REALM = "eda-mcp"
+
+
+def _unauthorized_response(message: str, headers: dict[str, str]) -> JSONResponse:
+    """A 401 that names the authentication scheme it expects.
+
+    Without a ``WWW-Authenticate`` header an MCP client cannot tell a
+    static-token 401 from an OAuth-protected one. It assumes OAuth, probes
+    ``/.well-known/oauth-*``, collects 404s, and reports "Dynamic Client
+    Registration rejected" — which buries the actual problem, usually a
+    mistyped or absent token. Naming Bearer keeps the diagnosis on the token.
+
+    No ``resource_metadata`` is advertised on purpose: this deployment
+    validates a shared static token and runs no authorization server, so
+    pointing the client at OAuth discovery is the very dead end being avoided.
+    """
+    challenge = f'Bearer realm="{_AUTH_REALM}"'
+    # RFC 6750 puts an error code on a *rejected* credential, not on a request
+    # that carried none at all.
+    if headers.get("authorization"):
+        challenge += f', error="invalid_token", error_description="{message}"'
+    return JSONResponse(
+        {"error": "unauthorized", "message": message},
+        status_code=401,
+        headers={"WWW-Authenticate": challenge},
+    )
 
 
 def _check_auth(headers: dict[str, str], config: McpServerConfig) -> str | None:
@@ -316,7 +373,7 @@ def _check_http_access(
     if auth_error is not None:
         adapter._record_audit(endpoint_name, "denied", identity, {"error": auth_error})
         adapter._increment_metric("governance_decisions", "denied")
-        return JSONResponse({"error": "unauthorized", "message": auth_error}, status_code=401)
+        return _unauthorized_response(auth_error, headers)
 
     if not rate_limiter.check(identity.client_id):
         adapter._record_audit(endpoint_name, "rate_limited", identity)

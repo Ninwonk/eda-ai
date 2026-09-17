@@ -1,0 +1,66 @@
+# 办公网共享用配置 —— 同事在同一个局域网里，用浏览器看 simulator 诊断 UI、
+# 用自己电脑上的 Claude 连 MCP 服务。
+#
+#   uv run python simulator_demo.py --config config/lan_demo.yaml
+#
+# 与 local_dev.yaml 的唯一区别：simulator 诊断 UI 绑 0.0.0.0（局域网可达）。
+# 其余一切都留在 127.0.0.1 —— gRPC、SDK Consumer，以及 sdk_demo / mcp_demo
+# 两个 Web UI。它们要么没有认证、没有 TLS，要么只是本机调试用的视图，
+# 而且所有进程都跑在同一台机器上，没有理由把它们暴露出去。
+# 对外只有两个端口：simulator UI (51080) 和 MCP 服务 (53100)。
+#
+# MCP 共享服务不在这个文件里配置，它是独立进程，见 docs/12-sharing-demos.md。
+name: lan_demo
+
+display_timezone: local
+
+meta:
+  name: lan_demo
+  seed: 42
+
+simulator:
+  host: 127.0.0.1          # gRPC 绑定地址，保持 loopback
+  web_host: 0.0.0.0        # 诊断 UI 绑定地址，局域网可达
+  grpc_port: 50051
+  web_port: 51080
+  security_profile: local_dev
+  insecure_grpc: true
+  tls_enabled: false
+  mtls_enabled: false
+  # web_host 与 gRPC 分开绑定后，gRPC 仍在 loopback 上，
+  # 因此不需要打开 local_dev 的非本地绑定开关。
+  allow_nonlocal_local_dev: false
+  scenario_library: simulator/scenarios
+  scenario_id: scenario-001
+  scenario_seed: 42
+  auto_start_scenario: true
+  # 共享演示会开一整天，场景跑完 300 秒后自动重放，而不是停下来。
+  scenario_loop: true
+
+sdk_demo:
+  host: 127.0.0.1          # 仅本机；对外共享不需要这个视图
+  web_port: 52080
+  grpc_host: 127.0.0.1     # 连本机 simulator
+  grpc_port: 50051
+  consumer_host: 127.0.0.1 # simulator 回推数据的地址，同机 loopback
+  consumer_port: 50100
+  principal_id: phase1-sdk
+  password: phase1-secret
+  compatibility_profile: local_dev
+
+mcp_demo:
+  host: 127.0.0.1          # 仅本机；同事走 mcp_service.py 的 53100
+  web_port: 53080
+  grpc_host: 127.0.0.1
+  grpc_port: 50051
+  principal_id: phase1-sdk
+  password: phase1-secret
+  compatibility_profile: local_dev
+
+smoke:
+  scenario_id: scenario-smoke-rapid
+  min_data_records: 10
+  min_events: 1
+  min_exceptions: 1
+  timeout_seconds: 8.0
+  sampling_interval_seconds: 0.05

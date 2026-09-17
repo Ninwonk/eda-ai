@@ -13,8 +13,9 @@ from dataclasses import dataclass, replace as _dc_replace
 
 from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME, DEFAULT_PARAMETERS
 from eda_sdk.service import EdaService
+from eda_sdk.store.persistence import InMemorySdkPersistence
 from mcp_server.adapter import EdaMcpAdapter, resolve_display_timezone
-from mcp_server.config import DEFAULT_CONFIG, McpServerConfig, OPERATOR_CONFIG
+from mcp_server.config import AuthConfig, DEFAULT_CONFIG, McpServerConfig, OPERATOR_CONFIG
 from mcp_server.jsonrpc import DEMO_PLAN_NAME
 from simulator import Phase1Simulator
 from simulator.services.grpc_runtime import Phase1GrpcServer
@@ -24,6 +25,10 @@ try:
     _GOVERNANCE_AVAILABLE = True
 except ImportError:  # pragma: no cover - governance is always available in-repo
     _GOVERNANCE_AVAILABLE = False
+
+
+# One hour of the demo plan: 4 parameters x 1 sample/second x 3600 seconds.
+_DEFAULT_HISTORY_MAX_RECORDS = 14_400
 
 
 def logger_warn(message: str) -> None:
@@ -185,6 +190,30 @@ def _demo_config_display_timezone() -> str:
     return str(value).strip() if value else ""
 
 
+def _history_max_records() -> int:
+    """Cap on retained records per class, i.e. how far back a query can see.
+
+    The store is a bounded deque, so a service left running for days holds this
+    many records and no more — the oldest fall off as new ones arrive. Sizing it
+    is really choosing a retention window: at the demo plan's 4 parameters and a
+    1s sampling interval, 14400 data records is the last hour.
+
+    Override with ``EDA_MCP_HISTORY_MAX_RECORDS``.
+    """
+    raw = os.environ.get("EDA_MCP_HISTORY_MAX_RECORDS", "").strip()
+    if not raw:
+        return _DEFAULT_HISTORY_MAX_RECORDS
+    try:
+        value = int(raw)
+    except ValueError:
+        logger_warn(f"ignoring non-numeric EDA_MCP_HISTORY_MAX_RECORDS={raw!r}")
+        return _DEFAULT_HISTORY_MAX_RECORDS
+    if value <= 0:
+        logger_warn(f"ignoring non-positive EDA_MCP_HISTORY_MAX_RECORDS={raw!r}")
+        return _DEFAULT_HISTORY_MAX_RECORDS
+    return value
+
+
 def build_config() -> McpServerConfig:
     """Resolve the MCP server config from the environment."""
     operator_profile = _env_flag("EDA_MCP_OPERATOR_PROFILE")
@@ -214,6 +243,17 @@ def build_config() -> McpServerConfig:
         config = _dc_replace(
             config,
             query_defaults=_dc_replace(config.query_defaults, display_timezone=display_tz),
+        )
+
+    # A shared token is what makes a non-loopback bind acceptable under the
+    # local_dev profile (see McpServerConfig.validate_startup). Without it the
+    # service stays open to anyone who can reach the port, which on an office
+    # network is everyone. Clients send it as "Authorization: Bearer <token>".
+    bearer_token = os.environ.get("EDA_MCP_BEARER_TOKEN", "").strip()
+    if bearer_token:
+        config = _dc_replace(
+            config,
+            auth=AuthConfig(required=True, mode="static_bearer", bearer_token=bearer_token),
         )
     return config
 
@@ -249,7 +289,11 @@ async def bootstrap_runtime(config: McpServerConfig | None = None) -> McpRuntime
     principal_id = os.environ.get("EDA_MCP_PRINCIPAL_ID", "").strip() or None
     password = os.environ.get("EDA_MCP_PASSWORD", "").strip() or None
 
-    sdk = EdaService(e132_endpoint=endpoint, e134_endpoint=endpoint)
+    sdk = EdaService(
+        e132_endpoint=endpoint,
+        e134_endpoint=endpoint,
+        store=InMemorySdkPersistence(max_records_per_class=_history_max_records()),
+    )
     print(
         f"[mcp] connecting to {equipment_name} as "
         f"{principal_id or 'the SDK default principal'} (pid {os.getpid()})",

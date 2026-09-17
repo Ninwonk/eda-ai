@@ -22,6 +22,7 @@ from tools.demo_config import (
     resolve_demo_seed,
     resolve_simulator_profile,
 )
+from tools.lan_address import describe_binding
 from tools.port_check import PortBinding, ensure_ports_available
 
 _DEFAULT_SIMULATOR_SCENARIO_DIR = Path("simulator/scenarios")
@@ -91,13 +92,18 @@ def main() -> None:
         simulator_cfg = {}
 
     host = str(simulator_cfg.get("host", "127.0.0.1"))
+    # The diagnostics UI and the gRPC endpoint are bound separately so a shared
+    # demo can publish the read-only web page to the office network while the
+    # unauthenticated gRPC port stays on loopback, where the SDK reaches it from
+    # this same machine. ``web_host`` defaults to ``host`` when unset.
+    web_host = str(simulator_cfg.get("web_host") or host)
     grpc_port = int(simulator_cfg.get("grpc_port", 50051))
     web_port = int(simulator_cfg.get("web_port", 51080))
 
     ensure_ports_available(
         (
             PortBinding("simulator gRPC", host, grpc_port),
-            PortBinding("simulator web", host, web_port),
+            PortBinding("simulator web", web_host, web_port),
         ),
         context="simulator demo",
         config_path=args.config,
@@ -118,16 +124,23 @@ def main() -> None:
     if simulator_cfg.get("auto_start_scenario", True):
         scenario_id = str(simulator_cfg.get("scenario_id", DEFAULT_SCENARIO_ID))
         scenario_seed = resolve_demo_seed(cfg, "simulator", "scenario_seed")
-        simulator.start_scenario(scenario_id, seed=scenario_seed)
+        scenario_loop = bool(simulator_cfg.get("scenario_loop", False))
+        simulator.start_scenario(scenario_id, seed=scenario_seed, loop=scenario_loop)
         # Route tick-task creation through the gRPC server's event loop so
         # asyncio.create_task() is called from within a running loop.
         grpc_server.run_coroutine(simulator._ensure_scenario_tick_task())
-        print(f"[simulator_demo] Started scenario={scenario_id} seed={scenario_seed}")
+        print(
+            f"[simulator_demo] Started scenario={scenario_id} seed={scenario_seed} "
+            f"loop={'on (replays indefinitely)' if scenario_loop else 'off'}"
+        )
 
     grpc_server.start()
-    SimulatorWebServer(simulator, host=host, port=web_port).start()
+    SimulatorWebServer(simulator, host=web_host, port=web_port).start()
 
-    print(f"Simulator demo is running. web=http://{host}:{web_port}, grpc={host}:{grpc_server.port}")
+    print(
+        "Simulator demo is running. "
+        f"web={describe_binding(web_host, web_port)}, grpc={host}:{grpc_server.port}"
+    )
     input("Press Enter to stop.")
 
 

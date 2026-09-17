@@ -86,8 +86,15 @@ class McpServerConfig:
             errors.append(f"invalid transport mode: {self.transport.mode}")
 
         if self.compatibility_profile == "local_dev" and self.transport.mode == "http":
-            if self.transport.http_host not in _LOCAL_HOSTS:
-                errors.append("local_dev HTTP transport must bind to a local host")
+            # A local_dev service carries the seeded demo credentials and no TLS,
+            # so leaving the loopback interface is only safe once a caller has to
+            # present a token. Authentication is therefore the opt-in for a LAN
+            # bind rather than a separate flag that could be set on its own.
+            if self.transport.http_host not in _LOCAL_HOSTS and not self.auth.required:
+                errors.append(
+                    "local_dev HTTP transport must bind to a local host "
+                    "unless authentication is enabled (set EDA_MCP_BEARER_TOKEN)"
+                )
 
         q = self.query_defaults
         if (

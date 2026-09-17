@@ -1516,13 +1516,22 @@ class Phase1Simulator:
                     )
                 )
 
-    def start_scenario(self, scenario_id: str, seed: int | None = None) -> dict[str, object]:
-        """Start a named scenario.  Returns scenario status dict."""
+    def start_scenario(
+        self,
+        scenario_id: str,
+        seed: int | None = None,
+        loop: bool | None = None,
+    ) -> dict[str, object]:
+        """Start a named scenario.  Returns scenario status dict.
+
+        ``loop`` overrides the scenario definition's own flag; see
+        ``ScenarioEngine.start_scenario``.
+        """
         # Cancel any previous tick task
         if self._scenario_tick_task is not None:
             self._scenario_tick_task.cancel()
             self._scenario_tick_task = None
-        self._scenario_engine.start_scenario(scenario_id, seed=seed)
+        self._scenario_engine.start_scenario(scenario_id, seed=seed, loop=loop)
         # Start the independent tick loop only when an event loop is already running.
         # When called from a sync bootstrap context, the DCP generator fallback
         # (see _scenario_tick_task is None branch in _run_dcp_generator) advances

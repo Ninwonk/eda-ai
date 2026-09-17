@@ -67,3 +67,5 @@ CLAUDE.md
 
 # presentations
 presentations/
+# 含共享 MCP 服务的明文 token，按机器配置，不进版本库
+.mcp.json

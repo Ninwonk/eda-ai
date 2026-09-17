@@ -6,6 +6,7 @@ All endpoints are read-only.
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import uuid
 from datetime import UTC, datetime
@@ -22,6 +23,36 @@ from simulator.web.snapshot import RuntimeSnapshotService
 
 _FRONTEND_DIR = Path(__file__).parent / "frontend"
 _INDEX_HTML = _FRONTEND_DIR / "index.html"
+
+logger = logging.getLogger(__name__)
+
+# A browser tab that the OS suspended (laptop asleep, background tab throttled)
+# stops answering uvicorn's keepalive pings, so the server closes the socket with
+# code 1011 after ws_ping_interval + ws_ping_timeout. That is the transport doing
+# its job, but websockets raises it inside an asyncio.shield()ed task, whose done
+# callback hands it to the loop exception handler — which prints a full traceback.
+# Over a night of sleep/wake cycles the console fills with alarming stack traces
+# for what is simply a dead tab being reaped.
+try:  # websockets ships with uvicorn's standard extra, but is not guaranteed.
+    from websockets.exceptions import ConnectionClosed as _ConnectionClosed
+
+    _DISCONNECT_ERRORS: tuple[type[BaseException], ...] = (_ConnectionClosed, ConnectionResetError)
+except ImportError:  # pragma: no cover - only when uvicorn has no websockets impl
+    _DISCONNECT_ERRORS = (ConnectionResetError,)
+
+
+def _quiet_client_disconnects(loop: asyncio.AbstractEventLoop, context: dict[str, Any]) -> None:
+    """Log client disconnects at debug level; hand everything else to asyncio.
+
+    Deliberately narrow: only the exception types a vanished peer produces are
+    demoted. Anything else still gets the default traceback, because a silenced
+    server is worse than a noisy one.
+    """
+    exc = context.get("exception")
+    if isinstance(exc, _DISCONNECT_ERRORS):
+        logger.debug("websocket client went away: %s", exc)
+        return
+    loop.default_exception_handler(context)
 
 
 def _ok(data: Any, request_id: str | None = None) -> JSONResponse:
@@ -229,8 +260,14 @@ def _build_app(snapshot: RuntimeSnapshotService) -> FastAPI:
                 await asyncio.sleep(2)
         except WebSocketDisconnect:
             pass
-        except Exception:
+        except _DISCONNECT_ERRORS:
+            # Peer vanished between two snapshots; nothing to report.
             pass
+        except Exception:
+            # Anything else is a real fault in snapshot building or serialisation.
+            # Swallowing it silently would freeze the UI with an empty log, so the
+            # handler still exits, but it says why.
+            logger.warning("runtime snapshot stream stopped", exc_info=True)
 
     return app
 
@@ -281,6 +318,7 @@ class SimulatorWebServer:
             # Each background thread needs its own event loop
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
+            loop.set_exception_handler(_quiet_client_disconnects)
             loop.run_until_complete(self._server.serve())  # type: ignore[union-attr]
             loop.close()
 

@@ -1,0 +1,25 @@
+{
+  "_comment": [
+    "Copy to .mcp.json and fill in the two values below. The real file is",
+    "gitignored because it carries a shared secret.",
+    "",
+    "url   - where the shared MCP service runs. 127.0.0.1 for a service you",
+    "        started yourself; the host machine's LAN address otherwise.",
+    "token - the value the operator started that service with",
+    "        (EDA_MCP_BEARER_TOKEN). Either paste it in place of",
+    "        ${EDA_MCP_BEARER_TOKEN} below, or leave the placeholder and set",
+    "        the environment variable - Claude Code expands ${VAR} here.",
+    "",
+    "Opening this directory in Claude Code is all a client needs; the repo",
+    "itself is not required. See docs/12-sharing-demos.md."
+  ],
+  "mcpServers": {
+    "eda": {
+      "type": "http",
+      "url": "http://127.0.0.1:53100/mcp",
+      "headers": {
+        "Authorization": "Bearer ${EDA_MCP_BEARER_TOKEN}"
+      }
+    }
+  }
+}
