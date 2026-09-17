@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "eda": {
-      "type": "http",
-      "url": "http://127.0.0.1:53100/mcp"
-    }
-  }
-}
