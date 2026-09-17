@@ -141,4 +141,23 @@ For production deployments, direct agent access to `EdaService` is wrapped by `G
 
 ## 6.7 Status
 
-Part 4 is currently in the conceptual design phase. Phase 1 only requires read-only demo prompts/wrappers. Production agent implementation will begin after Parts 1, 2, and 3 reach a functional baseline. Key decisions (framework selection, specific agent patterns, LLM provider, and whether to build a custom Agent Client) will be made based on learnings from the first three parts.
+The first Part 4 capability is implemented: an unattended **alert agent** (`agent/alert_agent/`)
+that consumes alert-policy triggers from the shared MCP service, suppresses noise in code,
+optionally asks an LLM to decide, notifies by email (Resend) and records every decision so it
+can be queried back through MCP. Design, decisions and rollout: `agent/docs/alert-agent-design.md`.
+
+Decisions taken for it (2026-09-17):
+
+- **Framework:** Pydantic AI, chosen for multi-provider support, structured output and a native
+  MCP client. The model is a config string (`ALERT_AGENT_MODEL`), default `anthropic:claude-opus-5`.
+- **Integration path:** MCP, not direct SDK import. The agent is one more client of
+  `mcp_service.py`, so it sees the same session, plan and history as the interactive clients, and
+  its decisions are readable from Claude Desktop through `eda_query_alert_decisions`.
+- **Interactive use stays in existing MCP clients.** No chat UI is built; queries and DCP changes
+  continue through Claude Desktop / Claude Code / Codex.
+- **Policies are data, authored in natural language.** A person tells an MCP client what to watch
+  for; the client model calls `eda_create_alert_policy`. Matching is deterministic and runs inside
+  the SDK as records arrive (`eda_sdk/alerting/`).
+
+Everything else in this document (root-cause analysis agents, SPC monitoring, LangGraph-style
+multi-step workflows) remains conceptual.

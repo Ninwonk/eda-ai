@@ -87,6 +87,46 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "Clients must query the actual data using eda_query_* tools."
     ),
     "eda_unsubscribe_notifications": "Cancel a notification subscription by subscription_id.",
+    # Alert policies
+    "eda_create_alert_policy": (
+        "Create an alert policy: a rule that fires when a matching event, exception (alarm) or "
+        "parameter threshold arrives, and says how the alert agent should notify people. "
+        "Workflow: (1) confirm the event/exception/parameter name exists with eda_get_events / "
+        "eda_get_exceptions / eda_get_parameters (names are case-sensitive); (2) call "
+        "eda_test_alert_policy with the same trigger to preview how often it would have fired in the "
+        "last hour, and suggest cooldown_seconds or sustain_seconds if that is too often; (3) put the "
+        "user's own words in natural_language_source; (4) if the user did not say how to be notified, "
+        "use action.channels=['log'] and tell them the policy is in record-only mode. Email requires "
+        "action.channels to include 'email' and action.recipients to list the addresses the user gave. "
+        "Relay every entry of the returned warnings list to the user."
+    ),
+    "eda_update_alert_policy": (
+        "Partially update an alert policy. Pass only the fields to change; trigger/decision/action "
+        "objects are merged field by field. Returns the new version and any validation warnings."
+    ),
+    "eda_delete_alert_policy": "Delete an alert policy by policy_id.",
+    "eda_set_alert_policy_enabled": "Enable or disable an alert policy without deleting it.",
+    "eda_get_alert_policy": "Return one alert policy by policy_id.",
+    "eda_list_alert_policies": "List alert policies, optionally for one equipment and only enabled ones.",
+    "eda_test_alert_policy": (
+        "Dry-run a trigger against stored history (default: last hour) without saving anything. "
+        "Returns how many times it would have fired and up to 20 sample triggers. Use it before "
+        "eda_create_alert_policy so the user sees whether the rule is too noisy or never fires. "
+        "History is a bounded window, so 0 hits can also mean the name has not occurred recently."
+    ),
+    "eda_poll_alert_triggers": (
+        "Fetch policy triggers with sequence greater than after_sequence, oldest first. Used by the "
+        "alert agent as a cursor; also useful to see which policies fired recently."
+    ),
+    "eda_ack_alert_triggers": "Mark triggers as processed by the alert agent.",
+    "eda_record_alert_decision": (
+        "Store the alert agent's decision for a trigger (notify or not, why, evidence, delivery status)."
+    ),
+    "eda_query_alert_decisions": (
+        "Query what the alert agent decided: whether it notified, which model or rule decided, the "
+        "reasoning, the evidence it looked at and the delivery status. Use this to answer 'why was I "
+        "(not) notified about X'."
+    ),
 }
 
 # ---------------------------------------------------------------------------
@@ -98,6 +138,61 @@ _START_PARAM = {"type": "string", "format": "date-time", "description": "ISO 860
 _END_PARAM = {"type": "string", "format": "date-time", "description": "ISO 8601 end timestamp."}
 _LIMIT_PARAM = {"type": "integer", "description": "Maximum number of records to return."}
 _TIME_BASIS_PARAM = {"type": "string", "enum": ["equipment_time", "received_at"], "description": "Time basis for ordering results."}
+
+_ALERT_TRIGGER_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "description": (
+        "What has to arrive for the policy to fire. kind='event': event_name (+ optional attribute_filters). "
+        "kind='exception': exception_name and/or severity_min (info|warning|error|critical), state "
+        "(set|cleared|any, default set). kind='data_threshold': parameter_name, operator, threshold "
+        "(+ threshold_high for outside/inside), optional sustain_seconds for 'held for N seconds'."
+    ),
+    "properties": {
+        "kind": {"type": "string", "enum": ["event", "exception", "data_threshold"]},
+        "event_name": {"type": "string"},
+        "attribute_filters": {"type": "object", "additionalProperties": {"type": "string"}},
+        "exception_name": {"type": "string"},
+        "severity_min": {"type": "string", "enum": ["info", "warning", "error", "critical"]},
+        "state": {"type": "string", "enum": ["set", "cleared", "any"]},
+        "parameter_name": {"type": "string"},
+        "operator": {"type": "string", "enum": [">", ">=", "<", "<=", "==", "!=", "outside", "inside"]},
+        "threshold": {"type": "number"},
+        "threshold_high": {"type": "number"},
+        "sustain_seconds": {"type": "number", "minimum": 0},
+    },
+    "required": ["kind"],
+    "additionalProperties": False,
+}
+
+_ALERT_DECISION_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "description": (
+        "How a trigger is decided. notify_always: notify on every (non-suppressed) trigger. "
+        "llm_decide: the alert agent asks an LLM, which may query recent data before deciding; put the "
+        "user's judgement rules in llm_instructions. log_only: record, never notify."
+    ),
+    "properties": {
+        "mode": {"type": "string", "enum": ["notify_always", "llm_decide", "log_only"]},
+        "llm_instructions": {"type": "string"},
+        "context_window_minutes": {"type": "integer", "minimum": 1},
+        "context_parameters": {"type": "array", "items": {"type": "string"}},
+    },
+    "additionalProperties": False,
+}
+
+_ALERT_ACTION_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "description": "How and how often to notify. channels: log and/or email; email needs recipients.",
+    "properties": {
+        "channels": {"type": "array", "items": {"type": "string", "enum": ["log", "email"]}},
+        "recipients": {"type": "array", "items": {"type": "string"}, "description": "Email addresses."},
+        "severity": {"type": "string", "enum": ["info", "warning", "error", "critical"]},
+        "message_template": {"type": "string"},
+        "cooldown_seconds": {"type": "integer", "minimum": 0, "description": "Minimum seconds between two notifications of this policy (default 300)."},
+        "max_notifications_per_hour": {"type": "integer", "minimum": 1},
+    },
+    "additionalProperties": False,
+}
 
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     # read_queries
@@ -364,6 +459,112 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
             "subscription_id": {"type": "string", "description": "Subscription ID returned by eda_subscribe_notifications."},
         },
         "required": ["subscription_id"],
+        "additionalProperties": False,
+    },
+    # alert_policies
+    "eda_create_alert_policy": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "Short human-readable policy name."},
+            "equipment_name": _EQ_PARAM,
+            "trigger": _ALERT_TRIGGER_SCHEMA,
+            "decision": _ALERT_DECISION_SCHEMA,
+            "action": _ALERT_ACTION_SCHEMA,
+            "description": {"type": "string"},
+            "natural_language_source": {
+                "type": "string",
+                "description": "The user's original request, verbatim, so the policy can be audited and re-interpreted later.",
+            },
+        },
+        "required": ["name", "trigger"],
+        "additionalProperties": False,
+    },
+    "eda_update_alert_policy": {
+        "type": "object",
+        "properties": {
+            "policy_id": {"type": "string"},
+            "changes": {
+                "type": "object",
+                "description": "Fields to change. Top-level: name, description, enabled, natural_language_source, trigger, decision, action. Nested objects are merged field by field.",
+            },
+        },
+        "required": ["policy_id", "changes"],
+        "additionalProperties": False,
+    },
+    "eda_delete_alert_policy": {
+        "type": "object",
+        "properties": {"policy_id": {"type": "string"}},
+        "required": ["policy_id"],
+        "additionalProperties": False,
+    },
+    "eda_set_alert_policy_enabled": {
+        "type": "object",
+        "properties": {"policy_id": {"type": "string"}, "enabled": {"type": "boolean"}},
+        "required": ["policy_id", "enabled"],
+        "additionalProperties": False,
+    },
+    "eda_get_alert_policy": {
+        "type": "object",
+        "properties": {"policy_id": {"type": "string"}},
+        "required": ["policy_id"],
+        "additionalProperties": False,
+    },
+    "eda_list_alert_policies": {
+        "type": "object",
+        "properties": {"equipment_name": _EQ_PARAM, "enabled_only": {"type": "boolean"}},
+        "additionalProperties": False,
+    },
+    "eda_test_alert_policy": {
+        "type": "object",
+        "properties": {
+            "trigger": _ALERT_TRIGGER_SCHEMA,
+            "equipment_name": _EQ_PARAM,
+            "name": {"type": "string"},
+            "decision": _ALERT_DECISION_SCHEMA,
+            "action": _ALERT_ACTION_SCHEMA,
+            "start_time": _START_PARAM,
+            "end_time": _END_PARAM,
+            "limit": {"type": "integer", "description": "Maximum number of history records to scan."},
+        },
+        "required": ["trigger"],
+        "additionalProperties": False,
+    },
+    "eda_poll_alert_triggers": {
+        "type": "object",
+        "properties": {
+            "after_sequence": {"type": "integer", "description": "Return triggers with sequence > this value. 0 = from the beginning."},
+            "limit": {"type": "integer", "description": "Maximum triggers to return (1-500)."},
+            "equipment_name": _EQ_PARAM,
+        },
+        "additionalProperties": False,
+    },
+    "eda_ack_alert_triggers": {
+        "type": "object",
+        "properties": {"trigger_ids": {"type": "array", "items": {"type": "string"}}},
+        "required": ["trigger_ids"],
+        "additionalProperties": False,
+    },
+    "eda_record_alert_decision": {
+        "type": "object",
+        "properties": {
+            "decision": {
+                "type": "object",
+                "description": "AlertDecision object: trigger_id, policy_id, equipment_name, decided_by, notify, severity, summary, reasoning, suppression_reason, channels, recipients, evidence, confidence, delivery_status, dry_run.",
+            }
+        },
+        "required": ["decision"],
+        "additionalProperties": False,
+    },
+    "eda_query_alert_decisions": {
+        "type": "object",
+        "properties": {
+            "equipment_name": _EQ_PARAM,
+            "policy_id": {"type": "string"},
+            "start_time": _START_PARAM,
+            "end_time": _END_PARAM,
+            "notify_only": {"type": "boolean", "description": "Only decisions that resulted in a notification."},
+            "limit": _LIMIT_PARAM,
+        },
         "additionalProperties": False,
     },
 }

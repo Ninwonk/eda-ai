@@ -11,6 +11,7 @@ import os
 import sys
 from dataclasses import dataclass, replace as _dc_replace
 
+from eda_sdk.alerting.store import AlertStorePort, InMemoryAlertStore, SqliteAlertStore
 from eda_sdk.config.defaults import DEFAULT_EQUIPMENT_NAME, DEFAULT_PARAMETERS
 from eda_sdk.service import EdaService
 from eda_sdk.store.persistence import InMemorySdkPersistence
@@ -156,6 +157,10 @@ class McpRuntime:
         we attached to an external one it keeps running, so we release our own
         plan and session instead of leaving them orphaned.
         """
+        try:
+            await self.sdk.close_alert_store()
+        except Exception:
+            logger_warn("failed to close the alert store on shutdown")
         if self.owns_simulator:
             assert self.grpc_server is not None and self.simulator is not None
             self.grpc_server.run_coroutine(self.simulator.shutdown())
@@ -212,6 +217,36 @@ def _history_max_records() -> int:
         logger_warn(f"ignoring non-positive EDA_MCP_HISTORY_MAX_RECORDS={raw!r}")
         return _DEFAULT_HISTORY_MAX_RECORDS
     return value
+
+
+_DEFAULT_ALERT_DB = "data/mcp_alerts.sqlite"
+
+
+def _alert_store() -> AlertStorePort:
+    """Where alert policies, triggers and decisions live.
+
+    Policies are configuration people typed in through an MCP client, so unlike
+    the bounded history deque they must survive a restart of the service. The
+    default is a small SQLite file under the repository; set
+    ``EDA_MCP_ALERT_DB`` to another path, or to an empty string (or ``:memory:``)
+    for a throwaway in-memory store.
+    """
+    raw = os.environ.get("EDA_MCP_ALERT_DB")
+    if raw is None:
+        path = _DEFAULT_ALERT_DB
+    else:
+        path = raw.strip()
+    if not path:
+        return InMemoryAlertStore()
+    if path != ":memory:":
+        from pathlib import Path
+
+        target = Path(path)
+        if not target.is_absolute():
+            target = Path.cwd() / target
+        target.parent.mkdir(parents=True, exist_ok=True)
+        path = str(target)
+    return SqliteAlertStore(path)
 
 
 def build_config() -> McpServerConfig:
@@ -289,10 +324,18 @@ async def bootstrap_runtime(config: McpServerConfig | None = None) -> McpRuntime
     principal_id = os.environ.get("EDA_MCP_PRINCIPAL_ID", "").strip() or None
     password = os.environ.get("EDA_MCP_PASSWORD", "").strip() or None
 
+    alert_store = _alert_store()
     sdk = EdaService(
         e132_endpoint=endpoint,
         e134_endpoint=endpoint,
         store=InMemorySdkPersistence(max_records_per_class=_history_max_records()),
+        alert_store=alert_store,
+    )
+    print(
+        f"[mcp] alert policies stored in "
+        f"{getattr(alert_store, '_db_path', None) or 'memory'}",
+        file=sys.stderr,
+        flush=True,
     )
     print(
         f"[mcp] connecting to {equipment_name} as "
@@ -314,6 +357,17 @@ async def bootstrap_runtime(config: McpServerConfig | None = None) -> McpRuntime
         adapter = EdaMcpAdapter(GovernedEdaService(sdk, policy=policy), config=config)
     else:
         adapter = EdaMcpAdapter(sdk, config=config)
+
+    # Close the Phase 4 notify-then-query gap: feed every stored record into
+    # the adapter's NotificationManager so eda_get_notifications actually
+    # reports live arrivals instead of staying empty.
+    async def _publish(record: object) -> None:
+        record_class = type(record).__name__.removesuffix("Record").lower()
+        await adapter._maybe_publish_notification(
+            getattr(record, "equipment_name", None), record_class, [record]
+        )
+
+    sdk._consumer.add_observer(_publish)
 
     return McpRuntime(
         adapter=adapter,

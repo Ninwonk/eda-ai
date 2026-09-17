@@ -134,6 +134,27 @@ Tool classes:
 | `eda_query_notifications` | `service.query_notifications(equipment_name, ...)` |
 | `eda_get_consumer_status` | `service.get_consumer_status(equipment_name)` |
 
+**Alert Policy Tools** (tool group `alert_policies`, enabled by default; see `agent/docs/alert-agent-design.md`):
+
+| MCP Tool | `EdaService` Method | Class | Used by |
+|---|---|---|---|
+| `eda_create_alert_policy` | `service.create_alert_policy(policy)` | diagnostic (not approval-gated) | MCP client (natural language → policy) |
+| `eda_update_alert_policy` | `service.update_alert_policy(policy_id, changes)` | diagnostic | MCP client |
+| `eda_delete_alert_policy` | `service.delete_alert_policy(policy_id)` | diagnostic | MCP client |
+| `eda_set_alert_policy_enabled` | `service.set_alert_policy_enabled(policy_id, enabled)` | diagnostic | MCP client |
+| `eda_get_alert_policy` / `eda_list_alert_policies` | `service.get_alert_policy` / `service.list_alert_policies` | read | both |
+| `eda_test_alert_policy` | `service.test_alert_policy(policy, time_range)` | read (query bounds apply) | MCP client, before creating |
+| `eda_poll_alert_triggers` | `service.poll_alert_triggers(after_sequence, limit)` | read | alert agent (cursor) |
+| `eda_ack_alert_triggers` | `service.ack_alert_triggers(trigger_ids)` | diagnostic | alert agent |
+| `eda_record_alert_decision` | `service.record_alert_decision(decision)` | diagnostic | alert agent |
+| `eda_query_alert_decisions` | `service.query_alert_decisions(...)` | read (query bounds apply) | both ("why was I not notified?") |
+
+Policies, triggers and decisions persist in a separate SQLite file (`EDA_MCP_ALERT_DB`,
+default `data/mcp_alerts.sqlite`), independent of the bounded history deque. The
+`eda_create_alert_policy` description instructs the client model to validate names
+against E125 metadata, preview with `eda_test_alert_policy`, and store the user's
+wording in `natural_language_source`.
+
 ## 5.5 MCP Resource Mapping
 
 MCP resources provide read-only context to AI clients. Each resource URI maps to an `EdaService` method:

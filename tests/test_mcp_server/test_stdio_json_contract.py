@@ -28,8 +28,33 @@ _TOOL_ARGUMENTS: dict[str, dict] = {
     "eda_subscribe_notifications": {"client_id": "contract-test"},
     "eda_get_notifications": {"client_id": "contract-test"},
     "eda_unsubscribe_notifications": {"subscription_id": "unknown"},
+    "eda_create_alert_policy": {
+        "name": "contract",
+        "trigger": {"kind": "event", "event_name": "CycleCompleted"},
+    },
+    "eda_test_alert_policy": {"trigger": {"kind": "exception", "severity_min": "warning"}},
+    "eda_ack_alert_triggers": {"trigger_ids": []},
+    "eda_record_alert_decision": {
+        "decision": {
+            "trigger_id": "at-contract",
+            "policy_id": "ap-contract",
+            "equipment_name": "HB-C2W-9000-A",
+            "decided_by": "rule",
+            "notify": False,
+            "severity": "info",
+            "summary": "contract test",
+        }
+    },
 }
-_SKIPPED_TOOLS = {"eda_connect", "eda_disconnect"}
+# Tools that need an existing policy_id (covered in test_alert_policy_tools.py).
+_SKIPPED_TOOLS = {
+    "eda_connect",
+    "eda_disconnect",
+    "eda_update_alert_policy",
+    "eda_delete_alert_policy",
+    "eda_set_alert_policy_enabled",
+    "eda_get_alert_policy",
+}
 
 
 @pytest.fixture

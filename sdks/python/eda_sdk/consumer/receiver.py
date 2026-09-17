@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from eda_sdk.models.wire import GeneratedRecord
 from eda_sdk.models.records import ConsumerStatus
@@ -13,6 +15,8 @@ from eda_sdk.transforms.generated_record import to_sdk_record
 if TYPE_CHECKING:
     from eda_sdk.service import EdaService
 
+logger = logging.getLogger(__name__)
+
 _ZERO_COUNTS: dict[str, int] = {
     "data_records": 0,
     "event_records": 0,
@@ -20,10 +24,16 @@ _ZERO_COUNTS: dict[str, int] = {
     "notification_records": 0,
 }
 
+# Called with the SDK-side record (DataRecord / EventRecord / ExceptionRecord /
+# NotificationRecord) after it has been stored. Observers are side channels:
+# an exception in one is logged and never reaches the gRPC receive path.
+RecordObserver = Callable[[Any], Awaitable[None]]
+
 
 class EdaConsumer:
     def __init__(self, store: SdkPersistencePort) -> None:
         self._store = store
+        self._observers: list[RecordObserver] = []
         self.connected = False
         self.receiving = False
         self.equipment_name: str | None = None
@@ -39,6 +49,17 @@ class EdaConsumer:
     def attach_service(self, service: EdaService) -> None:
         """Attach the owning EdaService so the consumer can feed Phase 4 telemetry."""
         self._service = service
+
+    def add_observer(self, observer: RecordObserver) -> None:
+        """Register a coroutine to be awaited with every stored record."""
+        if observer not in self._observers:
+            self._observers.append(observer)
+
+    def remove_observer(self, observer: RecordObserver) -> None:
+        try:
+            self._observers.remove(observer)
+        except ValueError:
+            pass
 
     async def start(self, equipment_name: str) -> None:
         self.connected = True
@@ -105,6 +126,13 @@ class EdaConsumer:
         elif record.kind == "notification":
             await self._store.append_notification(sdk_record)  # type: ignore[arg-type]
             self._per_equipment[eq]["notification_records"] += 1
+
+        # Observers (alert engine, notify-then-query, ...) --------------------
+        for observer in list(self._observers):
+            try:
+                await observer(sdk_record)
+            except Exception:
+                logger.exception("record observer %r failed", observer)
 
         # Phase 4 telemetry -------------------------------------------------
         if self._service is not None:

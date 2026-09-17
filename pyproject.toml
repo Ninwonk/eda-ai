@@ -18,6 +18,12 @@ dev = [
   "pytest>=8.2",
   "pytest-asyncio>=0.23",
 ]
+# Alert agent (agent/alert_agent). Kept out of the core set so the SDK and MCP
+# service never pull in LLM client libraries: `uv sync --group agent`.
+agent = [
+  "pydantic-ai-slim[anthropic,openai,mcp]>=1.0",
+  "httpx>=0.28.1",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -26,6 +32,7 @@ pythonpath = [
   ".",
   "sdks/python",
   "mcp-server",
+  "agent",
 ]
 
 [tool.uv]

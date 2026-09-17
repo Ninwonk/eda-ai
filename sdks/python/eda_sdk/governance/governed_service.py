@@ -454,6 +454,21 @@ _OPERATION_CLASSIFICATION: dict[str, OperationClass] = {
     "get_current_exceptions": OperationClass.READ,
     "get_current_performance_status": OperationClass.DIAGNOSTIC,
     "get_equipment_time": OperationClass.READ,
+    # Alert policies. Writes are DIAGNOSTIC by decision (2026-09-17): they
+    # configure the SDK's own alerting, never the equipment, so they are not
+    # approval-gated and stay available in degraded read-only mode. Operators
+    # can re-class them through GovernancePolicy.operation_overrides.
+    "create_alert_policy": OperationClass.DIAGNOSTIC,
+    "update_alert_policy": OperationClass.DIAGNOSTIC,
+    "delete_alert_policy": OperationClass.DIAGNOSTIC,
+    "set_alert_policy_enabled": OperationClass.DIAGNOSTIC,
+    "record_alert_decision": OperationClass.DIAGNOSTIC,
+    "ack_alert_triggers": OperationClass.DIAGNOSTIC,
+    "get_alert_policy": OperationClass.READ,
+    "list_alert_policies": OperationClass.READ,
+    "test_alert_policy": OperationClass.READ,
+    "poll_alert_triggers": OperationClass.READ,
+    "query_alert_decisions": OperationClass.READ,
 }
 
 
@@ -1357,6 +1372,138 @@ class GovernedEdaService:
         self, equipment_name: str | None = None, *, caller: CallerIdentity | None = None
     ) -> Any:
         return await self._call("get_equipment_time", equipment_name, {}, lambda: self._sdk.get_equipment_time(equipment_name), caller=caller)
+
+    # ------------------------------------------------------------------
+    # Alert policy pass-throughs
+    # ------------------------------------------------------------------
+
+    async def create_alert_policy(
+        self, policy: Any, *, created_by: str = "", caller: CallerIdentity | None = None
+    ) -> Any:
+        identity = caller or self._default_caller
+        actor = created_by or identity.user_id or identity.agent_id or identity.caller_id or ""
+        return await self._call(
+            "create_alert_policy",
+            policy.equipment_name,
+            {"name": policy.name, "trigger_kind": policy.trigger.kind, "decision_mode": policy.decision.mode,
+             "channels": list(policy.action.channels)},
+            lambda: self._sdk.create_alert_policy(policy, created_by=actor),
+            caller=caller,
+        )
+
+    async def update_alert_policy(
+        self, policy_id: str, changes: dict[str, Any], *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call(
+            "update_alert_policy",
+            None,
+            {"policy_id": policy_id, "changed_fields": sorted(changes.keys())},
+            lambda: self._sdk.update_alert_policy(policy_id, changes),
+            caller=caller,
+        )
+
+    async def set_alert_policy_enabled(
+        self, policy_id: str, enabled: bool, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call(
+            "set_alert_policy_enabled",
+            None,
+            {"policy_id": policy_id, "enabled": enabled},
+            lambda: self._sdk.set_alert_policy_enabled(policy_id, enabled),
+            caller=caller,
+        )
+
+    async def delete_alert_policy(self, policy_id: str, *, caller: CallerIdentity | None = None) -> Any:
+        return await self._call(
+            "delete_alert_policy",
+            None,
+            {"policy_id": policy_id},
+            lambda: self._sdk.delete_alert_policy(policy_id),
+            caller=caller,
+        )
+
+    async def get_alert_policy(self, policy_id: str, *, caller: CallerIdentity | None = None) -> Any:
+        return await self._call(
+            "get_alert_policy", None, {"policy_id": policy_id},
+            lambda: self._sdk.get_alert_policy(policy_id), caller=caller,
+        )
+
+    async def list_alert_policies(
+        self, equipment_name: str | None = None, enabled_only: bool = False, *, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call(
+            "list_alert_policies",
+            equipment_name,
+            {"enabled_only": enabled_only},
+            lambda: self._sdk.list_alert_policies(equipment_name, enabled_only),
+            caller=caller,
+        )
+
+    async def test_alert_policy(
+        self, policy: Any, time_range: Any = None, *, limit: int | None = None, caller: CallerIdentity | None = None
+    ) -> Any:
+        return await self._call(
+            "test_alert_policy",
+            policy.equipment_name,
+            {"name": policy.name, "trigger_kind": policy.trigger.kind, "time_range": time_range, "limit": limit},
+            lambda: self._sdk.test_alert_policy(policy, time_range, limit=limit),
+            caller=caller,
+        )
+
+    async def poll_alert_triggers(
+        self,
+        after_sequence: int = 0,
+        limit: int = 100,
+        equipment_name: str | None = None,
+        *,
+        caller: CallerIdentity | None = None,
+    ) -> Any:
+        return await self._call(
+            "poll_alert_triggers",
+            equipment_name,
+            {"after_sequence": after_sequence, "limit": limit},
+            lambda: self._sdk.poll_alert_triggers(after_sequence, limit, equipment_name),
+            caller=caller,
+        )
+
+    async def ack_alert_triggers(self, trigger_ids: list[str], *, caller: CallerIdentity | None = None) -> Any:
+        return await self._call(
+            "ack_alert_triggers",
+            None,
+            {"count": len(trigger_ids)},
+            lambda: self._sdk.ack_alert_triggers(trigger_ids),
+            caller=caller,
+        )
+
+    async def record_alert_decision(self, decision: Any, *, caller: CallerIdentity | None = None) -> Any:
+        return await self._call(
+            "record_alert_decision",
+            decision.equipment_name,
+            {"policy_id": decision.policy_id, "trigger_id": decision.trigger_id, "notify": decision.notify,
+             "decided_by": decision.decided_by},
+            lambda: self._sdk.record_alert_decision(decision),
+            caller=caller,
+        )
+
+    async def query_alert_decisions(
+        self,
+        equipment_name: str | None = None,
+        policy_id: str | None = None,
+        time_range: Any = None,
+        notify_only: bool = False,
+        limit: int | None = None,
+        *,
+        caller: CallerIdentity | None = None,
+    ) -> Any:
+        return await self._call(
+            "query_alert_decisions",
+            equipment_name,
+            {"policy_id": policy_id, "time_range": time_range, "notify_only": notify_only, "limit": limit},
+            lambda: self._sdk.query_alert_decisions(
+                equipment_name, policy_id, time_range, notify_only, limit
+            ),
+            caller=caller,
+        )
 
     def close(self) -> None:
         self._sdk.close()

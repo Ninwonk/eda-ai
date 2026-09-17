@@ -56,6 +56,14 @@ These components are shared by all adapters. Adapter-specific code only maps pro
 
 Adapters must not invent new operation classes without updating this contract.
 
+Alert-policy operations (`create/update/delete_alert_policy`, `set_alert_policy_enabled`,
+`record_alert_decision`, `ack_alert_triggers`) are classified `diagnostic` by decision
+of 2026-09-17: they configure the SDK's own alerting and never touch the equipment, so
+they are not approval-gated and remain available in degraded read-only mode. The read
+side (`get/list/test_alert_policy`, `poll_alert_triggers`, `query_alert_decisions`) is
+`read` and subject to the query bounds. Operators can re-class any of them through
+`GovernancePolicy.operation_overrides`.
+
 ## 9.5 Governance Request
 
 Every governed call is evaluated using:

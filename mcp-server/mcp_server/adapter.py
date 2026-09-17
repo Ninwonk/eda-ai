@@ -27,6 +27,13 @@ _GOVERNANCE_EXCEPTIONS = (
     EdaApprovalRequiredError,
     EdaGovernanceConfigurationError,
 )
+from eda_sdk.alerting.models import (
+    decision_from_dict,
+    decision_to_dict,
+    policy_from_dict,
+    policy_to_dict,
+    trigger_to_dict,
+)
 from eda_sdk.models.records import (
     DataQuery,
     EventQuery,
@@ -209,6 +216,19 @@ _TOOL_GROUPS: dict[str, list[str]] = {
         "eda_activate_plan",
         "eda_deactivate_plan",
         "eda_delete_plan",
+    ],
+    "alert_policies": [
+        "eda_create_alert_policy",
+        "eda_update_alert_policy",
+        "eda_delete_alert_policy",
+        "eda_set_alert_policy_enabled",
+        "eda_get_alert_policy",
+        "eda_list_alert_policies",
+        "eda_test_alert_policy",
+        "eda_poll_alert_triggers",
+        "eda_ack_alert_triggers",
+        "eda_record_alert_decision",
+        "eda_query_alert_decisions",
     ],
 }
 
@@ -1487,6 +1507,295 @@ class EdaMcpAdapter:
             raise McpAdapterError(f"unsubscribe failed: {type(exc).__name__}", "internal_error") from exc
 
     # ------------------------------------------------------------------
+    # Alert policies
+    # ------------------------------------------------------------------
+
+    def _policy_from_args(
+        self,
+        *,
+        name: str | None,
+        equipment_name: str | None,
+        trigger: dict[str, Any],
+        decision: dict[str, Any] | None,
+        action: dict[str, Any] | None,
+        description: str | None,
+        natural_language_source: str | None,
+        enabled: bool = True,
+    ) -> Any:
+        eq = self._resolve_equipment_name(equipment_name) or DEFAULT_EQUIPMENT_NAME
+        try:
+            return policy_from_dict(
+                {
+                    "name": name or "unnamed policy",
+                    "equipment_name": eq,
+                    "trigger": trigger,
+                    "decision": decision,
+                    "action": action,
+                    "description": description or "",
+                    "natural_language_source": natural_language_source or "",
+                    "enabled": enabled,
+                }
+            )
+        except (ValueError, TypeError) as exc:
+            raise McpAdapterError(f"invalid alert policy: {exc}", "invalid_request") from exc
+
+    @staticmethod
+    def _alert_error(exc: Exception) -> McpAdapterError:
+        if isinstance(exc, KeyError):
+            return McpAdapterError(f"alert policy not found: {exc.args[0] if exc.args else ''}", "not_found")
+        if isinstance(exc, (ValueError, TypeError)):
+            return McpAdapterError(str(exc), "invalid_request")
+        if isinstance(exc, RuntimeError):
+            return McpAdapterError(str(exc), "sdk_unavailable")
+        return McpAdapterError(f"unexpected error: {type(exc).__name__}", "internal_error")
+
+    def _trigger_dict(self, trigger: Any) -> dict[str, Any]:
+        data = trigger_to_dict(trigger)
+        if self._display_tz is not None:
+            for key in ("matched_at", "equipment_time"):
+                value = getattr(trigger, key, None)
+                if isinstance(value, datetime) and value.tzinfo is not None:
+                    data[key] = value.astimezone(self._display_tz).isoformat()
+        return data
+
+    async def eda_create_alert_policy(
+        self,
+        name: str,
+        trigger: dict[str, Any],
+        equipment_name: str | None = None,
+        decision: dict[str, Any] | None = None,
+        action: dict[str, Any] | None = None,
+        description: str | None = None,
+        natural_language_source: str | None = None,
+    ) -> dict[str, Any]:
+        cid = _new_correlation_id()
+        policy = self._policy_from_args(
+            name=name, equipment_name=equipment_name, trigger=trigger, decision=decision,
+            action=action, description=description, natural_language_source=natural_language_source,
+        )
+        try:
+            stored, validation = await self._sdk.create_alert_policy(policy, **self._caller_kwargs())
+        except McpAdapterError:
+            raise
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
+        except Exception as exc:
+            raise self._alert_error(exc) from exc
+        return {
+            "success": True,
+            "policy": policy_to_dict(stored),
+            "warnings": list(validation.warnings),
+            "correlation_id": cid,
+        }
+
+    async def eda_update_alert_policy(
+        self, policy_id: str, changes: dict[str, Any]
+    ) -> dict[str, Any]:
+        cid = _new_correlation_id()
+        if not isinstance(changes, dict) or not changes:
+            raise McpAdapterError("changes must be a non-empty object", "invalid_request")
+        try:
+            stored, validation = await self._sdk.update_alert_policy(policy_id, changes, **self._caller_kwargs())
+        except McpAdapterError:
+            raise
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
+        except Exception as exc:
+            raise self._alert_error(exc) from exc
+        return {
+            "success": True,
+            "policy": policy_to_dict(stored),
+            "warnings": list(validation.warnings),
+            "correlation_id": cid,
+        }
+
+    async def eda_set_alert_policy_enabled(self, policy_id: str, enabled: bool) -> dict[str, Any]:
+        cid = _new_correlation_id()
+        try:
+            stored = await self._sdk.set_alert_policy_enabled(policy_id, bool(enabled), **self._caller_kwargs())
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
+        except Exception as exc:
+            raise self._alert_error(exc) from exc
+        return {"success": True, "policy": policy_to_dict(stored), "correlation_id": cid}
+
+    async def eda_delete_alert_policy(self, policy_id: str) -> dict[str, Any]:
+        cid = _new_correlation_id()
+        try:
+            deleted = await self._sdk.delete_alert_policy(policy_id, **self._caller_kwargs())
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
+        except Exception as exc:
+            raise self._alert_error(exc) from exc
+        if not deleted:
+            raise McpAdapterError(f"alert policy not found: {policy_id}", "not_found")
+        return {"success": True, "policy_id": policy_id, "correlation_id": cid}
+
+    async def eda_get_alert_policy(self, policy_id: str) -> dict[str, Any]:
+        cid = _new_correlation_id()
+        try:
+            policy = await self._sdk.get_alert_policy(policy_id, **self._caller_kwargs())
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
+        except Exception as exc:
+            raise self._alert_error(exc) from exc
+        if policy is None:
+            raise McpAdapterError(f"alert policy not found: {policy_id}", "not_found")
+        return {"policy": policy_to_dict(policy), "correlation_id": cid}
+
+    async def eda_list_alert_policies(
+        self, equipment_name: str | None = None, enabled_only: bool = False
+    ) -> dict[str, Any]:
+        cid = _new_correlation_id()
+        try:
+            policies = await self._sdk.list_alert_policies(
+                equipment_name, bool(enabled_only), **self._caller_kwargs()
+            )
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
+        except Exception as exc:
+            raise self._alert_error(exc) from exc
+        return {
+            "policies": [policy_to_dict(p) for p in policies],
+            "count": len(policies),
+            "correlation_id": cid,
+        }
+
+    async def eda_test_alert_policy(
+        self,
+        trigger: dict[str, Any],
+        equipment_name: str | None = None,
+        name: str | None = None,
+        decision: dict[str, Any] | None = None,
+        action: dict[str, Any] | None = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        cid = _new_correlation_id()
+        policy = self._policy_from_args(
+            name=name or "dry-run", equipment_name=equipment_name, trigger=trigger,
+            decision=decision, action=action, description=None, natural_language_source=None,
+        )
+        self._validate_time_bounds(start_time, end_time)
+        if start_time is None and end_time is None:
+            end = datetime.now(UTC)
+            window = TimeRange(start=end - timedelta(hours=1), end=end)
+        else:
+            window = _time_range(start_time, end_time)
+        resolved_limit, _ = self._validate_limit(limit)
+        try:
+            triggers, validation = await self._sdk.test_alert_policy(
+                policy, window, limit=resolved_limit, **self._caller_kwargs()
+            )
+        except McpAdapterError:
+            raise
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
+        except Exception as exc:
+            raise self._alert_error(exc) from exc
+        return {
+            "equipment_name": policy.equipment_name,
+            "would_trigger_count": len(triggers),
+            "sample_triggers": [self._trigger_dict(t) for t in triggers[-20:]],
+            "warnings": list(validation.warnings),
+            "window": {
+                "start": window.start.isoformat() if window.start else None,
+                "end": window.end.isoformat() if window.end else None,
+            },
+            "records_scanned_limit": resolved_limit,
+            "correlation_id": cid,
+        }
+
+    async def eda_poll_alert_triggers(
+        self, after_sequence: int = 0, limit: int = 100, equipment_name: str | None = None
+    ) -> dict[str, Any]:
+        cid = _new_correlation_id()
+        try:
+            after = int(after_sequence)
+            size = max(1, min(int(limit), 500))
+        except (TypeError, ValueError) as exc:
+            raise McpAdapterError("after_sequence and limit must be integers", "invalid_request") from exc
+        try:
+            triggers = await self._sdk.poll_alert_triggers(
+                after, size + 1, equipment_name, **self._caller_kwargs()
+            )
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
+        except Exception as exc:
+            raise self._alert_error(exc) from exc
+        has_more = len(triggers) > size
+        triggers = triggers[:size]
+        next_sequence = triggers[-1].sequence if triggers else after
+        return {
+            "triggers": [self._trigger_dict(t) for t in triggers],
+            "count": len(triggers),
+            "next_sequence": next_sequence,
+            "has_more": has_more,
+            "correlation_id": cid,
+        }
+
+    async def eda_ack_alert_triggers(self, trigger_ids: list[str]) -> dict[str, Any]:
+        cid = _new_correlation_id()
+        if not isinstance(trigger_ids, list):
+            raise McpAdapterError("trigger_ids must be an array", "invalid_request")
+        try:
+            acked = await self._sdk.ack_alert_triggers([str(t) for t in trigger_ids], **self._caller_kwargs())
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
+        except Exception as exc:
+            raise self._alert_error(exc) from exc
+        return {"acked": int(acked), "correlation_id": cid}
+
+    async def eda_record_alert_decision(self, decision: dict[str, Any]) -> dict[str, Any]:
+        cid = _new_correlation_id()
+        try:
+            record = decision_from_dict(decision)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise McpAdapterError(f"invalid alert decision: {exc}", "invalid_request") from exc
+        try:
+            stored = await self._sdk.record_alert_decision(record, **self._caller_kwargs())
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
+        except Exception as exc:
+            raise self._alert_error(exc) from exc
+        return {"success": True, "decision_id": stored.decision_id, "correlation_id": cid}
+
+    async def eda_query_alert_decisions(
+        self,
+        equipment_name: str | None = None,
+        policy_id: str | None = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        notify_only: bool = False,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        cid = _new_correlation_id()
+        self._validate_time_bounds(start_time, end_time)
+        resolved_limit, truncated = self._validate_limit(limit)
+        try:
+            decisions = await self._sdk.query_alert_decisions(
+                equipment_name,
+                policy_id,
+                _time_range(start_time, end_time),
+                bool(notify_only),
+                resolved_limit,
+                **self._caller_kwargs(),
+            )
+        except McpAdapterError:
+            raise
+        except _GOVERNANCE_EXCEPTIONS:
+            raise
+        except Exception as exc:
+            raise self._alert_error(exc) from exc
+        return {
+            "decisions": [self._to_json(decision_to_dict(d)) for d in decisions],
+            "count": len(decisions),
+            "truncated": truncated,
+            "correlation_id": cid,
+        }
+
+    # ------------------------------------------------------------------
     # Tool registry
     # ------------------------------------------------------------------
 
@@ -1529,6 +1838,18 @@ class EdaMcpAdapter:
             "eda_subscribe_notifications": self.eda_subscribe_notifications,
             "eda_get_notifications": self.eda_get_notifications,
             "eda_unsubscribe_notifications": self.eda_unsubscribe_notifications,
+            # alert_policies
+            "eda_create_alert_policy": self.eda_create_alert_policy,
+            "eda_update_alert_policy": self.eda_update_alert_policy,
+            "eda_delete_alert_policy": self.eda_delete_alert_policy,
+            "eda_set_alert_policy_enabled": self.eda_set_alert_policy_enabled,
+            "eda_get_alert_policy": self.eda_get_alert_policy,
+            "eda_list_alert_policies": self.eda_list_alert_policies,
+            "eda_test_alert_policy": self.eda_test_alert_policy,
+            "eda_poll_alert_triggers": self.eda_poll_alert_triggers,
+            "eda_ack_alert_triggers": self.eda_ack_alert_triggers,
+            "eda_record_alert_decision": self.eda_record_alert_decision,
+            "eda_query_alert_decisions": self.eda_query_alert_decisions,
         }
 
         enabled: set[str] = set()
@@ -1642,6 +1963,17 @@ def _json_type_from_annotation(annotation: Any) -> str:
 
 
 def _operation_class_for_tool(tool_name: str) -> str:
+    if tool_name in {
+        "eda_create_alert_policy",
+        "eda_update_alert_policy",
+        "eda_delete_alert_policy",
+        "eda_set_alert_policy_enabled",
+        "eda_record_alert_decision",
+        "eda_ack_alert_triggers",
+    }:
+        return "alert_policy_write"
+    if tool_name in {"eda_get_alert_policy", "eda_list_alert_policies", "eda_test_alert_policy", "eda_poll_alert_triggers"}:
+        return "alert_policy_read"
     if tool_name.startswith("eda_query_") or tool_name in {"eda_get_consumer_status", "eda_get_notifications"}:
         return "read_query"
     if tool_name.startswith("eda_get_") or tool_name.startswith("eda_list_") or tool_name == "eda_discover_interfaces":

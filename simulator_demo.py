@@ -115,7 +115,12 @@ def main() -> None:
         raise SystemExit(f"Invalid simulator security profile: {'; '.join(validation.errors)}")
 
     engine = _configure_scenario_library(cfg)
-    simulator = Phase1Simulator(scenario_engine=engine, security_profile=security_profile)
+    scenario_loop = bool(simulator_cfg.get("scenario_loop", False))
+    simulator = Phase1Simulator(
+        scenario_engine=engine,
+        security_profile=security_profile,
+        default_scenario_loop=scenario_loop,
+    )
 
     # Build the gRPC server first so its event loop is available before we
     # try to schedule the scenario tick task.
@@ -124,14 +129,13 @@ def main() -> None:
     if simulator_cfg.get("auto_start_scenario", True):
         scenario_id = str(simulator_cfg.get("scenario_id", DEFAULT_SCENARIO_ID))
         scenario_seed = resolve_demo_seed(cfg, "simulator", "scenario_seed")
-        scenario_loop = bool(simulator_cfg.get("scenario_loop", False))
-        simulator.start_scenario(scenario_id, seed=scenario_seed, loop=scenario_loop)
+        simulator.start_scenario(scenario_id, seed=scenario_seed)
         # Route tick-task creation through the gRPC server's event loop so
         # asyncio.create_task() is called from within a running loop.
         grpc_server.run_coroutine(simulator._ensure_scenario_tick_task())
         print(
             f"[simulator_demo] Started scenario={scenario_id} seed={scenario_seed} "
-            f"loop={'on (replays indefinitely)' if scenario_loop else 'off'}"
+            f"loop={'on (every scenario replays indefinitely)' if scenario_loop else 'off'}"
         )
 
     grpc_server.start()

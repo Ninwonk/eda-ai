@@ -108,10 +108,16 @@ class Phase1Simulator:
         scenario_engine: ScenarioEngine | None = None,
         security_profile: SecurityProfileConfig | None = None,
         credential_policy: CredentialPolicy | None = None,
+        default_scenario_loop: bool = False,
     ) -> None:
         self.model = equipment_model or default_equipment_model()
         self.persistence = persistence or InMemorySimulatorPersistence()
         self.security_profile = security_profile or SecurityProfileConfig()
+        # Deployment-wide "keep replaying" switch. It lives here rather than at
+        # each call site because every entry point that can start a scenario -
+        # boot, the web UI, a future API - would otherwise have to remember to
+        # pass the flag, and the one that forgets silently stops producing data.
+        self.default_scenario_loop = default_scenario_loop
         self._auth = AuthService(
             principals
             or [
@@ -1524,9 +1530,20 @@ class Phase1Simulator:
     ) -> dict[str, object]:
         """Start a named scenario.  Returns scenario status dict.
 
-        ``loop`` overrides the scenario definition's own flag; see
-        ``ScenarioEngine.start_scenario``.
+        Resolution order for looping, from strongest to weakest:
+
+        1. an explicit ``loop`` argument,
+        2. ``default_scenario_loop`` on this simulator (the demo config's
+           ``scenario_loop``), which makes every scenario replay,
+        3. the scenario file's own ``loop:`` field.
+
+        2 and 3 combine rather than override: a deployment that asks for
+        continuous data gets it for every scenario, and a scenario that is
+        inherently continuous stays that way even when the deployment did not
+        ask. Only an explicit argument can force looping off.
         """
+        if loop is None and self.default_scenario_loop:
+            loop = True
         # Cancel any previous tick task
         if self._scenario_tick_task is not None:
             self._scenario_tick_task.cancel()

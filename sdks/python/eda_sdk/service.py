@@ -3,8 +3,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime
 
+from eda_sdk.alerting.engine import AlertEngine
+from eda_sdk.alerting.models import (
+    AlertDecision,
+    AlertDecisionQuery,
+    AlertPolicy,
+    AlertTrigger,
+    apply_policy_changes,
+)
+from eda_sdk.alerting.store import AlertStorePort, InMemoryAlertStore
+from eda_sdk.alerting.validator import MetadataCatalogue, ValidationResult, validate_policy
 from eda_sdk.client.e125_grpc_client import E125GrpcClient
 from eda_sdk.client.e132_grpc_client import E132GrpcClient
 from eda_sdk.client.e134_grpc_client import E134GrpcClient
@@ -176,11 +187,18 @@ class EdaService:
         connections: list[EquipmentConnection] | None = None,
         credential_provider: CredentialProvider | None = None,
         config: dict[str, object] | None = None,
+        alert_store: AlertStorePort | None = None,
     ) -> None:
         if config is not None:
             parsed_connections, parsed_provider = _parse_sdk_config(config)
             connections = connections or parsed_connections
             credential_provider = credential_provider or parsed_provider
+
+        # Alert policies: matched against every stored record by the engine,
+        # which connect() registers as a consumer observer.
+        self._alert_store: AlertStorePort = alert_store or InMemoryAlertStore()
+        self._alert_engine = AlertEngine(self._alert_store)
+        self._alert_store_ready = False
 
         self.connection_manager = ConnectionManager(
             e132_endpoint=e132_endpoint,
@@ -342,6 +360,8 @@ class EdaService:
         resolved_password = password if password is not None else self._resolve_password(equipment_name)
 
         await self._store.initialize()
+        await self._ensure_alert_store()
+        self._consumer.add_observer(self._alert_engine.on_record)
         await self._consumer.start(equipment_name)
 
         # Build consumer server with TLS configuration from EquipmentConnection
@@ -1621,6 +1641,193 @@ class EdaService:
             limit=limit,
         )
         return await self._store.query_notifications(query)
+
+    # ------------------------------------------------------------------
+    # Alert policies
+    # ------------------------------------------------------------------
+
+    @property
+    def alert_engine(self) -> AlertEngine:
+        self._ensure_alert_attributes()
+        return self._alert_engine
+
+    def _ensure_alert_attributes(self) -> None:
+        # Tests build partially-initialised services (object.__new__ + a few
+        # attributes); give them a working in-memory alert store on demand.
+        if not hasattr(self, "_alert_store"):
+            self._alert_store = InMemoryAlertStore()
+            self._alert_engine = AlertEngine(self._alert_store)
+            self._alert_store_ready = False
+
+    async def _ensure_alert_store(self) -> None:
+        self._ensure_alert_attributes()
+        if not self._alert_store_ready:
+            await self._alert_store.initialize()
+            self._alert_store_ready = True
+            await self._alert_engine.reload()
+
+    async def close_alert_store(self) -> None:
+        self._ensure_alert_attributes()
+        if self._alert_store_ready:
+            self._alert_store_ready = False
+            await self._alert_store.close()
+
+    async def _alert_catalogue(self, equipment_name: str) -> MetadataCatalogue:
+        """Names the equipment declares, for validation warnings. Best effort."""
+        try:
+            events = {e.event_id for e in await self.get_events_metadata(equipment_name) if e.event_id}
+            exceptions = {
+                x.exception_id for x in await self.get_exceptions_metadata(equipment_name) if x.exception_id
+            }
+            parameters = {
+                p.parameter_id for p in await self.get_parameters_metadata(equipment_name) if p.parameter_id
+            }
+        except Exception:
+            return MetadataCatalogue()
+        return MetadataCatalogue(
+            events=frozenset(events), exceptions=frozenset(exceptions), parameters=frozenset(parameters)
+        )
+
+    async def validate_alert_policy(self, policy: AlertPolicy) -> ValidationResult:
+        catalogue = await self._alert_catalogue(policy.equipment_name)
+        return validate_policy(policy, catalogue)
+
+    async def create_alert_policy(
+        self, policy: AlertPolicy, *, created_by: str = ""
+    ) -> tuple[AlertPolicy, ValidationResult]:
+        """Validate and store a policy. Raises ValueError when validation fails."""
+        await self._ensure_alert_store()
+        result = await self.validate_alert_policy(policy)
+        if not result.ok:
+            raise ValueError("invalid alert policy: " + "; ".join(result.errors))
+        now = datetime.now(UTC)
+        stored = replace(
+            policy,
+            created_by=created_by or policy.created_by,
+            created_at=policy.created_at or now,
+            updated_at=now,
+            version=1,
+        )
+        await self._alert_store.upsert_policy(stored)
+        await self._alert_engine.reload()
+        return stored, result
+
+    async def update_alert_policy(
+        self, policy_id: str, changes: dict[str, object]
+    ) -> tuple[AlertPolicy, ValidationResult]:
+        await self._ensure_alert_store()
+        current = await self._alert_store.get_policy(policy_id)
+        if current is None:
+            raise KeyError(policy_id)
+        updated = apply_policy_changes(current, changes)  # type: ignore[arg-type]
+        result = await self.validate_alert_policy(updated)
+        if not result.ok:
+            raise ValueError("invalid alert policy: " + "; ".join(result.errors))
+        stored = replace(updated, updated_at=datetime.now(UTC), version=current.version + 1)
+        await self._alert_store.upsert_policy(stored)
+        await self._alert_engine.reload()
+        return stored, result
+
+    async def set_alert_policy_enabled(self, policy_id: str, enabled: bool) -> AlertPolicy:
+        await self._ensure_alert_store()
+        current = await self._alert_store.get_policy(policy_id)
+        if current is None:
+            raise KeyError(policy_id)
+        stored = replace(current, enabled=enabled, updated_at=datetime.now(UTC), version=current.version + 1)
+        await self._alert_store.upsert_policy(stored)
+        await self._alert_engine.reload()
+        return stored
+
+    async def delete_alert_policy(self, policy_id: str) -> bool:
+        await self._ensure_alert_store()
+        deleted = await self._alert_store.delete_policy(policy_id)
+        if deleted:
+            await self._alert_engine.reload()
+        return deleted
+
+    async def get_alert_policy(self, policy_id: str) -> AlertPolicy | None:
+        await self._ensure_alert_store()
+        return await self._alert_store.get_policy(policy_id)
+
+    async def list_alert_policies(
+        self, equipment_name: str | None = None, enabled_only: bool = False
+    ) -> list[AlertPolicy]:
+        await self._ensure_alert_store()
+        return await self._alert_store.list_policies(equipment_name, enabled_only)
+
+    async def test_alert_policy(
+        self, policy: AlertPolicy, time_range: TimeRange | None = None, *, limit: int | None = None
+    ) -> tuple[list[AlertTrigger], ValidationResult]:
+        """Replay *policy* over stored history without persisting anything."""
+        result = await self.validate_alert_policy(policy)
+        if not result.ok:
+            raise ValueError("invalid alert policy: " + "; ".join(result.errors))
+        window = time_range or TimeRange()
+        kind = policy.trigger.kind
+        records: list[DataRecord | EventRecord | ExceptionRecord]
+        if kind == "event":
+            records = list(
+                await self._store.query_events(
+                    EventQuery(equipment_name=policy.equipment_name, event_name=policy.trigger.event_name,
+                               time_range=window, limit=limit)
+                )
+            )
+        elif kind == "exception":
+            records = list(
+                await self._store.query_exceptions(
+                    ExceptionQuery(equipment_name=policy.equipment_name, time_range=window, limit=limit)
+                )
+            )
+        else:
+            names = (policy.trigger.parameter_name,) if policy.trigger.parameter_name else ()
+            records = list(
+                await self._store.query_data(
+                    DataQuery(equipment_name=policy.equipment_name, parameter_names=names,
+                              time_range=window, limit=limit)
+                )
+            )
+        triggers = await self._alert_engine.replay(policy, records)
+        return triggers, result
+
+    async def poll_alert_triggers(
+        self, after_sequence: int = 0, limit: int = 100, equipment_name: str | None = None
+    ) -> list[AlertTrigger]:
+        await self._ensure_alert_store()
+        return await self._alert_store.poll_triggers(after_sequence, limit, equipment_name)
+
+    async def ack_alert_triggers(self, trigger_ids: list[str]) -> int:
+        await self._ensure_alert_store()
+        return await self._alert_store.ack_triggers(list(trigger_ids))
+
+    async def latest_alert_trigger_sequence(self) -> int:
+        await self._ensure_alert_store()
+        return await self._alert_store.latest_trigger_sequence()
+
+    async def record_alert_decision(self, decision: AlertDecision) -> AlertDecision:
+        await self._ensure_alert_store()
+        await self._alert_store.append_decision(decision)
+        return decision
+
+    async def query_alert_decisions(
+        self,
+        equipment_name: str | None = None,
+        policy_id: str | None = None,
+        time_range: TimeRange | None = None,
+        notify_only: bool = False,
+        limit: int | None = None,
+    ) -> list[AlertDecision]:
+        await self._ensure_alert_store()
+        window = time_range or TimeRange()
+        return await self._alert_store.query_decisions(
+            AlertDecisionQuery(
+                equipment_name=equipment_name,
+                policy_id=policy_id,
+                start=window.start,
+                end=window.end,
+                notify_only=notify_only,
+                limit=limit,
+            )
+        )
 
     # ------------------------------------------------------------------
     # Phase 2: E125 metadata methods (typed domain objects)

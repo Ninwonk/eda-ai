@@ -187,7 +187,12 @@ def _build_app(snapshot: RuntimeSnapshotService) -> FastAPI:
 
     @app.post("/api/scenario/start")
     async def scenario_start(request: Request) -> JSONResponse:
-        """Start a scenario by scenario_id. Body: {scenario_id: str, seed?: int}"""
+        """Start a scenario. Body: {scenario_id: str, seed?: int, loop?: bool}
+
+        ``loop`` is optional; omitting it keeps the simulator's configured
+        default, so switching scenarios from the UI inherits ``scenario_loop``
+        from the demo config rather than silently reverting to run-once.
+        """
         rid = str(uuid.uuid4())
         try:
             body = await request.json()
@@ -195,12 +200,15 @@ def _build_app(snapshot: RuntimeSnapshotService) -> FastAPI:
             seed = body.get("seed", None)
             if seed is not None:
                 seed = int(seed)
+            loop = body.get("loop", None)
+            if loop is not None:
+                loop = bool(loop)
             if not scenario_id:
                 return JSONResponse(
                     {"request_id": rid, "status": "error", "error": "scenario_id is required"},
                     status_code=400,
                 )
-            status = snapshot._sim.start_scenario(scenario_id, seed=seed)
+            status = snapshot._sim.start_scenario(scenario_id, seed=seed, loop=loop)
             return _ok(status, request_id=rid)
         except KeyError as exc:
             return JSONResponse(

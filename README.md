@@ -97,7 +97,7 @@ eda-ai-project/
 │   ├── contract/           # 共享的语言中立 SDK 契约 fixture
 │   └── python/             # Python SDK 参考实现
 ├── mcp-server/             # MCP 适配器
-├── agent/                  # AI agent 探索路径(占位,尚无实现)
+├── agent/                  # 报警决策 Agent(alert_agent,Pydantic AI)与设计文档
 └── tests/                  # 单元、集成与跨组件测试
 ```
 
@@ -376,7 +376,9 @@ Alpha 发布闸会用这份 manifest 校验 README、ALPHA、`pyproject.toml`、
 | [docs/01-eda-server-simulator.md](docs/01-eda-server-simulator.md) | 模拟器目标设计 |
 | [docs/02-eda-sdk.md](docs/02-eda-sdk.md) | Python SDK 参考设计 |
 | [docs/03-mcp-adapter.md](docs/03-mcp-adapter.md) | MCP 适配器设计(含 stdio 与共享 HTTP 服务的部署形态对比) |
-| [docs/04-ai-agent-framework.md](docs/04-ai-agent-framework.md) | AI agent 概念 |
+| [docs/04-ai-agent-framework.md](docs/04-ai-agent-framework.md) | AI agent 概念与状态 |
+| [agent/docs/alert-agent-usage.md](agent/docs/alert-agent-usage.md) | 报警监控 Agent 使用说明：启动、自然语言建策略、追溯决策、常见问题 |
+| [agent/docs/alert-agent-design.md](agent/docs/alert-agent-design.md) | 报警自动决策与通知 Agent 的设计、决策记录与实现差异 |
 | [docs/05-runtime-contracts.md](docs/05-runtime-contracts.md) | 会话、DCP 投影、重连、确认、重放 |
 | [docs/06-data-contract.md](docs/06-data-contract.md) | 领域记录、身份键、时间戳、质量标记、查询语义 |
 | [docs/07-governance-contract.md](docs/07-governance-contract.md) | 共享的策略、审批、限流与审计 |

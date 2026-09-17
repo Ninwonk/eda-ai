@@ -114,6 +114,16 @@ simulator:
 所以正弦、随机游走这些信号在接缝处是连续的，不会每 5 分钟跳回起点。
 `/api/runtime/summary` 里的 `scenario_status.loops_completed` 可以看它转了几圈。
 
+这个开关是**整个 simulator 级别**的，不是只对开机自启的那个场景生效：在 UI 里换
+成任何别的场景，同样会一直重放。想让某一次运行跑完就停，在请求里显式关掉：
+
+```bash
+curl -X POST http://127.0.0.1:51080/api/scenario/start -H "Content-Type: application/json" -d "{\"scenario_id\":\"scenario-002\",\"loop\":false}"
+```
+
+注意 `scenario-007 FullWaferBonding` 的 `duration_seconds` 是 5400（90 分钟），
+本身就够长，演示一上午都不用循环。
+
 ### 内存与保留窗口
 
 历史都存在**有界队列**里，跑再久也不会无限涨：
