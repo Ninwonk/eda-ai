@@ -58,7 +58,7 @@ uv run python mcp_service.py
 LAN 演示（带 token，配合 `simulator_demo.py --config config/lan_demo.yaml`）：
 
 ```powershell
-$env:EDA_MCP_BEARER_TOKEN = "<随机字符串>"
+$env:EDA_MCP_BEARER_TOKEN = "JRc4yRZAPDciVJt6wd_ZztBaaKHaj28131IpDjGTOIM"
 $env:EDA_MCP_DEMO_CONFIG = "config/lan_demo.yaml"
 uv run python mcp_service.py --host 0.0.0.0
 ```
@@ -70,8 +70,8 @@ uv run python mcp_service.py --host 0.0.0.0
 新开一个终端。**如果服务带 token 启动，这里要设同一个 token**，否则会提示 `the MCP service requires a bearer token`。
 
 ```powershell
-$env:EDA_MCP_BEARER_TOKEN = "<和服务一样的 token>"   # 服务没设 token 就跳过
-$env:DEEPSEEK_API_KEY = "sk-..."                     # 只有 llm_decide 策略需要
+$env:EDA_MCP_BEARER_TOKEN = "JRc4yRZAPDciVJt6wd_ZztBaaKHaj28131IpDjGTOIM"   # 服务没设 token 就跳过
+$env:DEEPSEEK_API_KEY = "re_QxSNuWZy_Mi6C3HL3ivrpkbmgBgMDjwGS"                     # 只有 llm_decide 策略需要
 uv run python alert_agent_demo.py --skip-backlog
 ```
 
@@ -97,8 +97,8 @@ Agent 的进度（处理到第几条触发、各策略的冷却时间）保存�
 dry-run 跑一段时间、在 Claude 里查过决策质量之后：
 
 ```powershell
-$env:RESEND_API_KEY = "re_..."
-$env:ALERT_AGENT_EMAIL_FROM = "EDA Alerts <alerts@你在Resend验证过的域名>"
+$env:RESEND_API_KEY = "re_QxSNuWZy_Mi6C3HL3ivrpkbmgBgMDjwGS"
+$env:ALERT_AGENT_EMAIL_FROM = "alerts@ninwonk.tech"
 uv run python alert_agent_demo.py --send --skip-backlog
 ```
 

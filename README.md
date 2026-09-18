@@ -175,6 +175,7 @@ uv run python mcp_service.py --port 53100
 
 ```text
 [mcp] attaching to external simulator at 127.0.0.1:50051
+[mcp] alert policies stored in ...\data\mcp_alerts.sqlite
 [mcp] connecting to HB-C2W-9000-A as the SDK default principal (pid 33488)
 [mcp] activated plan 'McpDemoCollection' (06f608f3-…): 4 parameters, 14 events, 13 exceptions
 [mcp-service] simulator=127.0.0.1:50051 equipment=HB-C2W-9000-A plan=06f608f3-… timestamps=local
@@ -261,6 +262,88 @@ curl -X POST http://127.0.0.1:51080/api/scenario/start \
 - **采集计划管理与治理**:「帮我建一个只采集 BondForce 的计划,周期 1 秒,然后激活。」
   「现在有哪些计划在跑?」「把刚才那个计划停掉并删除。」
 
+### 共享给同事(同一办公网)
+
+上面四步跑的都是本机回环地址,同事的浏览器和 Claude 都连不上。要让同一办公网里的同事也能
+用,换一份配置 + 加一个 token 即可,其余步骤不变。
+
+**只对外开两个端口**:模拟器诊断 UI(51080)和共享 MCP 服务(53100)。gRPC、SDK Consumer、
+以及 `sdk_demo` / `mcp_demo` 两个页面仍然只监听本机 —— 它们要么没有认证没有 TLS,要么只是
+你自己排查用的视图,没有理由暴露出去。
+
+**准备:开防火墙**(管理员 PowerShell,一次性)
+
+```powershell
+New-NetFirewallRule -DisplayName "EDA Demo (LAN)" -Direction Inbound -Protocol TCP -LocalPort 51080,53100 -Action Allow -Profile Private
+```
+
+**第一步改为**用 `config/lan_demo.yaml`:
+
+```powershell
+uv run python simulator_demo.py --config config/lan_demo.yaml
+```
+
+启动横幅会直接打印同事能打开的地址,不用自己去查 IP:
+
+```text
+[simulator_demo] Started scenario=scenario-001 seed=42 loop=on (every scenario replays indefinitely)
+Simulator demo is running. web=http://192.168.1.50:51080  (also http://127.0.0.1:51080 on this machine), grpc=127.0.0.1:50051
+```
+
+这份配置同时打开了 `scenario_loop: true`。参考场景都是有限长的(多数 `duration_seconds: 300`),
+不开循环的话演示开半小时就没有新数据了。循环重放的是时间线,`tick` 继续单调递增,所以信号在
+接缝处是连续的,不会每 5 分钟跳回起点。这个开关对**所有**场景生效,在 UI 里换场景也保持循环。
+
+**第二步改为**绑定全部网卡并设置 token:
+
+```powershell
+$env:EDA_MCP_DEMO_CONFIG = "config/lan_demo.yaml"
+$env:EDA_MCP_BEARER_TOKEN = "JRc4yRZAPDciVJt6wd_ZztBaaKHaj28131IpDjGTOIM"
+uv run python mcp_service.py --host 0.0.0.0 --port 53100
+```
+
+生成一个像样的 token:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+**token 不是可选项**:`local_dev` 档位规定绑定到非回环地址时必须开启认证,不设 token 会直接
+启动失败,而不是悄悄裸奔。
+
+**第三步改为**同事在自己电脑上执行(IP 和 token 换成你发给他们的):
+
+```bash
+claude mcp add --transport http eda http://192.168.1.50:53100/mcp --header "Authorization: Bearer 你的token"
+```
+
+或者写进他们项目的 `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "eda": {
+      "type": "http",
+      "url": "http://192.168.1.50:53100/mcp",
+      "headers": { "Authorization": "Bearer 你的token" }
+    }
+  }
+}
+```
+
+连通性自检(`/health` 不需要 token):
+
+```bash
+curl http://192.168.1.50:53100/health
+```
+
+> **Claude Desktop 接不进来**:它的自定义连接器要求 https 远程地址,纯 http 的局域网地址
+> 用不了。让同事改用 Claude Code;确实只能用 Desktop 的话,需要在前面挂一条隧道拿到 https
+> 域名 —— 那等于暴露到公网,先过公司安全那关。
+
+适用范围仅限**可信内网**:这套配置没有 TLS,凭证是仓库里写死的演示账号。防火墙规则、保留
+窗口调整与完整排查表见 [docs/12-sharing-demos.md](docs/12-sharing-demos.md)。
+
 ### 用 stdio 模式(单客户端)
 
 只接一个客户端时,stdio 更省事 —— 客户端自己拉起进程,不用先起服务:
@@ -274,7 +357,7 @@ uv run python -m mcp_server.stdio_server
 [mcp-server/CLAUDE-DESKTOP-接入指南.md](mcp-server/CLAUDE-DESKTOP-接入指南.md) 第 4 节
 (注意 `uv --directory`、四条绝对 `PYTHONPATH`、`PYTHONIOENCODING=utf-8` 三个坑)。
 
-不改客户端配置的前提下做一次快速自检(应打印 31 个工具):
+不改客户端配置的前提下做一次快速自检(默认档位应打印 38 个工具,开了 `EDA_MCP_OPERATOR_PROFILE` 是 42 个):
 
 ```powershell
 uv run python tools/mcp_stdio_check.py
@@ -291,7 +374,7 @@ uv run python tools/mcp_stdio_check.py
 |---|---|---|
 | `EDA_MCP_DEMO_CONFIG` | 未设 | 指向 demo 配置(如 `config/local_dev.yaml`),据此挂载到已在跑的模拟器 |
 | `EDA_MCP_SIMULATOR_ENDPOINT` | 未设 | 直接指定端点如 `127.0.0.1:50051`,优先级高于上一项 |
-| `EDA_MCP_OPERATOR_PROFILE` | `0` | `1` 时启用 `dcp_write` 工具组(27 → 31 个工具) |
+| `EDA_MCP_OPERATOR_PROFILE` | `0` | `1` 时启用 `dcp_write` 工具组(38 → 42 个工具) |
 | `EDA_MCP_REQUIRE_APPROVAL` | 跟随 profile | `0` 关闭 DCP 写操作的审批门控;`1` 保留门控(用于演示"治理层拦住了写操作") |
 | `EDA_MCP_DISPLAY_TIMEZONE` | demo 配置的 `display_timezone`(默认 `local`) | 工具结果里时间戳渲染用的时区,如 `+08:00` / `local` / `UTC`;只改呈现,存储与传输仍是 UTC |
 | `EDA_MCP_PRINCIPAL_ID` | SDK 默认账号 | 客户端身份;账号必须已存在于模拟器 ACL 中 |
@@ -300,6 +383,8 @@ uv run python tools/mcp_stdio_check.py
 | `EDA_MCP_PLAN_PARAMETERS` | 四个默认参数 | 启动时采集的参数,逗号分隔 |
 | `EDA_MCP_PLAN_EVENTS` | 设备声明的全部事件 | 订阅的事件,逗号分隔 |
 | `EDA_MCP_PLAN_EXCEPTIONS` | 设备声明的全部异常 | 订阅的异常(告警),逗号分隔 |
+| `EDA_MCP_BEARER_TOKEN` | 未设 | 设了就要求所有调用带 `Authorization: Bearer <token>`;绑定非回环地址(`--host 0.0.0.0`)时必须设置,否则启动失败 |
+| `EDA_MCP_HISTORY_MAX_RECORDS` | `14400` | 每类记录的保留条数。存储是有界队列,服务长期挂着也不会无限涨;默认值 = 4 参数 × 1 秒采样 × 3600 秒 ≈ 最近一小时。写错值会告警并退回默认 |
 
 两个环境变量都不设时,MCP 会在自己进程内起一个模拟器(端口随机)。这适合零依赖自检,
 但模拟器 Web UI 看不到这份数据,所以**演示请用挂载模式**。
@@ -321,6 +406,7 @@ uv run python sdk_demo.py --config config/local_dev.yaml --smoke # 仅跑冒烟�
 uv run python mcp_demo.py --config config/local_dev.yaml --smoke # 仅跑冒烟检查
 uv run python sdk_demo.py --reset-db                             # 清空 SDK 演示历史库后再启动
 uv run python simulator_demo.py --config config/simulator_extended.yaml # 另一套端口档位
+uv run python simulator_demo.py --config config/lan_demo.yaml    # 诊断 UI 对办公网开放 + 场景循环
 ```
 
 标准的分步路径见 [docs/alpha-user-guide.md](docs/alpha-user-guide.md)。
@@ -329,7 +415,8 @@ uv run python simulator_demo.py --config config/simulator_extended.yaml # 另一
 
 所有演示都从 `config/*.yaml` 读取配置:
 
-- `config/local_dev.yaml`(默认)
+- `config/local_dev.yaml`(默认,全部服务只监听本机)
+- `config/lan_demo.yaml`(办公网共享:模拟器诊断 UI 绑 `0.0.0.0`,其余保持本机;并开启 `scenario_loop`)
 - `config/simulator_extended.yaml`
 - `config/simulator_tls_demo.yaml`(实验性 TLS 档位;需要证书文件,默认启用单向 TLS,mTLS 可配置)
 
@@ -386,6 +473,7 @@ Alpha 发布闸会用这份 manifest 校验 README、ALPHA、`pyproject.toml`、
 | [docs/09-semi-conformance-matrix.md](docs/09-semi-conformance-matrix.md) | SEMI 符合性检查表与证据目标 |
 | [docs/10-sdk-contract.md](docs/10-sdk-contract.md) | 语言中立的 SDK 契约方向 |
 | [docs/11-web-demo-apps.md](docs/11-web-demo-apps.md) | 模拟器、SDK 与 MCP 演示应用设计 |
+| [docs/12-sharing-demos.md](docs/12-sharing-demos.md) | 把演示共享给同一办公网的同事:端口边界、防火墙、token、长时间运行与保留窗口 |
 | [docs/history/](docs/history/) | 为可追溯性保留的历史阶段验证计划 |
 
 ## 许可
