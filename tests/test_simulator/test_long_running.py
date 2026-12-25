@@ -143,3 +143,84 @@ def test_context_without_an_exception_reaches_asyncio() -> None:
     _quiet_client_disconnects(loop, context)
 
     loop.default_exception_handler.assert_called_once_with(context)
+
+
+# --------------------------------------------------------------------------
+# The loop default must survive switching scenarios
+# --------------------------------------------------------------------------
+
+
+def _simulator(default_scenario_loop: bool):
+    from simulator.services.eda_simulator import Phase1Simulator
+
+    return Phase1Simulator(
+        scenario_engine=_engine(), default_scenario_loop=default_scenario_loop
+    )
+
+
+def test_configured_loop_applies_to_every_scenario_not_just_the_first() -> None:
+    """The regression: only the boot-time auto-start scenario looped.
+
+    Picking any other scenario in the UI reverted to run-once, so the demo went
+    quiet again a few minutes later.
+    """
+    for scenario_id in ("scenario-001", "scenario-002", "scenario-003"):
+        sim = _simulator(default_scenario_loop=True)
+        sim.start_scenario(scenario_id, seed=42)
+        assert sim.get_scenario_status()["loop"] is True, scenario_id
+
+
+def test_switching_scenarios_keeps_looping() -> None:
+    sim = _simulator(default_scenario_loop=True)
+    sim.start_scenario("scenario-001", seed=42)
+    sim.start_scenario("scenario-002", seed=42)
+
+    status = sim.get_scenario_status()
+    assert status["scenario_id"] == "scenario-002"
+    assert status["loop"] is True
+
+
+def test_without_the_config_flag_scenarios_still_run_once() -> None:
+    sim = _simulator(default_scenario_loop=False)
+    sim.start_scenario("scenario-001", seed=42)
+    assert sim.get_scenario_status()["loop"] is False
+
+
+def test_an_explicit_argument_can_still_force_looping_off() -> None:
+    sim = _simulator(default_scenario_loop=True)
+    sim.start_scenario("scenario-001", seed=42, loop=False)
+    assert sim.get_scenario_status()["loop"] is False
+
+
+def test_web_ui_scenario_switch_inherits_the_configured_default() -> None:
+    """Covers the exact path that regressed: POST /api/scenario/start."""
+    from datetime import UTC, datetime
+
+    from fastapi.testclient import TestClient
+
+    from simulator.web.server import _build_app
+    from simulator.web.snapshot import RuntimeSnapshotService
+
+    sim = _simulator(default_scenario_loop=True)
+    snapshot = RuntimeSnapshotService(sim, run_id="run-loop", started_at=datetime.now(UTC))
+    client = TestClient(_build_app(snapshot))
+
+    body = client.post("/api/scenario/start", json={"scenario_id": "scenario-002"}).json()
+    assert body["status"] == "ok"
+    assert sim.get_scenario_status()["loop"] is True
+
+
+def test_web_ui_can_override_the_default_per_start() -> None:
+    from datetime import UTC, datetime
+
+    from fastapi.testclient import TestClient
+
+    from simulator.web.server import _build_app
+    from simulator.web.snapshot import RuntimeSnapshotService
+
+    sim = _simulator(default_scenario_loop=True)
+    snapshot = RuntimeSnapshotService(sim, run_id="run-loop", started_at=datetime.now(UTC))
+    client = TestClient(_build_app(snapshot))
+
+    client.post("/api/scenario/start", json={"scenario_id": "scenario-002", "loop": False})
+    assert sim.get_scenario_status()["loop"] is False

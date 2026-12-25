@@ -69,3 +69,8 @@ CLAUDE.md
 presentations/
 # 含共享 MCP 服务的明文 token，按机器配置，不进版本库
 .mcp.json
+
+# Runtime data, per machine
+data/*.sqlite
+data/*.sqlite-*
+data/alert_agent_state.json

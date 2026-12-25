@@ -166,7 +166,7 @@ Claude Desktop 主聊天窗口(不是 Code 标签)用同样的 `mcpServers` 片�
   Windows 默认 cp1252 时遇到中文/非 ASCII 字符会直接抛 `UnicodeEncodeError`。
 - **路径换项目就要改**。仓库换机器后这四处绝对路径都要改。
 
-快速自检(应打印 31 个工具):
+快速自检(默认应打印 24 个工具):
 
 ```bash
 uv run python tools/mcp_stdio_check.py
@@ -188,7 +188,7 @@ uv run python tools/mcp_stdio_check.py
 |---|---|---|
 | `EDA_MCP_DEMO_CONFIG` | 未设 | 指向 demo 配置(如 `config/local_dev.yaml`),从中读取模拟器 host/grpc_port 并挂载 |
 | `EDA_MCP_SIMULATOR_ENDPOINT` | 未设 | 直接指定端点如 `127.0.0.1:50051`,优先级高于上一项 |
-| `EDA_MCP_OPERATOR_PROFILE` | `0` | `1` 时启用 `dcp_write` 工具组(27 → 31 个工具) |
+| `EDA_MCP_OPERATOR_PROFILE` | `0` | `1` 时启用 `dcp_write` 工具组(24 → 28 个工具) |
 | `EDA_MCP_REQUIRE_APPROVAL` | 跟随 profile | `0` 时关闭 DCP 写操作的审批门控;`1` 时保留(见下) |
 | `EDA_MCP_DISPLAY_TIMEZONE` | demo 配置的 `display_timezone`(未配置时为 UTC) | 工具结果里时间戳渲染用的时区,如 `+08:00` / `local` / `UTC`。只改呈现,不改存储与传输(见下) |
 | `EDA_MCP_PRINCIPAL_ID` | SDK 默认账号 | 连接模拟器用的身份;账号必须已存在于模拟器 ACL 中 |
@@ -357,7 +357,7 @@ curl -X POST http://127.0.0.1:51080/api/scenario/start \
 ## 7. 工具清单
 
 两种形态暴露的工具完全一致(共用同一份 `mcp_server/jsonrpc.py` 工具目录)。
-启用 operator profile 后共 31 个;不启用是 27 个(少了「计划写」那一组)。
+启用 operator profile 后共 28 个;不启用是 24 个(少了「计划写」那一组)。
 
 | 分组 | 工具 |
 |---|---|
@@ -366,7 +366,6 @@ curl -X POST http://127.0.0.1:51080/api/scenario/start \
 | 数据查询 | `eda_list_connections` `eda_get_consumer_status` `eda_query_collected_data` `eda_query_events` `eda_query_exceptions` `eda_query_notifications` |
 | 计划读 | `eda_list_defined_plans` `eda_list_active_plans` `eda_get_plan_definition` `eda_get_current_performance_status` |
 | 计划写 | `eda_define_collection_plan` `eda_activate_plan` `eda_deactivate_plan` `eda_delete_plan` |
-| 通知 | `eda_subscribe_notifications` `eda_get_notifications` `eda_unsubscribe_notifications` |
 
 另有 8 个 MCP resource(`eda://connections`、`eda://{equipment}/structure` 等)。
 

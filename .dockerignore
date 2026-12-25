@@ -1,0 +1,22 @@
+# Allow-list: only what the demo runs, so tokens, databases and PDFs can never
+# end up in the image by accident.
+*
+!pyproject.toml
+!uv.lock
+!release-manifest.json
+!demo_server.py
+!mcp_service.py
+!simulator_demo.py
+!config
+!mcp-server
+!protos
+!sdks
+!simulator
+!tools
+sdks/*
+!sdks/python
+**/__pycache__
+**/*.pyc
+**/*.db
+**/*.sqlite*
+**/.env*

@@ -74,6 +74,8 @@ Alpha 版本以生成的 SEMI gRPC 接口作为协议基础。当前的兼容性
 ```text
 eda-ai-project/
 ├── ALPHA.md                # 当前 alpha 范围、限制、验收检查与路线图
+├── demo_server.py          # 一体化演示入口:模拟器 + 诊断页面 + MCP 服务(Docker 镜像运行它)
+├── Dockerfile / compose.yaml # 容器化部署
 ├── mcp_service.py          # 共享 MCP 服务(HTTP 传输,多客户端共用)
 ├── simulator_demo.py       # 模拟器诊断 Web 演示
 ├── sdk_demo.py             # SDK 数据浏览器演示
@@ -123,6 +125,18 @@ proto 生成命令把 Python 产物写入 `protos/generated/`,E125、E132、E134
 
 完整的接入说明、演示话术与故障排查见
 [mcp-server/CLAUDE-DESKTOP-接入指南.md](mcp-server/CLAUDE-DESKTOP-接入指南.md)。
+
+### 一条命令启动(Docker)
+
+部署演示推荐用这种方式:模拟器、诊断页面和 MCP 服务都在一个容器里。
+
+```bash
+cp .env.example .env      # 填入 EDA_MCP_BEARER_TOKEN
+docker compose up -d --build
+```
+
+完整步骤、办公网访问与排查见 [docs/13-docker-demo.md](docs/13-docker-demo.md)。
+下面的内容适用于不用 Docker、分别启动各进程的场景。
 
 ### 两种接入方式
 
@@ -274,7 +288,7 @@ uv run python -m mcp_server.stdio_server
 [mcp-server/CLAUDE-DESKTOP-接入指南.md](mcp-server/CLAUDE-DESKTOP-接入指南.md) 第 4 节
 (注意 `uv --directory`、四条绝对 `PYTHONPATH`、`PYTHONIOENCODING=utf-8` 三个坑)。
 
-不改客户端配置的前提下做一次快速自检(应打印 31 个工具):
+不改客户端配置的前提下做一次快速自检(默认应打印 24 个工具):
 
 ```powershell
 uv run python tools/mcp_stdio_check.py
@@ -291,7 +305,7 @@ uv run python tools/mcp_stdio_check.py
 |---|---|---|
 | `EDA_MCP_DEMO_CONFIG` | 未设 | 指向 demo 配置(如 `config/local_dev.yaml`),据此挂载到已在跑的模拟器 |
 | `EDA_MCP_SIMULATOR_ENDPOINT` | 未设 | 直接指定端点如 `127.0.0.1:50051`,优先级高于上一项 |
-| `EDA_MCP_OPERATOR_PROFILE` | `0` | `1` 时启用 `dcp_write` 工具组(27 → 31 个工具) |
+| `EDA_MCP_OPERATOR_PROFILE` | `0` | `1` 时启用 `dcp_write` 工具组(24 → 28 个工具) |
 | `EDA_MCP_REQUIRE_APPROVAL` | 跟随 profile | `0` 关闭 DCP 写操作的审批门控;`1` 保留门控(用于演示"治理层拦住了写操作") |
 | `EDA_MCP_DISPLAY_TIMEZONE` | demo 配置的 `display_timezone`(默认 `local`) | 工具结果里时间戳渲染用的时区,如 `+08:00` / `local` / `UTC`;只改呈现,存储与传输仍是 UTC |
 | `EDA_MCP_PRINCIPAL_ID` | SDK 默认账号 | 客户端身份;账号必须已存在于模拟器 ACL 中 |

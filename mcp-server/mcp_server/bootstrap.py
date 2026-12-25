@@ -218,9 +218,12 @@ def build_config() -> McpServerConfig:
     """Resolve the MCP server config from the environment."""
     operator_profile = _env_flag("EDA_MCP_OPERATOR_PROFILE")
     base_config = OPERATOR_CONFIG if operator_profile else DEFAULT_CONFIG
+    # This demo is query + DCP management only. The subscribe/poll notification
+    # tools are left out because nothing feeds them live records, so a client
+    # that tried them would poll an empty queue forever.
     config = _dc_replace(
         base_config,
-        enabled_tool_groups=list(base_config.enabled_tool_groups) + ["notifications"],
+        enabled_tool_groups=[g for g in base_config.enabled_tool_groups if g != "notifications"],
     )
     # The operator profile gates DCP writes behind an approval token, which a
     # stdio client has no channel to obtain. Set EDA_MCP_REQUIRE_APPROVAL=0 to

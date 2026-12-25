@@ -1,5 +1,3 @@
 [mcp_servers.eda]
 url = "http://127.0.0.1:53100/mcp"
-
-[mcp_servers.eda.http_headers]
-Authorization = "Bearer JRc4yRZAPDciVJt6wd_ZztBaaKHaj28131IpDjGTOIM"
+bearer_token_env_var = "EDA_MCP_BEARER_TOKEN"

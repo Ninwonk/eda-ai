@@ -407,6 +407,7 @@ def _bootstrap(config_path: str | None) -> None:
         simulator = Phase1Simulator(
             scenario_engine=engine,
             security_profile=security_profile,
+            default_scenario_loop=bool(simulator_cfg.get("scenario_loop", False)),
         )
         if simulator_cfg.get("auto_start_scenario", True):
             scenario_id = str(simulator_cfg.get("scenario_id", DEFAULT_SCENARIO_ID))

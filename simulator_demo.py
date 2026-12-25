@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 # Make the repository's Python SDK available when running this script directly.
@@ -72,21 +73,22 @@ def _run_smoke(config_path: str) -> None:
     raise SystemExit(0 if report["status"] == "pass" else 1)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Run simulator diagnostics demo.")
-    parser.add_argument("--config", default=str(DEFAULT_DEMO_CONFIG_PATH), help="Demo config file path.")
-    parser.add_argument(
-        "--smoke",
-        action="store_true",
-        help="Run smoke bootstrap check and exit (no interactive UI).",
-    )
-    args = parser.parse_args()
+@dataclass
+class RunningSimulator:
+    """A started simulator: its gRPC endpoint plus the diagnostics web UI."""
 
-    if args.smoke:
-        _run_smoke(args.config)
-        return
+    simulator: Phase1Simulator
+    grpc_server: Phase1GrpcServer
+    web_server: SimulatorWebServer
 
-    cfg = load_demo_config(args.config)
+
+def start_simulator(config_path: str) -> RunningSimulator:
+    """Start the simulator described by ``config_path`` and return immediately.
+
+    Everything runs on background threads, so the caller decides what keeps the
+    process alive: a key press here, the MCP server in ``demo_server.py``.
+    """
+    cfg = load_demo_config(config_path)
     simulator_cfg = cfg.get("simulator", {})
     if not isinstance(simulator_cfg, dict):
         simulator_cfg = {}
@@ -106,7 +108,7 @@ def main() -> None:
             PortBinding("simulator web", web_host, web_port),
         ),
         context="simulator demo",
-        config_path=args.config,
+        config_path=config_path,
     )
 
     security_profile = resolve_simulator_profile(cfg)
@@ -115,7 +117,12 @@ def main() -> None:
         raise SystemExit(f"Invalid simulator security profile: {'; '.join(validation.errors)}")
 
     engine = _configure_scenario_library(cfg)
-    simulator = Phase1Simulator(scenario_engine=engine, security_profile=security_profile)
+    scenario_loop = bool(simulator_cfg.get("scenario_loop", False))
+    simulator = Phase1Simulator(
+        scenario_engine=engine,
+        security_profile=security_profile,
+        default_scenario_loop=scenario_loop,
+    )
 
     # Build the gRPC server first so its event loop is available before we
     # try to schedule the scenario tick task.
@@ -124,23 +131,41 @@ def main() -> None:
     if simulator_cfg.get("auto_start_scenario", True):
         scenario_id = str(simulator_cfg.get("scenario_id", DEFAULT_SCENARIO_ID))
         scenario_seed = resolve_demo_seed(cfg, "simulator", "scenario_seed")
-        scenario_loop = bool(simulator_cfg.get("scenario_loop", False))
-        simulator.start_scenario(scenario_id, seed=scenario_seed, loop=scenario_loop)
+        simulator.start_scenario(scenario_id, seed=scenario_seed)
         # Route tick-task creation through the gRPC server's event loop so
         # asyncio.create_task() is called from within a running loop.
         grpc_server.run_coroutine(simulator._ensure_scenario_tick_task())
         print(
             f"[simulator_demo] Started scenario={scenario_id} seed={scenario_seed} "
-            f"loop={'on (replays indefinitely)' if scenario_loop else 'off'}"
+            f"loop={'on (every scenario replays indefinitely)' if scenario_loop else 'off'}"
         )
 
     grpc_server.start()
-    SimulatorWebServer(simulator, host=web_host, port=web_port).start()
+    web_server = SimulatorWebServer(simulator, host=web_host, port=web_port)
+    web_server.start()
 
     print(
         "Simulator demo is running. "
         f"web={describe_binding(web_host, web_port)}, grpc={host}:{grpc_server.port}"
     )
+    return RunningSimulator(simulator, grpc_server, web_server)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run simulator diagnostics demo.")
+    parser.add_argument("--config", default=str(DEFAULT_DEMO_CONFIG_PATH), help="Demo config file path.")
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Run smoke bootstrap check and exit (no interactive UI).",
+    )
+    args = parser.parse_args()
+
+    if args.smoke:
+        _run_smoke(args.config)
+        return
+
+    start_simulator(args.config)
     input("Press Enter to stop.")
 
 

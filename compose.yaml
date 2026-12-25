@@ -1,0 +1,31 @@
+# One command to run the demo: docker compose up -d --build
+# Settings come from .env (copy .env.example). See docs/13-docker-demo.md.
+name: eda-demo
+
+services:
+  eda-demo:
+    image: eda-demo:latest
+    build:
+      context: .
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:-python:3.14-slim}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        HTTP_PROXY: ${BUILD_PROXY:-}
+        HTTPS_PROXY: ${BUILD_PROXY:-}
+    container_name: eda-demo
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 15s
+    ports:
+      - "51080:51080"   # simulator diagnostics UI
+      - "53100:53100"   # MCP service (bearer token required)
+    environment:
+      EDA_MCP_BEARER_TOKEN: ${EDA_MCP_BEARER_TOKEN:?copy .env.example to .env and set EDA_MCP_BEARER_TOKEN}
+      EDA_PUBLIC_HOST: ${EDA_PUBLIC_HOST:-localhost}
+      EDA_MCP_DISPLAY_TIMEZONE: ${EDA_MCP_DISPLAY_TIMEZONE:-+08:00}
+      EDA_MCP_HISTORY_MAX_RECORDS: ${EDA_MCP_HISTORY_MAX_RECORDS:-14400}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

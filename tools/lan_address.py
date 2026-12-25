@@ -8,6 +8,7 @@ the link a colleague can paste into a browser or an MCP client config.
 
 from __future__ import annotations
 
+import os
 import socket
 
 
@@ -37,9 +38,16 @@ def local_ipv4() -> str | None:
 
 
 def reachable_host(bind_host: str) -> str:
-    """The host part of a URL that reaches a service bound to ``bind_host``."""
+    """The host part of a URL that reaches a service bound to ``bind_host``.
+
+    ``EDA_PUBLIC_HOST`` wins for wildcard binds: inside a container the detected
+    address is the container's own, which nobody outside can open.
+    """
     if not is_wildcard(bind_host):
         return bind_host
+    public_host = os.environ.get("EDA_PUBLIC_HOST", "").strip()
+    if public_host:
+        return public_host
     return local_ipv4() or "127.0.0.1"
 
 
