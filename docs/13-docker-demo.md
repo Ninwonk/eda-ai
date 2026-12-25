@@ -78,6 +78,18 @@ Docker Engine 时，演示期间请保留一个 WSL 窗口，例如在 PowerShel
 wsl --exec sleep infinity
 ```
 
+### 开机自动恢复
+
+在 `eda-ai` 目录的管理员 PowerShell 里执行一次：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\autostart.ps1 -Install
+```
+
+以后每次**登录 Windows** 后，后台任务会自动启动 WSL 和容器，并在 WSL 地址变化时重新配置
+13.4 的端口转发，不用再手动保留窗口。日志在 `%LOCALAPPDATA%\eda-demo-autostart.log`，
+加 `-Remove` 可以取消。用 `docker compose down` 停掉的容器不会自动恢复，需要手动 `up -d`。
+
 ## 13.4 让办公网同事访问
 
 **Docker 装在 WSL 里时，最省事的办法是用脚本。** 在 `eda-ai` 目录打开管理员 PowerShell：
