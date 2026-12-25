@@ -1,0 +1,15 @@
+{
+  "name": "eda-demo",
+  "version": "1.0.0",
+  "description": "Query the simulated bonding equipment and manage its data collection plans",
+  "author": { "name": "EDA demo team" },
+  "mcpServers": {
+    "eda": {
+      "type": "http",
+      "url": "${EDA_MCP_URL:-http://172.16.4.77:53100/mcp}",
+      "headers": {
+        "Authorization": "Bearer ${EDA_MCP_BEARER_TOKEN:-none}"
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "eda-demo",
+  "description": "SEMI EDA demo tools for Claude Code",
+  "owner": { "name": "EDA demo team" },
+  "plugins": [
+    {
+      "name": "eda-demo",
+      "source": "./plugins/eda-demo",
+      "description": "Query the simulated bonding equipment and manage its data collection plans"
+    }
+  ]
+}

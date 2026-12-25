@@ -7,7 +7,7 @@ Claude 等客户端连上 MCP 后，可以查询设备数据、管理采集计�
 | 端口 | 用途 | 认证 |
 |---|---|---|
 | 51080 | 模拟器诊断页面（浏览器打开，可切换场景） | 无 |
-| 53100 | MCP 服务（客户端连 `/mcp`） | Bearer token |
+| 53100 | MCP 服务（客户端连 `/mcp`） | Bearer token，可关闭（见 13.1） |
 
 gRPC 和 SDK Consumer 只在容器内部使用，不对外开放。
 
@@ -35,6 +35,10 @@ cp .env.example .env
 sed -i "s/^EDA_MCP_BEARER_TOKEN=.*/EDA_MCP_BEARER_TOKEN=$(openssl rand -hex 32)/" .env
 grep EDA_MCP_BEARER_TOKEN .env
 ```
+
+**不想用 token**：把 `.env` 里的 `EDA_MCP_BEARER_TOKEN=` 留空，并设置 `EDA_MCP_ALLOW_ANONYMOUS=1`。
+之后网络上能访问 53100 端口的任何人都可以查询数据，以及新建、停用、删除采集计划。
+两项都设置时以 token 为准。已经在运行的服务，改完执行 `docker compose up -d` 生效。
 
 可选：把 `.env` 里的 `EDA_PUBLIC_HOST` 改成这台 Windows 的办公网 IP，日志就会打印同事能用的地址。
 
@@ -75,6 +79,15 @@ wsl --exec sleep infinity
 ```
 
 ## 13.4 让办公网同事访问
+
+**Docker 装在 WSL 里时，最省事的办法是用脚本。** 在 `eda-ai` 目录打开管理员 PowerShell：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\share_lan.ps1
+```
+
+它会设置端口转发，并只放行 51080 和 53100（域网络和专用网络）。WSL 重启后地址会变，
+需要再运行一次；加 `-Remove` 可以撤销。下面是手动配置的方法。
 
 先在 PowerShell 里查本机 IP 和网络类型：
 
@@ -146,6 +159,29 @@ netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=53100
 
 ## 13.5 客户端接入
 
+### 同事推荐：安装插件
+
+插件包含 MCP 连接和使用说明（skill），在终端里执行两条命令即可：
+
+```bash
+claude plugin marketplace add Ninwonk/eda-ai#demo-docker --sparse .claude-plugin plugins
+```
+```bash
+claude plugin install eda-demo@eda-demo
+```
+
+重启 Claude Code 后直接提问。桌面版的 Code 标签页（本地会话）也能用；Chat 和 Cowork 不适用。
+
+- 默认连接 `http://172.16.4.77:53100/mcp`。地址变了，改 `plugins/eda-demo/` 下的 `plugin.json`
+  （同时调高 `version`）和 `SKILL.md`，推送后同事执行 `claude plugin marketplace update eda-demo`
+  和 `claude plugin update eda-demo@eda-demo`。个人临时改地址可设置环境变量 `EDA_MCP_URL`。
+- 服务启用了 token 时，同事还要设置环境变量 `EDA_MCP_BEARER_TOKEN`。
+- 以前用 `claude mcp add` 加过 `eda` 的，先执行 `claude mcp remove eda`，避免重复。
+
+### 手动添加
+
+免 token 时去掉下面的 `--header` 部分。
+
 **Claude Code**（本机把 IP 写成 `localhost`）：
 
 ```bash
@@ -184,7 +220,7 @@ uv run python demo_server.py
 
 | 现象 | 处理 |
 |---|---|
-| `copy .env.example to .env and set EDA_MCP_BEARER_TOKEN` | `.env` 不存在或 token 为空，见 13.1 |
+| 容器反复重启，日志提示 `set EDA_MCP_BEARER_TOKEN, or EDA_MCP_ALLOW_ANONYMOUS=1` | `.env` 不存在，或 token 和免 token 开关都没设，见 13.1 |
 | 拉取 `python:3.14-slim` 超时 | 在 `.env` 设置 `BASE_IMAGE`，指向公司可用的镜像仓库 |
 | 安装依赖超时 | 在 `.env` 设置 `BUILD_PROXY`。`PIP_INDEX_URL` 只影响 uv 自身的安装，其余依赖按 `uv.lock` 从 PyPI 下载 |
 | `port is already allocated` | 端口被占用，先关掉以前手动启动的 `simulator_demo.py` / `mcp_service.py` |

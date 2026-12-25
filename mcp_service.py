@@ -85,8 +85,12 @@ async def _serve(host: str, port: int) -> None:
     if is_wildcard(host):
         print(
             f"[mcp-service] reachable from the network; clients register "
-            f'"url": "http://{advertised}:{port}/mcp" and send '
-            f"'Authorization: Bearer <EDA_MCP_BEARER_TOKEN>'",
+            f'"url": "http://{advertised}:{port}/mcp"'
+            + (
+                " and send 'Authorization: Bearer <EDA_MCP_BEARER_TOKEN>'"
+                if config.auth.required
+                else " (no token required)"
+            ),
             file=sys.stderr,
             flush=True,
         )

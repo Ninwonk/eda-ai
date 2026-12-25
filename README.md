@@ -135,6 +135,13 @@ cp .env.example .env      # 填入 EDA_MCP_BEARER_TOKEN
 docker compose up -d --build
 ```
 
+同事在 Claude Code 里装插件即可使用:
+
+```bash
+claude plugin marketplace add Ninwonk/eda-ai#demo-docker --sparse .claude-plugin plugins
+claude plugin install eda-demo@eda-demo
+```
+
 完整步骤、办公网访问与排查见 [docs/13-docker-demo.md](docs/13-docker-demo.md)。
 下面的内容适用于不用 Docker、分别启动各进程的场景。
 

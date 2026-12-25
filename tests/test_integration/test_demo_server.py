@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 
 import pytest
 
 import demo_server
 from mcp_server.adapter import _TOOL_GROUPS
 from mcp_server.bootstrap import build_config
+from mcp_server.config import McpConfigError, TransportConfig
 from tools.lan_address import reachable_host
 
 _DEMO_VARS = ("EDA_MCP_DEMO_CONFIG", "EDA_MCP_OPERATOR_PROFILE", "EDA_MCP_REQUIRE_APPROVAL")
@@ -41,8 +43,24 @@ def test_environment_overrides_the_demo_defaults(clean_env) -> None:
     assert "dcp_write" not in build_config().enabled_tool_groups
 
 
+def test_anonymous_access_is_opt_in_and_a_token_wins(monkeypatch) -> None:
+    monkeypatch.delenv("EDA_MCP_BEARER_TOKEN", raising=False)
+    lan = TransportConfig(mode="http", http_host="0.0.0.0")
+
+    monkeypatch.delenv("EDA_MCP_ALLOW_ANONYMOUS", raising=False)
+    with pytest.raises(McpConfigError):
+        replace(build_config(), transport=lan).validate_startup()
+
+    monkeypatch.setenv("EDA_MCP_ALLOW_ANONYMOUS", "1")
+    replace(build_config(), transport=lan).validate_startup()
+
+    monkeypatch.setenv("EDA_MCP_BEARER_TOKEN", "secret")
+    assert build_config().auth.required is True
+
+
 def test_refuses_a_network_bind_without_a_token(monkeypatch) -> None:
     monkeypatch.delenv("EDA_MCP_BEARER_TOKEN", raising=False)
+    monkeypatch.delenv("EDA_MCP_ALLOW_ANONYMOUS", raising=False)
     monkeypatch.setattr(sys, "argv", ["demo_server.py"])
     with pytest.raises(SystemExit, match="EDA_MCP_BEARER_TOKEN"):
         demo_server.main()

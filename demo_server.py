@@ -45,8 +45,14 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=mcp_service.DEFAULT_PORT, help="MCP service port.")
     args = parser.parse_args()
 
-    if args.host not in _LOOPBACK_HOSTS and not os.environ.get("EDA_MCP_BEARER_TOKEN", "").strip():
-        raise SystemExit("EDA_MCP_BEARER_TOKEN must be set when the MCP service is reachable from the network.")
+    auth = mcp_service.build_config().auth
+    if args.host not in _LOOPBACK_HOSTS and not auth.required:
+        if not auth.allow_anonymous_lan:
+            raise SystemExit(
+                "The MCP service is reachable from the network: set EDA_MCP_BEARER_TOKEN, "
+                "or EDA_MCP_ALLOW_ANONYMOUS=1 to run it without a token."
+            )
+        print("[demo-server] WARNING: no token; anyone who can reach the MCP port can use it.", flush=True)
 
     ensure_ports_available((PortBinding("MCP service", args.host, args.port),), context="demo server")
     apply_demo_environment(args.config)

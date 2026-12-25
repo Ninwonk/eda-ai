@@ -18,9 +18,10 @@ services:
     stop_grace_period: 15s
     ports:
       - "51080:51080"   # simulator diagnostics UI
-      - "53100:53100"   # MCP service (bearer token required)
+      - "53100:53100"   # MCP service (bearer token unless anonymous access is allowed)
     environment:
-      EDA_MCP_BEARER_TOKEN: ${EDA_MCP_BEARER_TOKEN:?copy .env.example to .env and set EDA_MCP_BEARER_TOKEN}
+      EDA_MCP_BEARER_TOKEN: ${EDA_MCP_BEARER_TOKEN:-}
+      EDA_MCP_ALLOW_ANONYMOUS: ${EDA_MCP_ALLOW_ANONYMOUS:-0}
       EDA_PUBLIC_HOST: ${EDA_PUBLIC_HOST:-localhost}
       EDA_MCP_DISPLAY_TIMEZONE: ${EDA_MCP_DISPLAY_TIMEZONE:-+08:00}
       EDA_MCP_HISTORY_MAX_RECORDS: ${EDA_MCP_HISTORY_MAX_RECORDS:-14400}

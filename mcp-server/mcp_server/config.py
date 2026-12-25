@@ -50,6 +50,9 @@ class AuthConfig:
     mode: str = "none"  # "none" | "static_bearer" | "trusted_header"
     bearer_token: str | None = None
     trusted_proxy_configured: bool = False
+    # Explicit opt-out for a trusted-LAN demo: lets a local_dev service leave
+    # loopback without a token. Anyone who can reach the port can then use it.
+    allow_anonymous_lan: bool = False
 
 
 @dataclass
@@ -90,10 +93,15 @@ class McpServerConfig:
             # so leaving the loopback interface is only safe once a caller has to
             # present a token. Authentication is therefore the opt-in for a LAN
             # bind rather than a separate flag that could be set on its own.
-            if self.transport.http_host not in _LOCAL_HOSTS and not self.auth.required:
+            if (
+                self.transport.http_host not in _LOCAL_HOSTS
+                and not self.auth.required
+                and not self.auth.allow_anonymous_lan
+            ):
                 errors.append(
                     "local_dev HTTP transport must bind to a local host "
-                    "unless authentication is enabled (set EDA_MCP_BEARER_TOKEN)"
+                    "unless authentication is enabled (set EDA_MCP_BEARER_TOKEN) "
+                    "or anonymous access is explicitly allowed (EDA_MCP_ALLOW_ANONYMOUS=1)"
                 )
 
         q = self.query_defaults

@@ -258,6 +258,9 @@ def build_config() -> McpServerConfig:
             config,
             auth=AuthConfig(required=True, mode="static_bearer", bearer_token=bearer_token),
         )
+    elif _env_flag("EDA_MCP_ALLOW_ANONYMOUS"):
+        # A token always wins, so setting both never silently drops auth.
+        config = _dc_replace(config, auth=AuthConfig(allow_anonymous_lan=True))
     return config
 
 
